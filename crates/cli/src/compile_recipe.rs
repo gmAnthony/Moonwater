@@ -1113,6 +1113,19 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
+        ("moonwater.bam-cat", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_bam_cat::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_cat::Limits::new(limits.max_decompressed_bytes);
+    moonwater_bam_cat::concat_readers(std::iter::once(Ok(reader)), writer, &config, lim).map(|_| ()).map_err(|err| match &err {
+        moonwater_bam_cat::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.file_index().map(|i| i as u64 + 1)),
+    })
+}"#,
+        ),
         ("moonwater.bam-filter", "1.0.0") => (
             false,
             r#"{
@@ -5489,8 +5502,8 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_codegen_supports_all_42_registered_tools() {
-        assert_eq!(TOOLS.len(), 42);
+    fn in_memory_codegen_supports_all_43_registered_tools() {
+        assert_eq!(TOOLS.len(), 43);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

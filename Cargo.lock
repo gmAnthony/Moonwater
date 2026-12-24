@@ -73,6 +73,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-cat"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-cat-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-cat",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-chimeric"
 version = "1.0.0"
 dependencies = [
@@ -407,6 +422,7 @@ version = "1.7.0"
 dependencies = [
  "moonwater-allele-concordance",
  "moonwater-bam-allele-counts",
+ "moonwater-bam-cat",
  "moonwater-bam-chimeric",
  "moonwater-bam-depth",
  "moonwater-bam-filter",

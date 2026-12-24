@@ -15,6 +15,8 @@ export type Port = {
   name: string;
   type: Ref;
   required: boolean;
+  variadic?: boolean;
+  minItems?: number;
   semanticContractRef: string;
 };
 
@@ -53,7 +55,7 @@ export type Example = {
   subject: Ref;
   label: string;
   input?: Asset;
-  inputs?: Record<string, Asset>;
+  inputs?: Record<string, Asset | Asset[]>;
   config: Record<string, unknown>;
   fixtureProvenanceRef: string;
   expected?: Asset;

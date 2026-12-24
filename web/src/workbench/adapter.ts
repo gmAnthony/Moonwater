@@ -17,21 +17,31 @@ export type AdapterResult = {
 };
 
 export type StreamInputSource = Uint8Array | Blob;
+export type StreamPortInput = StreamInputSource | StreamInputSource[];
+
+export type StreamPortSpec = {
+  name: string;
+  variadic: boolean;
+  minItems: number;
+};
 
 export type StreamProgressEvent = {
   port: string;
   bytesProcessed: number;
   totalBytes: number;
   chunkBytes: number;
+  itemIndex?: number;
+  itemCount?: number;
 };
 
 export type StreamExecutionMeta = {
   maxDecompressedBytes?: number;
+  maxItems?: number;
   [key: string]: unknown;
 };
 
 export type ExecuteStreamParams = {
-  inputs: Record<string, StreamInputSource>;
+  inputs: Record<string, StreamPortInput>;
   config: unknown;
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
@@ -66,7 +76,9 @@ export type StreamAdapterResult = {
 
 export type BrowserStreamSession = {
   readonly portOrder: readonly string[];
+  readonly portSpecs?: readonly StreamPortSpec[];
   push: (port: string, chunk: Uint8Array, onEmit?: (emittedView: Uint8Array) => void) => void;
+  endItem?: (port: string, onEmit?: (emittedView: Uint8Array) => void) => void;
   endPort: (port: string, onEmit?: (emittedView: Uint8Array) => void) => void;
   finish: (onEmit?: (emittedView: Uint8Array) => void) => void;
   dispose: () => void;
@@ -159,11 +171,20 @@ type MoonwaterAbiV1Exports = {
   mw_output_len: () => number;
 };
 
-export type MoonwaterStreamV1Exports = MoonwaterAbiV1Exports & {
+export type MoonwaterStreamV1Exports = {
+  memory: WebAssembly.Memory;
+  mw_abi_version?: () => number;
+  mw_alloc: (len: number) => number;
+  mw_dealloc: (ptr: number, len: number) => void;
+  mw_execute?: (inputPtr: number, inputLen: number, configPtr: number, configLen: number) => number;
+  mw_output_ptr: () => number;
+  mw_output_len: () => number;
   mw_stream_abi_version: () => number;
   mw_stream_port_order: () => number;
+  mw_stream_port_specs?: () => number;
   mw_stream_begin: (configPtr: number, configLen: number, metaPtr: number, metaLen: number) => number;
   mw_stream_push: (portPtr: number, portLen: number, chunkPtr: number, chunkLen: number) => number;
+  mw_stream_end_item?: (portPtr: number, portLen: number) => number;
   mw_stream_end_port: (portPtr: number, portLen: number) => number;
   mw_stream_finish: () => number;
 };
@@ -187,7 +208,15 @@ export function supportsStreaming(exports: unknown): exports is MoonwaterStreamV
     return false;
   }
   try {
-    return candidate.mw_stream_abi_version() === 1;
+    const ver = candidate.mw_stream_abi_version();
+    if (ver === 1) return true;
+    if (ver === 2) {
+      return (
+        typeof candidate.mw_stream_port_specs === 'function'
+        && typeof candidate.mw_stream_end_item === 'function'
+      );
+    }
+    return false;
   } catch {
     return false;
   }
@@ -230,14 +259,87 @@ export function readStreamPortOrder(exports: MoonwaterStreamV1Exports): string[]
   return ports;
 }
 
+export function readStreamPortSpecs(exports: MoonwaterStreamV1Exports): StreamPortSpec[] {
+  const version = exports.mw_stream_abi_version();
+  if (version === 1 || typeof exports.mw_stream_port_specs !== 'function') {
+    return readStreamPortOrder(exports).map((name) => ({ name, variadic: false, minItems: 1 }));
+  }
+  let status: number;
+  try {
+    status = exports.mw_stream_port_specs();
+  } catch {
+    throw new WorkbenchError('trap', 'WASM trap while reading stream port specs. This is not a scientific input error.');
+  }
+  const output = readModuleOutputSlice(exports);
+  const text = new TextDecoder().decode(output);
+  if (status !== 0) {
+    throwStatusError(status, text, 'mw_stream_port_specs');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new WorkbenchError('preparation', 'Module returned invalid JSON from mw_stream_port_specs. Execution was not started.');
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    throw new WorkbenchError('preparation', 'Module returned an empty or non-array stream port specs list. Execution was not started.');
+  }
+  const specs: StreamPortSpec[] = [];
+  const seen = new Set<string>();
+  for (const entry of parsed) {
+    if (
+      !entry
+      || typeof entry !== 'object'
+      || Array.isArray(entry)
+      || typeof (entry as Record<string, unknown>).name !== 'string'
+      || ((entry as Record<string, unknown>).name as string).length === 0
+      || typeof (entry as Record<string, unknown>).variadic !== 'boolean'
+      || typeof (entry as Record<string, unknown>).minItems !== 'number'
+    ) {
+      throw new WorkbenchError('preparation', 'Module stream port specs contains an invalid descriptor. Execution was not started.');
+    }
+    const name = (entry as { name: string }).name;
+    if (seen.has(name)) {
+      throw new WorkbenchError('preparation', `Module stream port specs contains duplicate port "${name}". Execution was not started.`);
+    }
+    seen.add(name);
+    specs.push({
+      name,
+      variadic: (entry as { variadic: boolean }).variadic,
+      minItems: (entry as { minItems: number }).minItems,
+    });
+  }
+  return specs;
+}
+
+function variadicStreamDigest(itemDigests: readonly StreamDigest[]): StreamDigest {
+  let totalBytes = 0;
+  const canonicalItems = itemDigests.map((d) => {
+    totalBytes += d.bytes;
+    return { bytes: d.bytes, sha256: d.sha256 };
+  });
+  const hasher = new IncrementalSha256();
+  hasher.update(new TextEncoder().encode(canonicalJson(canonicalItems)));
+  return {
+    bytes: totalBytes,
+    sha256: hasher.digestHex(),
+  };
+}
+
 function initBrowserStreamSession(
   exports: MoonwaterStreamV1Exports,
   config: unknown,
   resolvedMeta: StreamExecutionMeta,
   chunkCapacityBytes?: number,
   precomputedPortOrder?: string[],
+  precomputedPortSpecs?: StreamPortSpec[],
 ): BrowserStreamSession {
-  const portOrder = precomputedPortOrder ?? readStreamPortOrder(exports);
+  const portSpecs =
+    precomputedPortSpecs
+    ?? (precomputedPortOrder
+      ? precomputedPortOrder.map((name) => ({ name, variadic: false, minItems: 1 }))
+      : readStreamPortSpecs(exports));
+  const portOrder = precomputedPortOrder ?? portSpecs.map((spec) => spec.name);
   const encoder = new TextEncoder();
   const configBytes = encoder.encode(canonicalJson(config));
   const metaBytes = encoder.encode(canonicalJson(resolvedMeta));
@@ -414,6 +516,28 @@ function initBrowserStreamSession(
         emitView(onEmit);
       }
     },
+    ...(typeof exports.mw_stream_end_item === 'function'
+      ? {
+          endItem(port: string, onEmit?: (emittedView: Uint8Array) => void) {
+            ensureOpen();
+            const portEntry = resolvePortBuf(port);
+            let status: number;
+            try {
+              status = exports.mw_stream_end_item!(portEntry.ptr, portEntry.len);
+            } catch {
+              throw new WorkbenchError(
+                'trap',
+                `WASM trap during mw_stream_end_item on port "${port}". This is not a scientific input error.`,
+              );
+            }
+            if (status !== 0) {
+              const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+              throwStatusError(status, errText, 'mw_stream_end_item');
+            }
+            emitView(onEmit);
+          },
+        }
+      : {}),
     endPort(port, onEmit) {
       ensureOpen();
       const portEntry = resolvePortBuf(port);
@@ -524,7 +648,8 @@ export async function executeStream(
       ? Math.max(0, Math.floor(params.inlineOutputLimitBytes))
       : STREAM_INLINE_OUTPUT_LIMIT_BYTES;
 
-  const portOrder = readStreamPortOrder(exports);
+  const portSpecs = readStreamPortSpecs(exports);
+  const portOrder = portSpecs.map((spec) => spec.name);
   const expectedPorts = new Set(portOrder);
   for (const port of portOrder) {
     if (!Object.prototype.hasOwnProperty.call(params.inputs, port)) {
@@ -620,10 +745,13 @@ export async function executeStream(
   }
 
   let maxInputBytes = 0;
-  for (const port of portOrder) {
-    const src = params.inputs[port];
-    const len = src instanceof Uint8Array ? src.byteLength : src.size;
-    if (len > maxInputBytes) maxInputBytes = len;
+  for (const spec of portSpecs) {
+    const raw = params.inputs[spec.name];
+    const items = Array.isArray(raw) ? raw : [raw];
+    for (const src of items) {
+      const len = src instanceof Uint8Array ? src.byteLength : src.size;
+      if (len > maxInputBytes) maxInputBytes = len;
+    }
   }
   const initialChunkCap = maxInputBytes > 0 ? Math.min(chunkBytes, maxInputBytes) : 0;
 
@@ -633,6 +761,7 @@ export async function executeStream(
     resolvedMeta,
     initialChunkCap,
     portOrder,
+    portSpecs,
   );
 
   const inputDigests: Record<string, StreamDigest> = {};
@@ -642,78 +771,116 @@ export async function executeStream(
   const gzDecompressedHasher = new IncrementalSha256();
   const gzDecompressedPorts: string[] = [];
 
-  try {
-    for (const port of portOrder) {
-      const source = params.inputs[port];
-      const isBlob = !(source instanceof Uint8Array);
-      const totalBytes = isBlob ? source.size : source.byteLength;
-      const portHasher = new IncrementalSha256();
+  const streamOneItem = async (
+    port: string,
+    source: StreamInputSource,
+    itemIndex?: number,
+    itemCount?: number,
+  ): Promise<StreamDigest> => {
+    const isBlob = !(source instanceof Uint8Array);
+    const totalBytes = isBlob ? source.size : source.byteLength;
+    const portHasher = new IncrementalSha256();
+    const extra = itemIndex !== undefined && itemCount !== undefined ? { itemIndex, itemCount } : {};
 
-      if (gzCompiled && decompressPortSet.has(port)) {
-        const gzSession = await tryCreateBrowserStreamSession(gzCompiled, {
-          config: {},
-          meta: resolvedMeta,
-          chunkCapacityBytes: totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0,
-        });
-        if (!gzSession) {
+    if (gzCompiled && decompressPortSet.has(port)) {
+      const gzSession = await tryCreateBrowserStreamSession(gzCompiled, {
+        config: {},
+        meta: resolvedMeta,
+        chunkCapacityBytes: totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0,
+      });
+      if (!gzSession) {
+        throw new WorkbenchError(
+          'preparation',
+          'Gzip decompression module does not support moonwater-stream-v1. Execution was not started.',
+        );
+      }
+      const gzStart = performance.now();
+      const forwardDecompressed = (decompressedView: Uint8Array) => {
+        if (decompressedView.byteLength === 0) return;
+        gzOutputBytesTotal += decompressedView.byteLength;
+        gzDecompressedHasher.update(decompressedView);
+        session.push(port, decompressedView, collectOutputView);
+      };
+      try {
+        if (totalBytes === 0) {
+          params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes, ...extra });
+        } else {
+          for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+            const end = Math.min(totalBytes, offset + chunkBytes);
+            const chunk = isBlob
+              ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+              : source.subarray(offset, end);
+            portHasher.update(chunk);
+            gzInputBytesTotal += chunk.byteLength;
+            gzSession.push('compressed', chunk, forwardDecompressed);
+            await flushPendingSinkChunks();
+            params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes, ...extra });
+          }
+        }
+        gzSession.endPort('compressed', forwardDecompressed);
+        await flushPendingSinkChunks();
+        gzSession.finish(forwardDecompressed);
+        await flushPendingSinkChunks();
+      } finally {
+        gzSession.dispose();
+      }
+      gzElapsedMsTotal += Math.max(0, performance.now() - gzStart);
+      if (!gzDecompressedPorts.includes(port)) gzDecompressedPorts.push(port);
+    } else if (totalBytes === 0) {
+      params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes, ...extra });
+    } else {
+      for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+        const end = Math.min(totalBytes, offset + chunkBytes);
+        const chunk = isBlob
+          ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+          : source.subarray(offset, end);
+        portHasher.update(chunk);
+        session.push(port, chunk, collectOutputView);
+        await flushPendingSinkChunks();
+        params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes, ...extra });
+      }
+    }
+
+    return {
+      bytes: portHasher.totalBytes(),
+      sha256: portHasher.digestHex(),
+    };
+  };
+
+  try {
+    for (const spec of portSpecs) {
+      const port = spec.name;
+      const raw = params.inputs[port];
+      if (spec.variadic) {
+        if (!session.endItem) {
           throw new WorkbenchError(
             'preparation',
-            'Gzip decompression module does not support moonwater-stream-v1. Execution was not started.',
+            `Variadic port "${port}" requires moonwater-stream-v2 mw_stream_end_item export.`,
           );
         }
-        const gzStart = performance.now();
-        const forwardDecompressed = (decompressedView: Uint8Array) => {
-          if (decompressedView.byteLength === 0) return;
-          gzOutputBytesTotal += decompressedView.byteLength;
-          gzDecompressedHasher.update(decompressedView);
-          session.push(port, decompressedView, collectOutputView);
-        };
-        try {
-          if (totalBytes === 0) {
-            params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
-          } else {
-            for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
-              const end = Math.min(totalBytes, offset + chunkBytes);
-              const chunk = isBlob
-                ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
-                : source.subarray(offset, end);
-              portHasher.update(chunk);
-              gzInputBytesTotal += chunk.byteLength;
-              gzSession.push('compressed', chunk, forwardDecompressed);
-              await flushPendingSinkChunks();
-              params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
-            }
-          }
-          gzSession.endPort('compressed', forwardDecompressed);
+        const items = Array.isArray(raw) ? raw : [raw];
+        const itemDigests: StreamDigest[] = [];
+        for (let idx = 0; idx < items.length; idx += 1) {
+          const digest = await streamOneItem(port, items[idx], idx, items.length);
+          session.endItem(port, collectOutputView);
           await flushPendingSinkChunks();
-          gzSession.finish(forwardDecompressed);
-          await flushPendingSinkChunks();
-        } finally {
-          gzSession.dispose();
+          itemDigests.push(digest);
         }
-        gzElapsedMsTotal += Math.max(0, performance.now() - gzStart);
-        gzDecompressedPorts.push(port);
-      } else if (totalBytes === 0) {
-        params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
+        session.endPort(port, collectOutputView);
+        await flushPendingSinkChunks();
+        inputDigests[port] = variadicStreamDigest(itemDigests);
       } else {
-        for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
-          const end = Math.min(totalBytes, offset + chunkBytes);
-          const chunk = isBlob
-            ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
-            : source.subarray(offset, end);
-          portHasher.update(chunk);
-          session.push(port, chunk, collectOutputView);
-          await flushPendingSinkChunks();
-          params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
+        if (Array.isArray(raw)) {
+          throw new WorkbenchError(
+            'config',
+            `Non-variadic input port "${port}" expects a single input source, not an array.`,
+          );
         }
+        const digest = await streamOneItem(port, raw);
+        session.endPort(port, collectOutputView);
+        await flushPendingSinkChunks();
+        inputDigests[port] = digest;
       }
-
-      session.endPort(port, collectOutputView);
-      await flushPendingSinkChunks();
-      inputDigests[port] = {
-        bytes: portHasher.totalBytes(),
-        sha256: portHasher.digestHex(),
-      };
     }
 
     session.finish(collectOutputView);
@@ -1029,10 +1196,74 @@ export class MoonwaterAbiV2Adapter implements DemoAdapter {
   }
 }
 
+export class MoonwaterStreamV2Adapter implements DemoAdapter {
+  readonly id = 'moonwater-stream-v2';
+  readonly supportedAbi = 'moonwater-stream-v2';
+  private exports: MoonwaterStreamV1Exports | null = null;
+
+  async prepare(moduleBytes: ArrayBuffer): Promise<void> {
+    let instance: WebAssembly.Instance;
+    try {
+      ({ instance } = await WebAssembly.instantiate(moduleBytes, {}));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'The module bytes were rejected.';
+      throw new WorkbenchError('preparation', `Module failed to instantiate. Execution was not started. ${detail}`);
+    }
+    if (!supportsStreaming(instance.exports) || instance.exports.mw_stream_abi_version() !== 2) {
+      throw new WorkbenchError(
+        'preparation',
+        'Module is missing moonwater-stream-v2 exports. Execution was not started.',
+      );
+    }
+    this.exports = instance.exports;
+  }
+
+  supportsStreaming(): boolean {
+    return supportsStreaming(this.exports);
+  }
+
+  streamPortOrder(): string[] {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v2. Execution was not started.');
+    }
+    return readStreamPortOrder(this.exports);
+  }
+
+  async executeStream(params: ExecuteStreamParams): Promise<StreamAdapterResult> {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v2. Execution was not started.');
+    }
+    return executeStream(this.exports, params);
+  }
+
+  async execute(inputBytes: ArrayBuffer, config: unknown): Promise<AdapterResult> {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module was not prepared. Execution was not started.');
+    }
+    const ports = readStreamPortOrder(this.exports);
+    if (ports.length !== 1) {
+      throw new WorkbenchError('preparation', 'Multi-port moonwater-stream-v2 module requires streaming execution.');
+    }
+    const res = await executeStream(this.exports, {
+      inputs: { [ports[0]]: [new Uint8Array(inputBytes)] },
+      config,
+    });
+    const buf = res.outputBytes
+      ? res.outputBytes.slice().buffer
+      : await res.outputBlob.arrayBuffer();
+    return { outputBytes: buf, preview: res.preview, warnings: res.warnings };
+  }
+
+  dispose(): void {
+    this.exports = null;
+  }
+}
+
 export function createAdapter(adapterId: string): DemoAdapter {
   if (adapterId === 'calibration-abi-v1') return new CalibrationAdapter();
   if (adapterId === 'moonwater-abi-v1') return new MoonwaterAbiV1Adapter();
   if (adapterId === 'moonwater-abi-v2') return new MoonwaterAbiV2Adapter();
+  if (adapterId === 'moonwater-stream-v2') return new MoonwaterStreamV2Adapter();
   throw new WorkbenchError('preparation', `No browser adapter is registered for ${adapterId}. Execution was not started.`);
 }
 

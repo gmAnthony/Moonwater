@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 42,
+  totalTools: 43,
   releasedTools: 42,
-  experimentalTools: 0,
-  streamingTools: 32,
+  experimentalTools: 1,
+  streamingTools: 33,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -115,6 +115,12 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-cat': {
+    standards: ['GA4GH SAMv1 §4.1 (BGZF)', 'GA4GH SAMv1 §4.2 (BAM)', 'moonwater-stream-v2'],
+    oracle: 'Zero-recompression BGZF concatenation goldens (unaligned ONT Dorado batches) + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

@@ -72,6 +72,8 @@ export {
   type SliceableInputSource,
   type StreamExecutionMeta,
   type StreamInputSource,
+  type StreamPortInput,
+  type StreamPortSpec,
   type StreamProgressEvent,
 } from './abi.js';
 

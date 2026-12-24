@@ -1,10 +1,11 @@
 //! Isolated linear-memory FFI runtime for `moonwater-abi-v1`, `moonwater-abi-v2`,
-//! and `moonwater-stream-v1`.
+//! `moonwater-stream-v1`, and `moonwater-stream-v2`.
 //!
 //! Contracts:
 //! - `specs/types/moonwater-abi-v1.md` (approved in ADR-0002)
 //! - `specs/types/moonwater-abi-v2.md` (approved in ADR-0007)
 //! - `specs/types/moonwater-stream-v1.md` (approved in ADR-0013)
+//! - `specs/types/moonwater-stream-v2.md` (approved in ADR-0026)
 //!
 //! License: `MIT OR Apache-2.0`.
 //!
@@ -22,6 +23,8 @@ pub const ABI_VERSION: u32 = 1;
 pub const ABI_VERSION_V2: u32 = 2;
 /// `moonwater-stream-v1` version identifier returned by `mw_stream_abi_version`.
 pub const STREAM_ABI_VERSION: u32 = 1;
+/// `moonwater-stream-v2` version identifier returned by `mw_stream_abi_version`.
+pub const STREAM_ABI_VERSION_V2: u32 = 2;
 
 /// Execution succeeded; output buffer holds canonical result bytes.
 pub const STATUS_OK: u32 = 0;
@@ -65,9 +68,13 @@ impl AbiError {
     }
 
     pub fn config(message: impl Into<String>) -> Self {
+        Self::config_kind("invalid_config", message)
+    }
+
+    pub fn config_kind(kind: &'static str, message: impl Into<String>) -> Self {
         Self {
             status: STATUS_CONFIG,
-            kind: "invalid_config",
+            kind,
             message: message.into(),
             line: None,
             record: None,
@@ -596,6 +603,8 @@ pub const DEFAULT_MAX_LINE_BYTES: u64 = 1024 * 1024;
 pub const DEFAULT_MAX_RECORD_BYTES: u64 = 1024 * 1024 * 1024;
 /// Default maximum indexed/buffered records for bounded-state tools (50,000,000).
 pub const DEFAULT_MAX_RECORDS: u64 = 50_000_000;
+/// Default maximum items permitted across a variadic streaming port (`moonwater-stream-v2`, 100,000).
+pub const DEFAULT_MAX_ITEMS: u64 = 100_000;
 
 /// Explicit execution limits passed to `mw_stream_begin` via the `meta` JSON object.
 ///
@@ -610,6 +619,7 @@ pub struct StreamMeta {
     pub max_line_bytes: Option<u64>,
     pub max_record_bytes: Option<u64>,
     pub max_records: Option<u64>,
+    pub max_items: Option<u64>,
 }
 
 impl StreamMeta {
@@ -667,6 +677,15 @@ impl StreamMeta {
         }
     }
 
+    /// Effective `maxItems` ceiling for variadic streaming ports (default: 100,000).
+    #[inline]
+    pub const fn effective_max_items(&self) -> u64 {
+        match self.max_items {
+            Some(v) => v,
+            None => DEFAULT_MAX_ITEMS,
+        }
+    }
+
     /// Parse strict execution `meta` JSON into [`StreamMeta`].
     ///
     /// An empty byte slice or `{}` yields [`StreamMeta::default`]. Any invalid
@@ -701,6 +720,7 @@ impl StreamMeta {
                     "maxLineBytes" => &mut meta.max_line_bytes,
                     "maxRecordBytes" => &mut meta.max_record_bytes,
                     "maxRecords" => &mut meta.max_records,
+                    "maxItems" => &mut meta.max_items,
                     other => {
                         return Err(AbiError::config(format!(
                             "unknown execution meta key `{other}`"
@@ -712,7 +732,13 @@ impl StreamMeta {
                         "duplicate execution meta key `{key}`"
                     )));
                 }
-                *slot = Some(p.parse_u64(&key)?);
+                let parsed = p.parse_u64(&key)?;
+                if key == "maxItems" && parsed == 0 {
+                    return Err(AbiError::config(
+                        "execution meta key `maxItems` must be >= 1",
+                    ));
+                }
+                *slot = Some(parsed);
 
                 p.skip_ws();
                 match p.peek() {
@@ -901,10 +927,49 @@ impl<'a> MetaJsonParser<'a> {
     }
 }
 
-/// Stateful push-streaming session implemented by `moonwater-stream-v1` tools.
+/// Port descriptor for `moonwater-stream-v2` (`specs/types/moonwater-stream-v2.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamPortSpec {
+    /// Non-empty UTF-8 port name.
+    pub name: &'static str,
+    /// Whether this port accepts `min_items..=max_items` sequential items separated by `mw_stream_end_item`.
+    pub variadic: bool,
+    /// Minimum number of completed items required before `mw_stream_end_port` succeeds.
+    pub min_items: u64,
+}
+
+impl StreamPortSpec {
+    /// Construct a single-stream (non-variadic) port descriptor.
+    pub const fn single(name: &'static str) -> Self {
+        Self {
+            name,
+            variadic: false,
+            min_items: 1,
+        }
+    }
+
+    /// Construct a variadic port descriptor requiring at least `min_items` completed items.
+    pub const fn variadic(name: &'static str, min_items: u64) -> Self {
+        Self {
+            name,
+            variadic: true,
+            min_items,
+        }
+    }
+}
+
+/// Stateful push-streaming session implemented by `moonwater-stream-v1` and `moonwater-stream-v2` tools.
 pub trait StreamSession {
     /// Process a chunk of bytes for `port`, appending any newly emitted output bytes to `out`.
     fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError>;
+
+    /// Signal EOF of the current item on a variadic `port` (`moonwater-stream-v2`),
+    /// appending any flushed output bytes to `out`.
+    fn end_item(&mut self, port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
+        Err(AbiError::config(format!(
+            "streaming port `{port}` does not support variadic items"
+        )))
+    }
 
     /// Signal EOF on `port`, appending any flushed output bytes to `out`.
     fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError>;
@@ -913,9 +978,40 @@ pub trait StreamSession {
     fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError>;
 }
 
+#[derive(Clone, Copy)]
+enum StreamPorts {
+    V1(&'static [&'static str]),
+    V2(&'static [StreamPortSpec]),
+}
+
+impl StreamPorts {
+    fn len(self) -> usize {
+        match self {
+            StreamPorts::V1(p) => p.len(),
+            StreamPorts::V2(s) => s.len(),
+        }
+    }
+
+    fn get(self, idx: usize) -> Option<StreamPortSpec> {
+        match self {
+            StreamPorts::V1(p) => p.get(idx).map(|&name| StreamPortSpec::single(name)),
+            StreamPorts::V2(s) => s.get(idx).copied(),
+        }
+    }
+
+    fn contains_in_range(self, range: std::ops::Range<usize>, port: &str) -> bool {
+        match self {
+            StreamPorts::V1(p) => p[range].contains(&port),
+            StreamPorts::V2(s) => s[range].iter().any(|spec| spec.name == port),
+        }
+    }
+}
+
 struct ActiveStreamSession {
-    port_order: &'static [&'static str],
+    ports: StreamPorts,
     next_port_idx: usize,
+    item_open: bool,
+    completed_items: u64,
     input_bytes: u64,
     output_bytes: u64,
     meta: StreamMeta,
@@ -939,27 +1035,32 @@ impl ActiveStreamSession {
         Ok(())
     }
 
-    fn validate_expected_port(&self, port: &str, op: &str) -> Result<(), AbiError> {
-        let Some(&expected) = self.port_order.get(self.next_port_idx) else {
+    fn validate_expected_port(&self, port: &str, op: &str) -> Result<StreamPortSpec, AbiError> {
+        let Some(expected) = self.ports.get(self.next_port_idx) else {
             return Err(AbiError::config(format!(
                 "cannot {op} port `{port}`: all declared streaming ports have already reached EOF"
             )));
         };
-        if port == expected {
-            return Ok(());
+        if port == expected.name {
+            return Ok(expected);
         }
-        if self.port_order[..self.next_port_idx].contains(&port) {
+        if self.ports.contains_in_range(0..self.next_port_idx, port) {
             return Err(AbiError::config(format!(
                 "cannot {op} port `{port}`: port has already reached EOF"
             )));
         }
-        if self.port_order[self.next_port_idx + 1..].contains(&port) {
+        if self
+            .ports
+            .contains_in_range((self.next_port_idx + 1)..self.ports.len(), port)
+        {
             return Err(AbiError::config(format!(
-                "out-of-order streaming port `{port}` on {op} (expected `{expected}` first)"
+                "out-of-order streaming port `{port}` on {op} (expected `{}` first)",
+                expected.name
             )));
         }
         Err(AbiError::config(format!(
-            "unknown streaming port `{port}` (expected `{expected}`)"
+            "unknown streaming port `{port}` (expected `{}`)",
+            expected.name
         )))
     }
 }
@@ -980,17 +1081,45 @@ pub fn stream_port_order_abi(ports: &[&str]) -> u32 {
     STATUS_OK
 }
 
-/// Safe slice-based driver for `mw_stream_begin`.
-///
-/// Resets any prior session, parses `meta_bytes` into [`StreamMeta`], invokes
-/// `begin(config, meta)`, clears the output buffer on `STATUS_OK`, and writes
-/// canonical `AbiError` JSON on error.
-pub fn stream_begin_slice<F>(
-    port_order: &'static [&'static str],
-    config: &[u8],
-    meta_bytes: &[u8],
-    begin: F,
-) -> u32
+/// Write the canonical UTF-8 JSON array of streaming port names from `StreamPortSpec`
+/// descriptors (`moonwater-stream-v2`).
+pub fn stream_port_order_v2_abi(specs: &[StreamPortSpec]) -> u32 {
+    let mut out = String::new();
+    out.push('[');
+    for (idx, spec) in specs.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_string(spec.name));
+    }
+    out.push(']');
+    set_output(out.into_bytes());
+    STATUS_OK
+}
+
+/// Write the canonical UTF-8 JSON array of `moonwater-stream-v2` port descriptors
+/// (lexicographically sorted keys: `minItems`, `name`, `variadic`) into the output buffer.
+pub fn stream_port_specs_abi(specs: &[StreamPortSpec]) -> u32 {
+    let mut out = String::new();
+    out.push('[');
+    for (idx, spec) in specs.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let min_items = if spec.variadic { spec.min_items } else { 1 };
+        let variadic = if spec.variadic { "true" } else { "false" };
+        let _ = write!(
+            out,
+            "{{\"minItems\":{min_items},\"name\":{},\"variadic\":{variadic}}}",
+            json_string(spec.name)
+        );
+    }
+    out.push(']');
+    set_output(out.into_bytes());
+    STATUS_OK
+}
+
+fn stream_begin_internal<F>(ports: StreamPorts, config: &[u8], meta_bytes: &[u8], begin: F) -> u32
 where
     F: FnOnce(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>,
 {
@@ -1009,8 +1138,10 @@ where
         Ok(session) => {
             STREAM_SESSION.with(|cell| {
                 *cell.borrow_mut() = Some(ActiveStreamSession {
-                    port_order,
+                    ports,
                     next_port_idx: 0,
+                    item_open: false,
+                    completed_items: 0,
                     input_bytes: 0,
                     output_bytes: 0,
                     meta,
@@ -1026,6 +1157,36 @@ where
             status
         }
     }
+}
+
+/// Safe slice-based driver for `mw_stream_begin` (`moonwater-stream-v1`).
+///
+/// Resets any prior session, parses `meta_bytes` into [`StreamMeta`], invokes
+/// `begin(config, meta)`, clears the output buffer on `STATUS_OK`, and writes
+/// canonical `AbiError` JSON on error.
+pub fn stream_begin_slice<F>(
+    port_order: &'static [&'static str],
+    config: &[u8],
+    meta_bytes: &[u8],
+    begin: F,
+) -> u32
+where
+    F: FnOnce(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>,
+{
+    stream_begin_internal(StreamPorts::V1(port_order), config, meta_bytes, begin)
+}
+
+/// Safe slice-based driver for `mw_stream_begin` (`moonwater-stream-v2`).
+pub fn stream_begin_v2_slice<F>(
+    port_specs: &'static [StreamPortSpec],
+    config: &[u8],
+    meta_bytes: &[u8],
+    begin: F,
+) -> u32
+where
+    F: FnOnce(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>,
+{
+    stream_begin_internal(StreamPorts::V2(port_specs), config, meta_bytes, begin)
 }
 
 /// Safe slice-based driver for `mw_stream_push`.
@@ -1048,10 +1209,28 @@ pub fn stream_push_slice(port_bytes: &[u8], chunk: &[u8]) -> u32 {
         return status;
     };
 
-    if let Err(err) = active.validate_expected_port(port, "push") {
-        let status = err.status;
-        set_output(err.to_canonical_json());
-        return status;
+    let spec = match active.validate_expected_port(port, "push") {
+        Ok(spec) => spec,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    if spec.variadic && !active.item_open {
+        let max_items = active.meta.effective_max_items();
+        let next_items = active.completed_items.checked_add(1);
+        if !matches!(next_items, Some(n) if n <= max_items) {
+            let err = AbiError::limit(
+                "too_many_items",
+                format!("variadic port `{port}` exceeds maxItems limit ({max_items})"),
+            );
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+        active.item_open = true;
     }
 
     let next_in = match active.input_bytes.checked_add(chunk.len() as u64) {
@@ -1091,6 +1270,80 @@ pub fn stream_push_slice(port_bytes: &[u8], chunk: &[u8]) -> u32 {
     }
 }
 
+/// Safe slice-based driver for `mw_stream_end_item` (`moonwater-stream-v2`).
+pub fn stream_end_item_slice(port_bytes: &[u8]) -> u32 {
+    let port = match std::str::from_utf8(port_bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            clear_stream_session();
+            let err = AbiError::config("streaming port name is not valid UTF-8");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    let Some(mut active) = STREAM_SESSION.with(|cell| cell.borrow_mut().take()) else {
+        let err = AbiError::config("no active streaming session (call mw_stream_begin first)");
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    };
+
+    let spec = match active.validate_expected_port(port, "end item on") {
+        Ok(spec) => spec,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    if !spec.variadic {
+        let err = AbiError::config(format!(
+            "cannot call mw_stream_end_item on non-variadic port `{port}`"
+        ));
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    }
+
+    let max_items = active.meta.effective_max_items();
+    let next_items = active.completed_items.checked_add(1);
+    if !matches!(next_items, Some(n) if n <= max_items) {
+        let err = AbiError::limit(
+            "too_many_items",
+            format!("variadic port `{port}` exceeds maxItems limit ({max_items})"),
+        );
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    }
+
+    let mut buf = take_output_buf();
+    match active.session.end_item(port, &mut buf) {
+        Ok(()) => {
+            if let Err(err) = active.account_output(buf.len()) {
+                let status = err.status;
+                set_output(err.to_canonical_json());
+                return status;
+            }
+            active.item_open = false;
+            active.completed_items += 1;
+            STREAM_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(active);
+            });
+            set_output(buf);
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
 /// Safe slice-based driver for `mw_stream_end_port`.
 pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
     let port = match std::str::from_utf8(port_bytes) {
@@ -1111,10 +1364,39 @@ pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
         return status;
     };
 
-    if let Err(err) = active.validate_expected_port(port, "end") {
-        let status = err.status;
-        set_output(err.to_canonical_json());
-        return status;
+    let spec = match active.validate_expected_port(port, "end") {
+        Ok(spec) => spec,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    if spec.variadic {
+        if active.item_open {
+            let err = AbiError::config_kind(
+                "unterminated_stream_item",
+                format!(
+                    "cannot end variadic port `{port}` while an item is open (call mw_stream_end_item first)"
+                ),
+            );
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+        if active.completed_items < spec.min_items {
+            let err = AbiError::config_kind(
+                "too_few_input_items",
+                format!(
+                    "variadic port `{port}` requires at least {} item(s), received {}",
+                    spec.min_items, active.completed_items
+                ),
+            );
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
     }
 
     let mut buf = take_output_buf();
@@ -1126,6 +1408,8 @@ pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
                 return status;
             }
             active.next_port_idx += 1;
+            active.item_open = false;
+            active.completed_items = 0;
             STREAM_SESSION.with(|cell| {
                 *cell.borrow_mut() = Some(active);
             });
@@ -1140,7 +1424,7 @@ pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
     }
 }
 
-/// Linear-memory FFI entry point backing `mw_stream_begin`.
+/// Linear-memory FFI entry point backing `mw_stream_begin` (`moonwater-stream-v1`).
 ///
 /// # Safety
 /// The host must pass valid immutable linear-memory ranges `(config_ptr, config_len)`
@@ -1180,6 +1464,46 @@ where
     stream_begin_slice(port_order, config, meta_bytes, begin)
 }
 
+/// Linear-memory FFI entry point backing `mw_stream_begin` (`moonwater-stream-v2`).
+///
+/// # Safety
+/// The host must pass valid immutable linear-memory ranges `(config_ptr, config_len)`
+/// and `(meta_ptr, meta_len)` for the duration of this call.
+pub unsafe fn stream_begin_v2_abi<F>(
+    port_specs: &'static [StreamPortSpec],
+    config_ptr: u32,
+    config_len: u32,
+    meta_ptr: u32,
+    meta_len: u32,
+    begin: F,
+) -> u32
+where
+    F: FnOnce(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>,
+{
+    clear_stream_session();
+
+    // SAFETY: Upheld by host contract for `mw_stream_begin`.
+    let config = match unsafe { borrow_host_slice(config_ptr, config_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    // SAFETY: Upheld by host contract for `mw_stream_begin`.
+    let meta_bytes = match unsafe { borrow_host_slice(meta_ptr, meta_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    stream_begin_v2_slice(port_specs, config, meta_bytes, begin)
+}
+
 /// Linear-memory FFI entry point backing `mw_stream_push`.
 ///
 /// # Safety
@@ -1208,6 +1532,26 @@ pub unsafe fn stream_push_abi(port_ptr: u32, port_len: u32, chunk_ptr: u32, chun
     };
 
     stream_push_slice(port_bytes, chunk)
+}
+
+/// Linear-memory FFI entry point backing `mw_stream_end_item` (`moonwater-stream-v2`).
+///
+/// # Safety
+/// The host must pass a valid immutable linear-memory range `(port_ptr, port_len)`
+/// for the duration of this call.
+pub unsafe fn stream_end_item_abi(port_ptr: u32, port_len: u32) -> u32 {
+    // SAFETY: Upheld by host contract for `mw_stream_end_item`.
+    let port_bytes = match unsafe { borrow_host_slice(port_ptr, port_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            clear_stream_session();
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    stream_end_item_slice(port_bytes)
 }
 
 /// Linear-memory FFI entry point backing `mw_stream_end_port`.
@@ -1242,8 +1586,12 @@ pub fn stream_finish_abi() -> u32 {
         return status;
     };
 
-    if active.next_port_idx != active.port_order.len() {
-        let missing = active.port_order[active.next_port_idx];
+    if active.next_port_idx != active.ports.len() {
+        let missing = active
+            .ports
+            .get(active.next_port_idx)
+            .map(|s| s.name)
+            .unwrap_or("<unknown>");
         let err = AbiError::config(format!(
             "cannot finish streaming session: port `{missing}` has not reached EOF"
         ));
@@ -1331,6 +1679,117 @@ macro_rules! export_moonwater_stream_v1 {
         ) -> u32 {
             // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
             unsafe { $crate::stream_push_abi(port_ptr, port_len, chunk_ptr, chunk_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_end_port(port_ptr: u32, port_len: u32) -> u32 {
+            // SAFETY: Host passes valid immutable buffer allocated via `mw_alloc`.
+            unsafe { $crate::stream_end_port_abi(port_ptr, port_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_finish() -> u32 {
+            $crate::stream_finish_abi()
+        }
+    };
+}
+
+/// Export the standalone `moonwater-stream-v2` (variadic streaming) entry points
+/// for a `wasm32` `cdylib` crate (`specs/types/moonwater-stream-v2.md`).
+///
+/// Includes `mw_alloc`, `mw_dealloc`, `mw_output_ptr`, `mw_output_len`, plus the
+/// full `moonwater-stream-v2` streaming surface (`mw_stream_abi_version() == 2`,
+/// `mw_stream_port_order`, `mw_stream_port_specs`, `mw_stream_begin`,
+/// `mw_stream_push`, `mw_stream_end_item`, `mw_stream_end_port`, `mw_stream_finish`).
+///
+/// `$port_specs` must be a `&'static [StreamPortSpec]` slice, and `$begin` must
+/// have signature `fn(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>`.
+#[macro_export]
+macro_rules! export_moonwater_stream_v2 {
+    ($port_specs:expr, $begin:path) => {
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_alloc(len: u32) -> u32 {
+            $crate::abi_alloc(len)
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_dealloc(ptr: u32, len: u32) {
+            // SAFETY: Host passes exact `(ptr, len)` returned by `mw_alloc`.
+            unsafe { $crate::abi_dealloc(ptr, len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_output_ptr() -> u32 {
+            $crate::output_ptr()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_output_len() -> u32 {
+            $crate::output_len()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_abi_version() -> u32 {
+            $crate::STREAM_ABI_VERSION_V2
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_port_order() -> u32 {
+            $crate::stream_port_order_v2_abi($port_specs)
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_port_specs() -> u32 {
+            $crate::stream_port_specs_abi($port_specs)
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_begin(
+            config_ptr: u32,
+            config_len: u32,
+            meta_ptr: u32,
+            meta_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe {
+                $crate::stream_begin_v2_abi(
+                    $port_specs,
+                    config_ptr,
+                    config_len,
+                    meta_ptr,
+                    meta_len,
+                    $begin,
+                )
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_push(
+            port_ptr: u32,
+            port_len: u32,
+            chunk_ptr: u32,
+            chunk_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe { $crate::stream_push_abi(port_ptr, port_len, chunk_ptr, chunk_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_end_item(port_ptr: u32, port_len: u32) -> u32 {
+            // SAFETY: Host passes valid immutable buffer allocated via `mw_alloc`.
+            unsafe { $crate::stream_end_item_abi(port_ptr, port_len) }
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -1993,5 +2452,144 @@ mod tests {
         assert_eq!(stream_end_port_slice(b"alignments"), STATUS_OK);
         assert_eq!(output_bytes(), b"PARTIAL_NO_NL");
         assert_eq!(stream_finish_abi(), STATUS_OK);
+    }
+
+    struct MockVariadicSession {
+        items: usize,
+        cur: Vec<u8>,
+    }
+
+    impl StreamSession for MockVariadicSession {
+        fn push(&mut self, _port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
+            self.cur.extend_from_slice(chunk);
+            Ok(())
+        }
+
+        fn end_item(&mut self, _port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {
+            self.items += 1;
+            if self.items > 1 {
+                out.push(b'|');
+            }
+            out.extend_from_slice(&self.cur);
+            self.cur.clear();
+            Ok(())
+        }
+
+        fn end_port(&mut self, _port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
+            Ok(())
+        }
+
+        fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
+            out.extend_from_slice(format!(":{}", self.items).as_bytes());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stream_v2_variadic_lifecycle_and_errors() {
+        static SPECS: &[StreamPortSpec] = &[StreamPortSpec::variadic("alignments", 1)];
+        assert_eq!(stream_port_order_v2_abi(SPECS), STATUS_OK);
+        assert_eq!(output_bytes(), br#"["alignments"]"#);
+        assert_eq!(stream_port_specs_abi(SPECS), STATUS_OK);
+        assert_eq!(
+            output_bytes(),
+            br#"[{"minItems":1,"name":"alignments","variadic":true}]"#
+        );
+
+        // Happy path: 3 items, including a 0-byte item and chunked pushes.
+        assert_eq!(
+            stream_begin_v2_slice(SPECS, b"{}", b"{}", |_, _| Ok(Box::new(
+                MockVariadicSession {
+                    items: 0,
+                    cur: Vec::new()
+                }
+            ))),
+            STATUS_OK
+        );
+        let mut collected = Vec::new();
+        assert_eq!(stream_push_slice(b"alignments", b"ab"), STATUS_OK);
+        assert_eq!(stream_push_slice(b"alignments", b"c"), STATUS_OK);
+        assert_eq!(stream_end_item_slice(b"alignments"), STATUS_OK);
+        collected.extend_from_slice(&output_bytes());
+        // 0-byte item ended without prior push
+        assert_eq!(stream_end_item_slice(b"alignments"), STATUS_OK);
+        collected.extend_from_slice(&output_bytes());
+        assert_eq!(stream_push_slice(b"alignments", b"xyz"), STATUS_OK);
+        assert_eq!(stream_end_item_slice(b"alignments"), STATUS_OK);
+        collected.extend_from_slice(&output_bytes());
+        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_OK);
+        collected.extend_from_slice(&output_bytes());
+        assert_eq!(stream_finish_abi(), STATUS_OK);
+        collected.extend_from_slice(&output_bytes());
+        assert_eq!(collected, b"abc||xyz:3");
+
+        // Unterminated item fails closed on end_port with `unterminated_stream_item`.
+        assert_eq!(
+            stream_begin_v2_slice(SPECS, b"{}", b"{}", |_, _| Ok(Box::new(
+                MockVariadicSession {
+                    items: 0,
+                    cur: Vec::new()
+                }
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"abc"), STATUS_OK);
+        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_CONFIG);
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("unterminated_stream_item"));
+
+        // Too few items fails closed with `too_few_input_items`.
+        assert_eq!(
+            stream_begin_v2_slice(SPECS, b"{}", b"{}", |_, _| Ok(Box::new(
+                MockVariadicSession {
+                    items: 0,
+                    cur: Vec::new()
+                }
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_CONFIG);
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("too_few_input_items"));
+
+        // maxItems enforcement fails closed with `too_many_items`.
+        assert_eq!(
+            stream_begin_v2_slice(SPECS, b"{}", br#"{"maxItems":2}"#, |_, _| Ok(Box::new(
+                MockVariadicSession {
+                    items: 0,
+                    cur: Vec::new()
+                }
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"1"), STATUS_OK);
+        assert_eq!(stream_end_item_slice(b"alignments"), STATUS_OK);
+        assert_eq!(stream_push_slice(b"alignments", b"2"), STATUS_OK);
+        assert_eq!(stream_end_item_slice(b"alignments"), STATUS_OK);
+        assert_eq!(stream_push_slice(b"alignments", b"3"), STATUS_LIMIT);
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("too_many_items"));
+
+        // maxItems == 0 rejected in StreamMeta.
+        assert_eq!(
+            StreamMeta::parse(br#"{"maxItems":0}"#).unwrap_err().status,
+            STATUS_CONFIG
+        );
+
+        // end_item rejected on non-variadic port.
+        static SINGLE_SPECS: &[StreamPortSpec] = &[StreamPortSpec::single("header")];
+        assert_eq!(
+            stream_begin_v2_slice(SINGLE_SPECS, b"{}", b"{}", |_, _| Ok(Box::new(
+                MockVariadicSession {
+                    items: 0,
+                    cur: Vec::new()
+                }
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_end_item_slice(b"header"), STATUS_CONFIG);
     }
 }

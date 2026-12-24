@@ -436,9 +436,9 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
   await expect(
     page.getByTestId('roadmap-horizons').getByRole('link', { name: 'Tracked issues' }).first(),
   ).toHaveAttribute('href', 'https://github.com/gmAnthony/Moonwater/milestone/1');
-  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText(
-    'All 42 microtools are graduated and frozen at 1.0.0 (0 experimental 0.x tools remaining).',
-  );
+  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText('bam-cat');
+  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText('@0.1.0');
+  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText('ADR-0026');
   await expect(page.getByTestId('roadmap-graduation-tracker')).not.toContainText('mlp-infer');
   await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Scope, Verification Philosophy/ })).toBeVisible();

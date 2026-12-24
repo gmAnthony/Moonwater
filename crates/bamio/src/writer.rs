@@ -69,7 +69,7 @@ fn deflate_append(chunk: &[u8], compressor: &mut Compress, out: &mut Vec<u8>) ->
 /// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
 /// appending exact deterministic bytes directly into `out` and strictly enforcing
 /// `block_len <= 65,536` (`BSIZE <= 65,535`).
-fn compress_bgzf_chunk_into(
+pub(crate) fn compress_bgzf_chunk_into(
     chunk: &[u8],
     compressor: &mut Compress,
     out: &mut Vec<u8>,

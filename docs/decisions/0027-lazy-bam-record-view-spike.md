@@ -1,10 +1,10 @@
-# ADR-0026: Zero-Copy `BamRecordView` & Deferred Background BAM Verification Spike (Issue #144)
+# ADR-0027: Zero-Copy `BamRecordView` & Deferred Background BAM Verification Spike (Issue #144)
 
 - **Date:** 2026-12-24
 - **Status:** Proposed — **Recommendation: Defer/Drop Tier 2 Deferred Verification; Optional Tier 1 Synchronous Zero-Copy View**
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Tracking issue:** [gmAnthony/Moonwater#144](https://github.com/gmAnthony/Moonwater/issues/144) (gated on [gmAnthony/Moonwater#135](https://github.com/gmAnthony/Moonwater/issues/135))
-- **Scope:** `crates/bamio/src/{reader,record}.rs`, `crates/bam-{stats,filter,redact,depth,allele-counts,umi-stats,chimeric}/src/lib.rs`, `crates/cli/src/receipt.rs` (only if Tier 2 / indexed-slice receipts were ever adopted), `docs/decisions/0026-lazy-bam-record-view-spike.md`
+- **Scope:** `crates/bamio/src/{reader,record}.rs`, `crates/bam-{stats,filter,redact,depth,allele-counts,umi-stats,chimeric}/src/lib.rs`, `crates/cli/src/receipt.rs` (only if Tier 2 / indexed-slice receipts were ever adopted), `docs/decisions/0027-lazy-bam-record-view-spike.md`
 - **Constitutional basis:** [CONSTITUTION.md](../../CONSTITUTION.md) Articles 1 (Priorities & Trade-offs), 2 (Evidence Before Claims), 3 (Privacy & Execution Boundaries), 4 (Explicit Inputs, Outputs, and Provenance), 5 (Portability & Numerical Guarantees), 7 (Scientific Configuration and Models), 11 (`#![forbid(unsafe_code)]`), and 12 (Versioning & Human Authority)
 
 ---

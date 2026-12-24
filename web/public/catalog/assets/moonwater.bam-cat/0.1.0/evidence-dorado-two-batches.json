@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact zero-recompression BGZF splicing across two unaligned Dorado-style BAM batches, valid 28-byte BGZF EOF marker, and native/WASM byte-for-byte parity. Component conformance only."}
