@@ -3,15 +3,21 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FORMAL_MODULES } from '../pages/formalProofs.ts';
 import {
+  ADR,
+  BENCHMARK_PROVENANCE,
   BENCHMARK_RECORD_PATH,
   COMPARISON_ROWS,
   COMPILED_INPUT_MB,
+  COMPILED_OUTPUT_SHA,
   COMPILED_ROWS,
+  DESIGN_ROWS,
   ECOSYSTEM_COMPARISON_PATH,
   FORMAL_THEOREM_COUNT,
+  INVARIANCE_ROWS,
+  PRINCIPLES,
   QUICK_BENCHMARK_RECORD_PATH,
   QUICK_COMPILED,
-  TECHNIQUES,
+  type EvidenceLink,
 } from './content.ts';
 
 const repoPath = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -29,8 +35,16 @@ function tableRows(markdown: string): Map<string, string[]> {
 }
 
 describe('home page benchmark figures match the committed records', () => {
-  const standard = tableRows(read(BENCHMARK_RECORD_PATH));
+  const standardText = read(BENCHMARK_RECORD_PATH);
+  const standard = tableRows(standardText);
   const quick = tableRows(read(QUICK_BENCHMARK_RECORD_PATH));
+
+  it('provenance note matches the record header', () => {
+    expect(standardText).toContain(`git \`${BENCHMARK_PROVENANCE.gitLine}\``);
+    expect(standardText).toContain(`Recorded at:** \`${BENCHMARK_PROVENANCE.recordedAt}`);
+    expect(standardText).toContain('4 logical CPUs, 15.6 GiB RAM');
+    expect(standardText).toContain('`samtools 1.19.2`; `bcftools 1.19`');
+  });
 
   it.each(COMPARISON_ROWS.flatMap((row) => [row.moonwater1, row.moonwater4, row.reference1, row.reference4].map((timing) => ({ row, timing }))))(
     '$timing.sourceLabel',
@@ -52,7 +66,7 @@ describe('home page benchmark figures match the committed records', () => {
     expect(cells?.[3]).toBe(row.medianMs);
     expect(cells?.[4]).toBe(row.iqrMs);
     expect(cells?.[7]).toBe(row.artifactKiB);
-    expect(cells?.[8]).toMatch(/^`True`/);
+    expect(cells?.[8]).toBe(`\`True\` (\`${COMPILED_OUTPUT_SHA}\`)`);
   });
 
   it('quick-preset compiled figures', () => {
@@ -77,23 +91,51 @@ describe('home page claims stay tied to evidence', () => {
     expect(FORMAL_THEOREM_COUNT).toBe(total);
   });
 
-  it('every technique links to evidence, and decision links resolve to committed records', () => {
-    expect(new Set(TECHNIQUES.map((technique) => technique.id)).size).toBe(TECHNIQUES.length);
-    for (const technique of TECHNIQUES) {
-      expect(technique.evidence.length, technique.id).toBeGreaterThan(0);
-      for (const link of technique.evidence) {
-        const slug = link.to?.match(/^\/about\/decisions\/(.+)$/)?.[1];
-        if (slug) expect(existsSync(repoPath(`docs/decisions/${slug}.md`)), `${technique.id}: ${slug}`).toBe(true);
-      }
+  it('every decision link resolves to a committed record', () => {
+    const links: EvidenceLink[] = [...Object.values(ADR), ...PRINCIPLES.map((p) => p.link), ...INVARIANCE_ROWS.map((r) => r.evidence), ...DESIGN_ROWS.map((r) => r.evidence)];
+    for (const link of links) {
+      expect(link.to ?? link.href, link.label).toBeTruthy();
+      const slug = link.to?.match(/^\/about\/decisions\/(.+)$/)?.[1];
+      if (slug) expect(existsSync(repoPath(`docs/decisions/${slug}.md`)), slug).toBe(true);
     }
   });
+});
 
-  it('shows fusion as a preview while ADR-0025 is not accepted', () => {
-    const adr = read('docs/decisions/0025-phase-e-bioinformatics-fusion-compiler.md');
-    const compiled = TECHNIQUES.find((technique) => technique.id === 'compiled');
-    if (!/^-?\s*\*{0,2}Status:?\*{0,2}\s*Accepted/im.test(adr)) {
-      expect(compiled?.status.label).toMatch(/preview/i);
-      expect(compiled?.technical.join(' ')).toMatch(/preview/i);
+/** Number of entries in a WebAssembly module's import section (0 when it has none). */
+function wasmImportCount(bytes: Uint8Array): number {
+  const leb = (at: number): [number, number] => {
+    let result = 0;
+    let shift = 0;
+    let i = at;
+    for (;;) {
+      const byte = bytes[i++];
+      result |= (byte & 0x7f) << shift;
+      shift += 7;
+      if (byte < 0x80) return [result, i];
     }
+  };
+  let i = 8; // magic + version
+  while (i < bytes.length) {
+    const id = bytes[i++];
+    const [size, body] = leb(i);
+    if (id === 2) return leb(body)[0];
+    i = body + size;
+  }
+  return 0;
+}
+
+describe('“modules that import nothing” holds for the served catalog', () => {
+  const snapshot = JSON.parse(read('web/public/catalog/snapshot.json')) as {
+    artifacts: Array<{ target: string; asset: { path: string; bytes: number } }>;
+  };
+  const browser = snapshot.artifacts.filter((artifact) => artifact.target === 'wasm32-browser');
+
+  it('ships browser modules', () => {
+    expect(browser.length).toBeGreaterThan(0);
+  });
+
+  it.each(browser.map((artifact) => artifact.asset.path))('%s has no imports', (path) => {
+    const bytes = new Uint8Array(readFileSync(repoPath(`web/public/catalog/${path}`)));
+    expect(wasmImportCount(bytes)).toBe(0);
   });
 });

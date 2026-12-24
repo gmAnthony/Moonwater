@@ -1,294 +1,436 @@
 /*
- * Home page illustration styles. The rest of the site keeps its neutral,
- * status-only palette; the "moonlit water" navy and teal accents below are
- * scoped to .mw-home so they never leak into catalog or evidence pages.
+ * Home page. Same neutral, light-only tokens as the rest of the catalog:
+ * ink, grey and hairline rules, no accent hue. Charts use ink for Moonwater
+ * and grey for everything else, so color stays reserved for status.
  */
+
 .mw-home {
-  --mw-navy: oklch(0.33 0.07 262);
-  --mw-navy-soft: oklch(0.955 0.014 262);
-  --mw-teal: oklch(0.62 0.1 195);
-  --mw-teal-strong: oklch(0.48 0.085 200);
-  --mw-teal-soft: oklch(0.955 0.03 195);
-  --mw-amber: var(--warning);
+  --mw-ink: var(--foreground);
+  --mw-rule: color-mix(in oklch, var(--foreground) 85%, transparent);
+  --mw-grey: oklch(0.78 0 0);
+  --mw-faint: oklch(0.93 0 0);
 }
 
-.mw-home .mw-accent-text {
-  color: var(--mw-teal-strong);
+/* Heavier rule that opens a section or a table, as in a printed journal. */
+.mw-home .mw-rule {
+  border-top: 1px solid var(--mw-rule);
 }
 
-.mw-home .mw-hero-panel {
-  background:
-    radial-gradient(120% 90% at 85% 0%, var(--mw-navy-soft) 0%, transparent 60%),
-    linear-gradient(180deg, var(--background) 0%, var(--mw-teal-soft) 100%);
+.mw-home .mw-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
+/* Journal-style tables: rule above and below, hairlines inside, no boxes. */
+.mw-home .mw-table {
+  border-top: 1px solid var(--mw-rule);
+  border-bottom: 1px solid var(--mw-rule);
+}
+
+.mw-home .mw-table thead tr {
+  border-bottom-color: var(--mw-rule);
+}
+
+.mw-home .mw-table th {
+  height: auto;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  font-weight: 500;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  vertical-align: bottom;
+}
+
+.mw-home .mw-table td {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  vertical-align: top;
+}
+
+.mw-home .mw-table tbody tr:hover {
+  background: transparent;
+}
+
+/* Charts */
 .mw-svg {
   display: block;
-  overflow: hidden;
+  overflow: visible;
 }
 
-.mw-svg text {
+.mw-chart .mw-grid {
+  stroke: var(--mw-faint);
+  stroke-width: 1;
+}
+
+.mw-chart .mw-axis {
+  stroke: var(--mw-rule);
+  stroke-width: 1;
+}
+
+.mw-chart text {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
   fill: var(--muted-foreground);
 }
 
-.mw-svg .mw-label {
-  fill: var(--mw-navy);
+.mw-chart .mw-chart-value {
+  fill: var(--mw-ink);
   font-weight: 500;
 }
 
-.mw-svg .mw-small {
+.mw-chart .mw-chart-head {
   font-size: 9.5px;
 }
 
-.mw-svg .mw-strong-text {
-  fill: var(--mw-teal-strong);
-  font-weight: 500;
-}
-
-.mw-svg .mw-warn-text {
-  fill: var(--mw-amber);
-  font-weight: 500;
-}
-
-.mw-svg .mw-ok-text {
-  fill: var(--success);
-  font-weight: 500;
-}
-
-.mw-svg .mw-on-teal {
-  fill: var(--background);
-  font-weight: 500;
-}
-
-.mw-node {
-  fill: var(--background);
-  stroke: var(--mw-navy);
-  stroke-width: 1.25;
-}
-
-.mw-node-soft {
-  fill: var(--mw-navy-soft);
-  stroke: var(--mw-navy);
-  stroke-width: 1.25;
-}
-
-.mw-node-ghost {
-  fill: color-mix(in oklch, var(--background) 85%, transparent);
-  stroke: var(--mw-navy);
-  stroke-width: 1.25;
-}
-
-.mw-region {
-  fill: none;
-  stroke: color-mix(in oklch, var(--mw-navy) 30%, transparent);
-  stroke-width: 1.25;
-  stroke-dasharray: 5 5;
-}
-
-.mw-wire {
-  fill: none;
-  stroke: color-mix(in oklch, var(--mw-navy) 22%, transparent);
-  stroke-width: 1.5;
-}
-
-.mw-wire-dashed {
-  fill: none;
-  stroke: var(--mw-navy);
-  stroke-width: 1.25;
-  stroke-dasharray: 4 4;
-}
-
-.mw-wire-flow {
-  fill: none;
-  stroke: var(--mw-teal);
-  stroke-width: 1.5;
-  stroke-dasharray: 3 7;
-  animation: mw-dash 1.2s linear infinite;
-}
-
-.mw-packet,
-.mw-teal-fill {
-  fill: var(--mw-teal);
-}
-
-.mw-packet-alt {
-  fill: var(--mw-navy);
-}
-
-.mw-teal-soft-fill {
-  fill: var(--mw-teal-soft);
-  stroke: var(--mw-teal);
+.mw-chart .mw-row-rule {
+  stroke: var(--mw-faint);
   stroke-width: 1;
 }
 
-.mw-navy-fill {
-  fill: var(--mw-navy);
-}
-
-.mw-navy-soft-fill {
-  fill: var(--mw-navy-soft);
-  stroke: var(--mw-navy);
+.mw-chart .mw-span {
+  stroke: var(--mw-grey);
   stroke-width: 1;
 }
 
-.mw-packet-drop,
-.mw-amber-fill {
-  fill: var(--mw-amber);
-}
-
-.mw-muted-fill {
-  fill: var(--muted);
-  stroke: var(--border);
+.mw-chart .mw-median {
+  stroke: var(--mw-ink);
   stroke-width: 1;
+  stroke-dasharray: 2 3;
 }
 
-.mw-bg-fill {
-  fill: var(--background);
-}
-
-.mw-ok-fill {
-  fill: var(--success);
-}
-
-.mw-amber-stroke {
-  fill: none;
-  stroke: var(--mw-amber);
+.mw-chart .mw-tick {
+  stroke: var(--mw-ink);
   stroke-width: 2;
+  transition: stroke 120ms ease-out;
 }
 
-.mw-text-lines {
-  stroke: color-mix(in oklch, var(--mw-navy) 35%, transparent);
+.mw-chart:has(.mw-tick-hover) .mw-tick:not(.mw-tick-hover) {
+  stroke: var(--mw-grey);
+}
+
+.mw-chart .mw-dot {
+  fill: var(--mw-ink);
+  stroke: var(--background);
   stroke-width: 1.5;
-  stroke-linecap: round;
 }
 
-.mw-wave-line {
-  fill: none;
-  stroke: var(--mw-teal);
+.mw-chart .mw-dot-bounded {
+  fill: var(--background);
+  stroke: var(--mw-ink);
   stroke-width: 1.25;
 }
 
-/* Frame-by-frame illustrations move between states with transitions. */
-.mw-move {
-  transition:
-    transform 520ms cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 320ms ease,
-    fill 320ms ease;
+.mw-chart .mw-dot-full {
+  fill: var(--mw-grey);
 }
 
-.mw-grow-x {
-  transform-box: fill-box;
-  transform-origin: left center;
-  transition: transform 520ms ease;
+.mw-chart .mw-ring {
+  fill: none;
+  stroke: var(--mw-ink);
+  stroke-width: 1;
 }
 
-.mw-fade {
-  transition: opacity 400ms ease;
+.mw-chart .mw-halo {
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }
 
-.mw-wave {
-  animation: mw-wave 10s linear infinite;
+.mw-hbar {
+  height: 0.5rem;
+  border-radius: 1px;
+  background: var(--mw-ink);
 }
 
-.mw-wave-slow {
-  animation: mw-wave 16s linear infinite;
+/* Demo report */
+.mw-chart .mw-col {
+  fill: var(--mw-ink);
+  transition: fill 120ms ease-out;
 }
 
-.mw-shimmer {
-  animation: mw-shimmer 3.6s ease-in-out infinite;
+.mw-chart .mw-col-low {
+  fill: var(--mw-grey);
 }
 
-.mw-pulse {
-  animation: mw-pulse 2.6s ease-in-out infinite;
+.mw-chart:has(.mw-col-hover) .mw-col:not(.mw-col-hover) {
+  fill: var(--mw-faint);
 }
 
-.mw-return {
-  animation: mw-return 760ms ease-in forwards;
+.mw-seg {
+  display: block;
+  min-width: 2px;
 }
 
-.mw-svg[data-active='false'] *,
-.mw-home[data-motion='paused'] .mw-svg * {
-  animation-play-state: paused !important;
-}
+.mw-seg-a { background: var(--mw-ink); }
+.mw-seg-c { background: oklch(0.45 0 0); }
+.mw-seg-g { background: oklch(0.62 0 0); }
+.mw-seg-t { background: var(--mw-grey); }
+.mw-seg-n { background: oklch(0.88 0 0); }
 
-@keyframes mw-dash {
-  to {
-    stroke-dashoffset: -20;
-  }
-}
-
-@keyframes mw-wave {
-  to {
-    transform: translateX(-140px);
-  }
-}
-
-@keyframes mw-shimmer {
-  0%,
-  100% {
-    opacity: 0.2;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
-@keyframes mw-pulse {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 0.7;
-  }
-}
-
-@keyframes mw-return {
-  from {
-    transform: translateX(0);
-    opacity: 0.9;
-  }
-  to {
-    transform: translateX(-300px);
-    opacity: 0.15;
-  }
+.mw-hbar-thin {
+  height: 0.375rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mw-move,
-  .mw-grow-x,
-  .mw-fade {
+  .mw-chart .mw-col {
+    transition: none;
+  }
+
+  .mw-chart .mw-tick {
     transition: none;
   }
 }
 
-.mw-ring {
-  fill: none;
-  stroke: var(--mw-teal);
-  stroke-width: 1;
+/* Hero water: crisp dither pixels, fading out before the fact strip. */
+.mw-water canvas {
+  image-rendering: pixelated;
 }
 
-.mw-cloud {
-  fill: var(--muted);
-  stroke: none;
+.mw-water {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
 }
 
-.mw-x-ring {
-  fill: var(--background);
-  stroke: var(--destructive);
-  stroke-width: 1.5;
+[data-water-zone] {
+  isolation: isolate;
 }
 
-.mw-x-stroke {
-  fill: none;
-  stroke: var(--destructive);
-  stroke-width: 1.5;
+/*
+ * The story. A dotted "stream" runs down the left rail, echoing the hero's
+ * dithered water; each chapter sits on it as a dot. Large screens only.
+ */
+@media (min-width: 64rem) {
+  .mw-story::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0.3125rem;
+    width: 2px;
+    background-image: radial-gradient(circle, var(--mw-grey) 0.75px, transparent 1.25px);
+    background-size: 2px 6px;
+    background-repeat: repeat-y;
+    mask-image: linear-gradient(to bottom, transparent, #000 4rem, #000 calc(100% - 6rem), transparent);
+  }
 }
 
-.mw-navy-stroke {
-  fill: none;
-  stroke: var(--mw-navy);
-  stroke-width: 1.5;
+.mw-chapter-dot {
+  position: relative;
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--background);
+  border: 1.5px solid var(--mw-ink);
+}
+
+.mw-chapter-dot::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 999px;
+  background: var(--mw-ink);
+}
+
+.mw-bridge {
+  border-top: 1px solid var(--border);
+  color: var(--mw-ink);
+}
+
+.mw-bridge span {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color 150ms ease-out;
+}
+
+.mw-bridge:hover span {
+  text-decoration-color: var(--mw-grey);
+}
+
+/* Demo: one filter fanning out into three summaries. */
+.mw-flow-branch {
+  position: relative;
+}
+
+@media (min-width: 40rem) {
+  .mw-flow-head {
+    position: relative;
+  }
+
+  .mw-flow-head::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -1.25rem;
+    width: 1.25rem;
+    border-top: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branches {
+    position: relative;
+  }
+
+  .mw-flow-branch::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: -1.25rem;
+    width: 1.25rem;
+    border-top: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branch::after {
+    content: '';
+    position: absolute;
+    left: -1.25rem;
+    top: -0.25rem;
+    bottom: -0.25rem;
+    border-left: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branch:first-child::after {
+    top: 50%;
+  }
+
+  .mw-flow-branch:last-child::after {
+    bottom: 50%;
+  }
+}
+
+.mw-status {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--mw-faint);
+  border: 1px solid var(--mw-grey);
+}
+
+.mw-status-running {
+  background: var(--mw-ink);
+  border-color: var(--mw-ink);
+  animation: mw-pulse 900ms ease-in-out infinite alternate;
+}
+
+.mw-status-ok {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.mw-status-error {
+  background: var(--destructive);
+  border-color: var(--destructive);
+}
+
+@keyframes mw-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-status-running {
+    animation: none;
+  }
+
+  .mw-bridge span {
+    transition: none;
+  }
+}
+
+/*
+ * Scroll-in. A <Reveal> wrapper gets .mw-in once it is in view; marks inside
+ * carry their own delay in --mw-d, ordered left to right. Short, eased, and
+ * only opacity and transform. Reduced motion shows everything at once.
+ */
+.mw-reveal .mw-pop,
+.mw-reveal .mw-grow,
+.mw-reveal .mw-rise,
+.mw-reveal .mw-fade {
+  transform-box: fill-box;
+  transition:
+    opacity 380ms ease-out var(--mw-d, 0ms),
+    transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--mw-d, 0ms),
+    fill 120ms ease-out,
+    stroke 120ms ease-out;
+}
+
+.mw-reveal .mw-pop {
+  transform-origin: center;
+}
+
+.mw-reveal .mw-grow {
+  transform-origin: center;
+}
+
+.mw-reveal .mw-rise {
+  transform-origin: bottom;
+}
+
+.mw-reveal:not(.mw-in) .mw-pop {
+  opacity: 0;
+  transform: scale(0.2);
+}
+
+.mw-reveal:not(.mw-in) .mw-grow {
+  opacity: 0;
+  transform: scaleY(0);
+}
+
+.mw-reveal:not(.mw-in) .mw-rise {
+  transform: scaleY(0);
+}
+
+.mw-reveal:not(.mw-in) .mw-fade {
+  opacity: 0;
+}
+
+/* Lines draw from left to right. */
+.mw-reveal .mw-draw {
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 900ms cubic-bezier(0.4, 0, 0.2, 1) var(--mw-d, 0ms);
+}
+
+.mw-reveal:not(.mw-in) .mw-draw {
+  clip-path: inset(0 100% 0 0);
+}
+
+/* Table rows and figure rows settle in one after another. */
+.mw-reveal :is(tbody > tr, .mw-stagger > *) {
+  transition:
+    opacity 360ms ease-out,
+    transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.mw-reveal:not(.mw-in) :is(tbody > tr, .mw-stagger > *) {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(2) { transition-delay: 50ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(3) { transition-delay: 100ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(4) { transition-delay: 150ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(5) { transition-delay: 200ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(6) { transition-delay: 250ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(7) { transition-delay: 300ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(8) { transition-delay: 350ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(n + 9) { transition-delay: 400ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-reveal *,
+  .mw-reveal *::before,
+  .mw-reveal *::after {
+    transition: none !important;
+  }
+
+  .mw-reveal:not(.mw-in) :is(.mw-pop, .mw-grow, .mw-rise, .mw-fade, tbody > tr, .mw-stagger > *) {
+    opacity: 1;
+    transform: none;
+  }
+
+  .mw-reveal:not(.mw-in) .mw-draw {
+    clip-path: none;
+  }
 }
