@@ -114,10 +114,62 @@ print(json.dumps({"wall": wall, "maxrss": usage.ru_maxrss, "code": os.waitstatus
 """
 
 
+# A tiny C spawner (fork, exec, wait4) keeps the harness's own memory out of the
+# child's ru_maxrss: Linux counts the pre-exec pages of a forked child, so a
+# Python parent would add several MiB to every reading. Falls back to a minimal
+# Python spawner when no C compiler is available; the floor is recorded either way.
+C_SPAWNER = r"""
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/resource.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    int out = open(argv[1], O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(out, 1);
+        int devnull = open("/dev/null", O_WRONLY);
+        dup2(devnull, 2);
+        execvp(argv[2], argv + 2);
+        _exit(127);
+    }
+    int status;
+    struct rusage ru;
+    wait4(pid, &status, 0, &ru);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double wall = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+    printf("{\"wall\": %.3f, \"maxrss\": %ld, \"code\": %d}\n", wall, ru.ru_maxrss, code);
+    return 0;
+}
+"""
+
+_SPAWNER_CMD: list[str] = []
+
+
+def spawner(tmpdir: Path) -> str:
+    """Build the C spawner if a compiler exists; returns a description of what is used."""
+    cc = shutil.which("cc")
+    if cc:
+        src = tmpdir / "spawn.c"
+        exe = tmpdir / "spawn"
+        src.write_text(C_SPAWNER)
+        if subprocess.run([cc, "-O2", "-o", str(exe), str(src)], capture_output=True).returncode == 0:
+            _SPAWNER_CMD[:] = [str(exe)]
+            return "C fork/exec/wait4 spawner"
+    _SPAWNER_CMD[:] = [sys.executable, "-I", "-S", "-c", SPAWNER]
+    return "python3 -I -S fork spawner"
+
+
 def run_once(cmd: list[str]) -> tuple[float, float, str]:
     """Wall ms, peak RSS MiB, stdout."""
     with tempfile.NamedTemporaryFile() as out:
-        spawned = subprocess.run([sys.executable, "-I", "-S", "-c", SPAWNER, out.name, *cmd], capture_output=True, text=True, check=True)
+        spawned = subprocess.run([*_SPAWNER_CMD, out.name, *cmd], capture_output=True, text=True, check=True)
         r = json.loads(spawned.stdout)
         if r["code"] != 0:
             raise SystemExit(f"command failed: {cmd}")
@@ -255,6 +307,8 @@ def main() -> int:
             for _ in range(args.repeat):
                 f.write(one)
         del one
+        spawner_kind = spawner(tmpdir)
+        floor_mib = statistics.median(run_once(["true"])[1] for _ in range(3))
         empty = tmpdir / "empty.fastq"
         empty.write_bytes(b"")
         plain = tmpdir / "plain_python.py"
@@ -306,7 +360,8 @@ def main() -> int:
                 "python": python_version,
                 "biopython": bio_version,
                 "seqkit": seqkit_version,
-                "method": "median wall time on a warm page cache after one warm-up; peak RSS from wait4 ru_maxrss via a minimal python3 -I -S fork spawner (a few MiB floor)",
+                "method": f"median wall time on a warm page cache after one warm-up; peak RSS from wait4 ru_maxrss via a {spawner_kind}",
+                "spawnerFloorMiB": round(floor_mib, 1),
             },
             "results": [{k: v for k, v in r.items() if k != "stdout"} for r in results],
             "sizesBytes": sizes,
@@ -326,7 +381,7 @@ def main() -> int:
         f"- **Machine:** {record['provenance']['machine']}",
         f"- **Input:** HG002 R1 sample repeated {args.repeat}x, `{mb:.2f} MB` plain FASTQ; every program agreed: `{expected}`",
         f"- **References:** `{python_version}`; Biopython `{bio_version}`; `{seqkit_version}`",
-        f"- **Method:** {record['provenance']['method']}; all single-threaded",
+        f"- **Method:** {record['provenance']['method']} (`true` reads {record['provenance']['spawnerFloorMiB']} MiB); all single-threaded",
         "",
         "| Program | Median (ms) | IQR (ms) | Peak RSS (MiB) | Peak RSS, empty input (MiB) | Reps |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
