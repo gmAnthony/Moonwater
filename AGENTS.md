@@ -12,6 +12,10 @@ Read [CONSTITUTION.md](CONSTITUTION.md), [docs/agentic-development.md](docs/agen
 - Never claim scientific validation, untested browser/target support, or unmeasured benchmarks. Report exact commands run and actual results honestly.
 - Include the Moonwater provenance header (tool ID, version, contract, `MIT OR Apache-2.0` license, and modification disclaimer) in copyable microtool source files.
 
+## Website
+
+Changes under `web/` follow [docs/design-system.md](docs/design-system.md): tokens, type, layout, the water flourish, and how terse UI copy should be.
+
 ## Verification commands
 
 Run the checks relevant to your change from the repository root:

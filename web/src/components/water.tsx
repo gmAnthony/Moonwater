@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { prefersReducedMotion } from './motion-context.ts';
+import { prefersReducedMotion } from '../home/motion-context.ts';
 
 /*
  * Decorative, dithered water surface behind the hero. A small height field
@@ -21,6 +21,18 @@ const AMBIENT_MS = [2200, 4200] as const;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 /** Dot color: a light grey from the neutral ramp, so text above stays crisp. */
 const INK: [number, number, number] = [196, 196, 196];
+
+/**
+ * How the resting texture fades toward the left, behind text: the column weight
+ * runs from `floor` up to 1 between `from` and `to` (fractions of the width).
+ */
+type Ramp = { floor: number; from: number; to: number };
+const RAMPS = {
+  /** Home hero: tall, with a short headline column on the left. */
+  hero: { floor: 0.3, from: 0.28, to: 0.62 },
+  /** Page headers: short band, text runs further right, so keep the left clear. */
+  band: { floor: 0, from: 0.42, to: 0.85 },
+} satisfies Record<string, Ramp>;
 
 type Surface = { w: number; h: number; cur: Float32Array; next: Float32Array; image: ImageData };
 
@@ -69,11 +81,11 @@ const smooth = (a: number, b: number, v: number) => {
  * ripple slope rides on top. The resting texture is lighter on the left, behind
  * the copy; ripples a visitor makes show at full strength everywhere.
  */
-function render(ctx: CanvasRenderingContext2D, s: Surface, time: number) {
+function render(ctx: CanvasRenderingContext2D, s: Surface, time: number, ramp: Ramp) {
   const { w, h, cur, image } = s;
   const data = image.data;
   const column = new Float32Array(w);
-  for (let x = 0; x < w; x++) column[x] = 0.3 + 0.7 * smooth(0.28, 0.62, x / w);
+  for (let x = 0; x < w; x++) column[x] = ramp.floor + (1 - ramp.floor) * smooth(ramp.from, ramp.to, x / w);
   for (let y = 0; y < h; y++) {
     const t = y / (h - 1);
     const depth = 0.1 * t * t;
@@ -108,8 +120,12 @@ function bleed(host: HTMLElement) {
   host.style.top = `${m.top - p.top}px`;
 }
 
-/** Place inside a `relative` element marked `data-water-zone`; clicks anywhere in that zone ripple. */
-export function WaterBackground() {
+/**
+ * Place inside a `relative` element marked `data-water-zone`; clicks anywhere in that zone ripple.
+ * `hero` is the home page; `band` is the shorter page-header flourish.
+ */
+export function WaterBackground({ variant = 'hero' }: { variant?: keyof typeof RAMPS } = {}) {
+  const ramp = RAMPS[variant];
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -134,7 +150,7 @@ export function WaterBackground() {
       surface = makeSurface(ctx, host.clientWidth, host.clientHeight);
       canvas.width = surface.w;
       canvas.height = surface.h;
-      render(ctx, surface, clock);
+      render(ctx, surface, clock, ramp);
     };
 
     const loop = (now: number) => {
@@ -149,7 +165,7 @@ export function WaterBackground() {
         steps++;
       }
       if (!reduced) clock = now / 1000;
-      render(ctx, surface, clock);
+      render(ctx, surface, clock, ramp);
       moving = peak > SETTLE;
       // The swell keeps the loop alive unless motion is reduced; then it stops once ripples settle.
       if ((moving || !reduced) && visible && !document.hidden) frame = requestAnimationFrame(loop);
@@ -215,7 +231,7 @@ export function WaterBackground() {
       zone.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [ramp]);
 
   return (
     <div ref={hostRef} aria-hidden="true" className="mw-water pointer-events-none absolute bottom-0 -z-10">

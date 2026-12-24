@@ -34,7 +34,7 @@ import {
 } from '../home/content.ts';
 import { groupByDomain, homeStats, type HomeStats } from '../home/stats.ts';
 import { Reveal } from '../home/reveal.tsx';
-import { WaterBackground } from '../home/water.tsx';
+import { WaterBackground } from '../components/water.tsx';
 import { GITHUB_RELEASES_URL, NPM_WASM_URL, PYPI_MOONWATER_URL, WORKFLOW_MODULES_URL, githubBlobUrl } from '../lib/links.ts';
 import { cn } from '../lib/utils.ts';
 import '../home/home.css';

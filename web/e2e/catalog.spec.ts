@@ -420,15 +420,13 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
     'https://pypi.org/project/moonwater/',
   );
 
-  await expect(page.getByTestId('catalog-workflow-quickstarts')).toBeVisible();
-  await expect(
-    page.getByTestId('catalog-workflow-quickstarts').getByRole('link', { name: /View Roadmap/ }),
-  ).toHaveAttribute('href', '/about/roadmap');
+  // The roadmap's "usable today" workflows live on the roadmap only, not repeated on the tools page.
+  await expect(page.getByTestId('catalog-workflow-quickstarts')).toHaveCount(0);
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Roadmap' }).click();
   await expect(page).toHaveURL(/\/about\/roadmap$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
-  await expect(page.getByTestId('roadmap-posture-callout')).toContainText('Last-Mile Usefulness Over Tool Sprawl');
+  await expect(page.getByTestId('roadmap-posture-callout')).toContainText('last-mile usefulness');
   await expect(page.getByTestId('roadmap-usable-today')).toBeVisible();
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Evidence-Grade Performance at Real Scale');
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Specialization-Driven Speed Within the Constitution');
@@ -459,7 +457,7 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
   // Decisions index lists all ADRs cleanly
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Decisions' }).click();
   await expect(page).toHaveURL(/\/about\/decisions$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Architecture Decisions' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Architecture decisions' })).toBeVisible();
   await expect(page.getByText('ADR-0001')).toBeVisible();
   await expect(page.getByText('ADR-0009')).toBeVisible();
   await page.getByRole('link', { name: /ADR-0001/ }).click();
@@ -475,16 +473,16 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
   await expect(page.getByRole('link', { name: 'Anthony Miller' }).first()).toHaveAttribute('href', 'https://github.com/gmAnthony');
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Validation' }).click();
-  await expect(page.getByText('Benchmarked ≠ Component-Verified ≠ Clinically Validated')).toBeVisible();
-  await page.getByRole('link', { name: 'Differential Characterization Report' }).click();
+  await expect(page.getByText('Benchmarked ≠ component-verified ≠ clinically validated')).toBeVisible();
+  await page.getByRole('link', { name: 'Differential characterization' }).click();
   await expect(page).toHaveURL(/\/about\/validation\/differential$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Differential Characterization Report' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Differential characterization' })).toBeVisible();
 
-  await page.getByRole('link', { name: '← Validation Overview' }).click();
+  await page.getByRole('link', { name: '← Validation' }).click();
   await expect(page).toHaveURL(/\/about\/validation$/);
-  await page.getByRole('link', { name: 'Formal Verification Pilot (Lean 4)' }).click();
+  await page.getByRole('link', { name: 'Formal verification (Lean 4)' }).click();
   await expect(page).toHaveURL(/\/about\/validation\/formal$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Formal Verification Pilot (Lean 4)' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Formal verification (Lean 4)' })).toBeVisible();
   await expect(page.getByText('VcfNormalize', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('IntervalAlgebra', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('ParallelMonoid', { exact: false }).first()).toBeVisible();

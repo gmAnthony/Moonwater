@@ -276,7 +276,7 @@ export function ToolFormalProofCard({ toolId }: { toolId: string }) {
             to="/about/validation/formal"
             className="text-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-foreground/80"
           >
-            Read full Formal Verification Pilot →
+            Read the formal verification page →
           </Link>
         </div>
         <CollapsibleContent className="pt-3">

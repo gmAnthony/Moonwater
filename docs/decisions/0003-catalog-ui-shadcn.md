@@ -26,6 +26,9 @@
    serves (`MOONWATER_PUBLIC_DIR`). They still exercise the workbench paths that real tools do not
    (mismatch, unimplemented policy, trap, cancel, timeout, deprecated, planned, illustrative).
 
+The visual rules that grew from these decisions (tokens, type, layout, copy) are kept in
+[docs/design-system.md](../design-system.md).
+
 ## Website dependencies (build-time class, Article 10)
 
 | Package | Version | License | Why | Transitive additions |

@@ -65,7 +65,7 @@ function parseMarkdown(
       }
       const text = line.slice(2).trim();
       blocks.push(
-        <h2 key={blocks.length} id={slugifyHeading(text)} className="pt-2 text-lg font-semibold tracking-tight">
+        <h2 key={blocks.length} id={slugifyHeading(text)} className="pt-2 text-lg font-medium tracking-tight">
           {renderInline(text, docDir)}
         </h2>,
       );
@@ -75,8 +75,8 @@ function parseMarkdown(
     if (line.startsWith('## ')) {
       const text = line.slice(3).trim();
       const cls = variant === 'article'
-        ? 'scroll-mt-20 border-b pb-2 pt-6 text-xl font-semibold tracking-tight text-foreground'
-        : 'scroll-mt-20 pt-2 text-base font-semibold tracking-tight';
+        ? 'mw-rule scroll-mt-20 pt-4 mt-4 text-xl font-medium tracking-tight text-foreground'
+        : 'scroll-mt-20 pt-2 text-base font-medium tracking-tight';
       blocks.push(
         <h2 key={blocks.length} id={slugifyHeading(text)} className={cls}>
           {renderInline(text, docDir)}
@@ -89,8 +89,8 @@ function parseMarkdown(
     if (line.startsWith('### ')) {
       const text = line.slice(4).trim();
       const cls = variant === 'article'
-        ? 'scroll-mt-20 pt-4 text-base font-semibold tracking-tight text-foreground'
-        : 'scroll-mt-20 pt-2 text-sm font-semibold tracking-tight';
+        ? 'scroll-mt-20 pt-4 text-base font-medium tracking-tight text-foreground'
+        : 'scroll-mt-20 pt-2 text-sm font-medium tracking-tight';
       blocks.push(
         <h3 key={blocks.length} id={slugifyHeading(text)} className={cls}>
           {renderInline(text, docDir)}
@@ -103,7 +103,7 @@ function parseMarkdown(
     if (line.startsWith('#### ')) {
       const text = line.slice(5).trim();
       blocks.push(
-        <h4 key={blocks.length} id={slugifyHeading(text)} className="scroll-mt-20 pt-2 text-sm font-semibold tracking-tight text-foreground">
+        <h4 key={blocks.length} id={slugifyHeading(text)} className="scroll-mt-20 pt-2 text-sm font-medium tracking-tight text-foreground">
           {renderInline(text, docDir)}
         </h4>,
       );
