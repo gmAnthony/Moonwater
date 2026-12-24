@@ -1,0 +1,45 @@
+/*
+ * Recipe-compiler section. Grey blocks for each stage, ink for the one
+ * stage that is Moonwater's own (the IR). No accent hue.
+ */
+
+.mw-compile {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 64rem) {
+  .mw-compile {
+    grid-template-columns: repeat(3, minmax(0, 1fr) auto) minmax(0, 1fr);
+  }
+
+  .mw-compile-arrow {
+    flex-direction: column;
+    padding-top: 1.75rem;
+  }
+}
+
+.mw-compile-block {
+  background: var(--mw-faint);
+}
+
+.mw-compile-ours {
+  background: var(--mw-ink);
+  color: var(--background);
+}
+
+.mw-chip {
+  display: block;
+  width: fit-content;
+  border-radius: 2px;
+  padding: 0.125rem 0.375rem;
+  background: var(--background);
+}
+
+.mw-compile-ours .mw-chip-ink {
+  background: color-mix(in oklch, var(--background) 16%, transparent);
+  color: var(--background);
+}
+
+.mw-home .mw-hbar-grey {
+  background: var(--mw-grey);
+}

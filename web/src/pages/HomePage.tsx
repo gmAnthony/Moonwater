@@ -11,6 +11,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.
 import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
 import { perfStats, type PerfStats } from '../home/perf.ts';
 import { RecipeDemo } from '../home/recipe-demo.tsx';
+import { CompilerPipeline, FusionTable } from '../home/compiler.tsx';
+import { FUSION_ADR, FUSION_PROVENANCE, FUSION_RECORD_PATH, fusionSummary } from '../home/fusion.ts';
 import {
   ADR,
   BENCHMARK_IS_PROVISIONAL,
@@ -102,6 +104,7 @@ export function HomePage() {
       <div className="mw-story relative space-y-24 pt-16 lg:space-y-32 lg:pt-20">
         <WhyChapter perf={perf} stats={stats} />
         <HowChapter perf={perf} />
+        <CompilerChapter />
         <WhereChapter stats={stats} perf={perf} />
         {catalog ? <TryChapter catalog={catalog} /> : null}
         <TrustChapter stats={stats} />
@@ -206,7 +209,7 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
       label="The idea"
       title="Don’t hold what you’ve already read."
       lede="A pipeline’s memory mostly goes to data it has finished with. Moonwater tools keep only what the answer needs, so memory stays flat however large the file gets."
-      bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
+      bridge={{ text: 'Chain several tools, and the compiler makes them one pass.', to: 'compile' }}
     >
       <ol className="grid gap-8 sm:grid-cols-3 sm:gap-10">
         {HOW_IDEAS.map((idea, index) => (
@@ -246,6 +249,35 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
           <DesignTable />
         </CollapsibleContent>
       </Collapsible>
+    </Chapter>
+  );
+}
+
+function CompilerChapter() {
+  const summary = fusionSummary();
+  const pct = (share: number) => Math.round(share * 100);
+  return (
+    <Chapter
+      id="compile"
+      label="The compiler"
+      title="A chain of tools, compiled into one pass."
+      lede="Moonwater has its own intermediate representation between a recipe and machine code. It finds steps that read the same data and merges them, so each record is parsed once."
+      bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
+    >
+      <CompilerPipeline />
+
+      <figure className="space-y-4">
+        <div className="overflow-x-auto">
+          <FusionTable />
+        </div>
+        <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
+          <span className="font-medium text-foreground">Fused against unfused.</span> Same recipe, same input, byte-identical output. On one thread the fused
+          program used {pct(summary.minCpuSaved)}–{pct(summary.maxCpuSaved)}% less CPU but was slower on {summary.slowerAt1} of {summary.count} recipes.{' '}
+          <span className="font-medium text-foreground">Provisional:</span> synthetic inputs over 100 MB on a {FUSION_PROVENANCE.machine}; the record names
+          commit <span className="mw-num">{FUSION_PROVENANCE.gitLine}</span>, but the code it measured was committed after it.{' '}
+          <TextLink link={{ label: 'Record', href: githubBlobUrl(FUSION_RECORD_PATH) }} /> · <TextLink link={FUSION_ADR} className="mw-num" />
+        </figcaption>
+      </figure>
     </Chapter>
   );
 }
