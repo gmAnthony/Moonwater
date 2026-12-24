@@ -63,6 +63,21 @@ describe('buildToolCliCommand', () => {
       `moonwater run moonwater.fastq-pair-check@1.0.0 --config '{"idMatching":"illumina","mismatchPolicy":"report"}' --input-port 'r1=donor'\\''s R1.fq.gz' --input-port 'r2=lane 1/R2.fq.gz' --decompress-port r1=gzip --decompress-port r2=gzip --output pair-check.json --receipt receipt.json`,
     );
   });
+
+  it('preserves exact order for repeatable variadic port arrays (e.g. moonwater.bam-cat)', () => {
+    const cmd = buildToolCliCommand({
+      toolId: 'moonwater.bam-cat',
+      version: '0.1.0',
+      config: { headerPolicy: 'strict' },
+      inputPorts: {
+        alignments: ['batch_02.bam', 'batch_01.bam', 'batch 03.bam'],
+      },
+      outputFilename: 'merged.bam',
+    });
+    expect(cmd).toBe(
+      `moonwater run moonwater.bam-cat@0.1.0 --config '{"headerPolicy":"strict"}' --input-port alignments=batch_02.bam --input-port alignments=batch_01.bam --input-port 'alignments=batch 03.bam' --output merged.bam --receipt receipt.json`,
+    );
+  });
 });
 
 describe('buildRecipeCliCommand', () => {

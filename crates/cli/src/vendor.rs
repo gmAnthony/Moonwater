@@ -232,6 +232,10 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
         contents: include_str!("../../bamio/src/lib.rs"),
     },
     EmbeddedSource {
+        rel_path: "src/bgzf.rs",
+        contents: include_str!("../../bamio/src/bgzf.rs"),
+    },
+    EmbeddedSource {
         rel_path: "src/error.rs",
         contents: include_str!("../../bamio/src/error.rs"),
     },
@@ -313,6 +317,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         shared_deps: &[SharedDep::BamIo, SharedDep::VcfIo],
         cargo_toml: include_str!("../../bam-allele-counts/Cargo.toml"),
         lib_rs: include_str!("../../bam-allele-counts/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.bam-cat",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-cat",
+        lib_name: "moonwater_bam_cat",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo],
+        cargo_toml: include_str!("../../bam-cat/Cargo.toml"),
+        lib_rs: include_str!("../../bam-cat/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.bam-chimeric",

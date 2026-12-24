@@ -3,7 +3,7 @@ import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import type { Artifact, Asset, ComparisonPolicy, Ref } from '../catalog/types.ts';
 import type { ExpectationChoice } from '../catalog/model.ts';
-import type { StreamDecompressionMetrics, StreamInputSource } from './adapter.ts';
+import type { StreamDecompressionMetrics, StreamInputSource, StreamPortInput } from './adapter.ts';
 import { compareOutput, previewOutput, type Comparison } from './compare.ts';
 import {
   type BrowserExecutionProfileOptions,
@@ -39,6 +39,8 @@ export type StreamingProgress = {
   tier: ExecutionMemoryTier;
   note: string;
   active: boolean;
+  itemIndex?: number;
+  itemCount?: number;
 };
 
 export type OutputWritableSink = {
@@ -89,9 +91,9 @@ export type RunInput = {
   artifact: Artifact;
   input?: Asset;
   inputPortName?: string;
-  inputs?: Record<string, Asset>;
+  inputs?: Record<string, Asset | Asset[]>;
   localInput?: LocalRunInput;
-  localInputs?: Record<string, LocalRunInput>;
+  localInputs?: Record<string, LocalRunInput | LocalRunInput[]>;
   moduleAsset: Asset;
   config: Record<string, unknown>;
   expectation: ExpectationChoice;
@@ -111,6 +113,8 @@ type WorkerProgressMessage = {
   bytesProcessed: number;
   totalBytes: number;
   chunkBytes: number;
+  itemIndex?: number;
+  itemCount?: number;
 };
 
 type WorkerOutputChunkMessage = {
@@ -150,10 +154,20 @@ const idleView: WorkbenchView = {
   warnings: [],
 };
 
-function localInputSize(local: LocalRunInput): number {
+function localInputSize(local: LocalRunInput | LocalRunInput[]): number {
+  if (Array.isArray(local)) {
+    return local.reduce((sum, item) => sum + localInputSize(item), 0);
+  }
   if (local.bytes) return local.bytes.byteLength;
   if (local.file) return local.file.size;
   return 0;
+}
+
+function assetInputSize(asset: Asset | Asset[]): number {
+  if (Array.isArray(asset)) {
+    return asset.reduce((sum, item) => sum + item.bytes, 0);
+  }
+  return asset.bytes;
 }
 
 async function materializeLocalInput(local: LocalRunInput): Promise<Uint8Array> {
@@ -239,7 +253,7 @@ export function useWorkbench() {
       if (isMultiInput && input.inputs) {
         for (const [portName, asset] of Object.entries(input.inputs)) {
           const override = input.localInputs?.[portName];
-          declaredInputBytes += override ? localInputSize(override) : asset.bytes;
+          declaredInputBytes += override ? localInputSize(override) : assetInputSize(asset);
         }
       } else if (input.input) {
         declaredInputBytes = input.localInput ? localInputSize(input.localInput) : input.input.bytes;
@@ -286,7 +300,7 @@ export function useWorkbench() {
         }, timeoutBudget);
       };
 
-      // Prepare target WASM module first to inspect moonwater-stream-v1 capability.
+      // Prepare target WASM module first to inspect moonwater-stream-v1 / v2 capability.
       const moduleCopy = moduleBytes.slice();
       worker.postMessage({ type: 'prepare', runId, adapterId, moduleBytes: moduleCopy.buffer }, [moduleCopy.buffer]);
       const prepared = await nextMessage(worker, runId, abort.signal);
@@ -299,7 +313,7 @@ export function useWorkbench() {
       if (input.outputSink && !prepared.supportsStreaming) {
         throw new WorkbenchError(
           'preparation',
-          'This module does not support moonwater-stream-v1 streaming output to disk. Execution was not started.',
+          'This module does not support streaming output to disk. Execution was not started.',
         );
       }
 
@@ -319,16 +333,30 @@ export function useWorkbench() {
               ? Object.keys(input.inputs).sort()
               : [input.inputPortName && input.inputPortName.length > 0 ? input.inputPortName : 'input'];
 
-        const streamInputs: Record<string, StreamInputSource> = {};
+        const streamInputs: Record<string, StreamPortInput> = {};
         const transferables: Transferable[] = [];
 
         if (isMultiInput && input.inputs) {
           const entries = Object.entries(input.inputs);
           const resolved = await Promise.all(
-            entries.map(async ([portName, asset]) => {
+            entries.map(async ([portName, asset]): Promise<readonly [string, StreamPortInput]> => {
               const override = input.localInputs?.[portName];
               if (override) {
-                return [portName, streamSourceForLocal(override)] as const;
+                if (Array.isArray(override)) {
+                  const sources = override.map((item) => {
+                    const src = streamSourceForLocal(item);
+                    return src instanceof Uint8Array ? src.slice() : src;
+                  });
+                  return [portName, sources] as const;
+                }
+                const src = streamSourceForLocal(override);
+                return [portName, src instanceof Uint8Array ? src.slice() : src] as const;
+              }
+              if (Array.isArray(asset)) {
+                const items = await Promise.all(
+                  asset.map(async (item) => (await fetchCatalogAsset(item, abort.signal)).slice()),
+                );
+                return [portName, items] as const;
               }
               const bytes = await fetchCatalogAsset(asset, abort.signal);
               return [portName, bytes.slice()] as const;
@@ -337,7 +365,13 @@ export function useWorkbench() {
           if (runSeq.current !== runId) return;
           for (const [portName, source] of resolved) {
             streamInputs[portName] = source;
-            if (source instanceof Uint8Array) {
+            if (Array.isArray(source)) {
+              for (const item of source) {
+                if (item instanceof Uint8Array) {
+                  transferables.push(item.buffer);
+                }
+              }
+            } else if (source instanceof Uint8Array) {
               transferables.push(source.buffer);
             }
           }
@@ -374,10 +408,12 @@ export function useWorkbench() {
         }
 
         const firstPort = portOrder[0];
-        const firstSource = streamInputs[firstPort];
-        const firstTotal = firstSource
-          ? (firstSource instanceof Uint8Array ? firstSource.byteLength : firstSource.size)
+        const firstRaw = streamInputs[firstPort];
+        const firstItem = Array.isArray(firstRaw) ? firstRaw[0] : firstRaw;
+        const firstTotal = firstItem
+          ? (firstItem instanceof Uint8Array ? firstItem.byteLength : firstItem.size)
           : 0;
+        const firstItemCount = Array.isArray(firstRaw) ? firstRaw.length : undefined;
 
         setView({ ...idleView, phase: 'ready', summary: 'Ready. Starting streaming execution.' });
         await Promise.resolve();
@@ -391,6 +427,7 @@ export function useWorkbench() {
           tier: profile.tier,
           note: profile.note,
           active: true,
+          ...(firstItemCount !== undefined ? { itemIndex: 0, itemCount: firstItemCount } : {}),
         };
         const runningSummary = input.outputSink
           ? `Streaming directly to ${input.outputSink.filename} in a worker.`
@@ -440,6 +477,8 @@ export function useWorkbench() {
               tier: profile.tier,
               note: profile.note,
               active: true,
+              ...(progressMsg.itemIndex !== undefined ? { itemIndex: progressMsg.itemIndex } : {}),
+              ...(progressMsg.itemCount !== undefined ? { itemCount: progressMsg.itemCount } : {}),
             };
             setView((prev) => ({
               ...prev,
@@ -618,6 +657,12 @@ export function useWorkbench() {
         const loaded = await Promise.all(
           entries.map(async ([portName, asset]) => {
             const override = input.localInputs?.[portName];
+            if (Array.isArray(override) || Array.isArray(asset)) {
+              throw new WorkbenchError(
+                'preparation',
+                `Variadic input port "${portName}" requires a moonwater-stream-v2 WASM module.`,
+              );
+            }
             const bytes = override
               ? await materializeLocalInput(override)
               : await fetchCatalogAsset(asset, abort.signal);
@@ -801,7 +846,7 @@ export function useWorkbench() {
           const portEntries = await Promise.all(
             Object.entries(input.inputs).map(async ([portName, asset]) => {
               const bytes = multiFixtures[portName];
-              const sha256 = input.localInputs?.[portName]
+              const sha256 = input.localInputs?.[portName] || Array.isArray(asset)
                 ? await sha256Hex(bytes)
                 : asset.sha256;
               return [portName, { bytes: bytes.byteLength, sha256 }] as const;

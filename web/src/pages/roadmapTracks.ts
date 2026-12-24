@@ -149,6 +149,13 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     targetRelease: 'v1.5.0',
     remainingGate: 'Multi-cohort Tumor–Normal somatic LOH & low-purity burn-in corpus (Gate 5)',
   },
+  'moonwater.bam-cat': {
+    tier: 'Tier A',
+    adrId: 'ADR-0026',
+    adrSlug: '0026-variadic-streaming-ports-bam-cat-and-bam-index',
+    targetRelease: 'v1.8.0',
+    remainingGate: 'Multi-batch ONT Dorado & aligned BAM differential burn-in vs samtools cat (Gate 5)',
+  },
   'moonwater.bam-chimeric': {
     tier: 'Tier A',
     adrId: 'ADR-0018',

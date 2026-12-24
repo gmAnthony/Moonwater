@@ -140,9 +140,10 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 42);
+    assert_eq!(arr.len(), 43);
     for adapter_id in [
         "moonwater.bam-allele-counts",
+        "moonwater.bam-cat",
         "moonwater.bam-depth",
         "moonwater.bam-filter",
         "moonwater.bam-mod-pileup",

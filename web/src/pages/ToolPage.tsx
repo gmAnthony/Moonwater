@@ -1,6 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { AlertTriangle, Check, Copy, Download, ExternalLink, FileCode2, FlaskConical, FolderOpen, Info, Play, RotateCcw, ShieldCheck, Square } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FileCode2,
+  FlaskConical,
+  FolderOpen,
+  Info,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  Square,
+  X,
+} from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { configErrors } from '../catalog/config.ts';
@@ -74,10 +92,22 @@ import {
   type ReceiptVerificationResult,
 } from '../workbench/receipt.ts';
 import { formatByteCount } from '../workbench/recipeRunner.ts';
-import { useWorkbench, type OutputWritableSink } from '../workbench/useWorkbench.ts';
+import { useWorkbench, type LocalRunInput, type OutputWritableSink } from '../workbench/useWorkbench.ts';
 
 const TABS = ['overview', 'contract', 'source', 'examples', 'validation', 'benchmarks', 'downloads'] as const;
 type Tab = (typeof TABS)[number];
+
+const utf8Encoder = new TextEncoder();
+
+function compareUtf8(left: string, right: string): number {
+  const a = utf8Encoder.encode(left);
+  const b = utf8Encoder.encode(right);
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
 
 type UploadedToolInput = {
   filename: string;
@@ -181,6 +211,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   const [localInput, setLocalInput] = useState<UploadedToolInput | null>(null);
   const [localInputError, setLocalInputError] = useState<string | null>(null);
   const [localInputs, setLocalInputs] = useState<Record<string, UploadedToolInput>>({});
+  const [localVariadicInputs, setLocalVariadicInputs] = useState<Record<string, UploadedToolInput[]>>({});
   const [localInputErrors, setLocalInputErrors] = useState<Record<string, string>>({});
   const [decompressGzip, setDecompressGzip] = useState(false);
   const [decompressGzipPorts, setDecompressGzipPorts] = useState<Record<string, boolean>>({});
@@ -191,6 +222,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setLocalInput(null);
     setLocalInputError(null);
     setLocalInputs({});
+    setLocalVariadicInputs({});
     setLocalInputErrors({});
     setDecompressGzip(false);
     setDecompressGzipPorts({});
@@ -219,7 +251,9 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     : [];
   const downloadable = catalog.snapshot.artifacts.find((item) => tool.artifactIds.includes(item.id) && item.asset.redistribution === 'allowed');
   const errors = schema ? configErrors(schema, config) : ['Configuration schema is missing.'];
-  const uploadedPortNames = Object.keys(localInputs).sort();
+  const uploadedPortNames = [
+    ...new Set([...Object.keys(localInputs), ...Object.keys(localVariadicInputs)]),
+  ].sort();
   const hasAnyLocalPortError = Object.keys(localInputErrors).length > 0;
   const expectation = selected
     ? isMultiInput && uploadedPortNames.length > 0
@@ -313,6 +347,83 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
       return;
     }
     setLocalInputs((prev) => ({ ...prev, [portName]: result.uploaded }));
+    setLocalInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    dismiss();
+  }
+
+  async function handleVariadicPortFilesAdd(portName: string, fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const results = await Promise.all(files.map((file) => readUploadedFile(file)));
+    const firstErr = results.find((r): r is { ok: false; error: string } => !r.ok);
+    if (firstErr) {
+      setLocalInputErrors((prev) => ({ ...prev, [portName]: firstErr.error }));
+      return;
+    }
+    const added = results
+      .filter((r): r is { ok: true; uploaded: UploadedToolInput } => r.ok)
+      .map((r) => r.uploaded)
+      .sort((a, b) => compareUtf8(a.filename, b.filename));
+    setLocalVariadicInputs((prev) => ({
+      ...prev,
+      [portName]: [...(prev[portName] ?? []), ...added],
+    }));
+    setLocalInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    dismiss();
+  }
+
+  function handleVariadicPortMove(portName: string, index: number, delta: -1 | 1) {
+    setLocalVariadicInputs((prev) => {
+      const list = prev[portName];
+      if (!list) return prev;
+      const target = index + delta;
+      if (target < 0 || target >= list.length) return prev;
+      const next = [...list];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, [portName]: next };
+    });
+    dismiss();
+  }
+
+  function handleVariadicPortSort(portName: string) {
+    setLocalVariadicInputs((prev) => {
+      const list = prev[portName];
+      if (!list) return prev;
+      return { ...prev, [portName]: [...list].sort((a, b) => compareUtf8(a.filename, b.filename)) };
+    });
+    dismiss();
+  }
+
+  function handleVariadicPortRemove(portName: string, index: number) {
+    setLocalVariadicInputs((prev) => {
+      const list = prev[portName];
+      if (!list) return prev;
+      const nextList = list.filter((_, idx) => idx !== index);
+      if (nextList.length === 0) {
+        const next = { ...prev };
+        delete next[portName];
+        return next;
+      }
+      return { ...prev, [portName]: nextList };
+    });
+    dismiss();
+  }
+
+  function clearLocalVariadicPortInput(portName: string) {
+    setLocalVariadicInputs((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
     setLocalInputErrors((prev) => {
       const next = { ...prev };
       delete next[portName];
@@ -423,6 +534,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setLocalInput(null);
     setLocalInputError(null);
     setLocalInputs({});
+    setLocalVariadicInputs({});
     setLocalInputErrors({});
     setDecompressGzip(false);
     setDecompressGzipPorts({});
@@ -540,9 +652,15 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   onApplyLocalSlice={handleApplyLocalSlice}
                   onClearLocalSlice={handleClearLocalSlice}
                   localInputs={localInputs}
+                  localVariadicInputs={localVariadicInputs}
                   localInputErrors={localInputErrors}
                   onUploadPortFile={handlePortFileUpload}
                   onClearLocalPortInput={clearLocalPortInput}
+                  onAddVariadicPortFiles={handleVariadicPortFilesAdd}
+                  onMoveVariadicPortFile={handleVariadicPortMove}
+                  onSortVariadicPortFiles={handleVariadicPortSort}
+                  onRemoveVariadicPortFile={handleVariadicPortRemove}
+                  onClearLocalVariadicPortInput={clearLocalVariadicPortInput}
                   onApplyPortSlice={handleApplyPortSlice}
                   onClearPortSlice={handleClearPortSlice}
                   canOptInGzip={canOptInGzip}
@@ -585,14 +703,27 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                     onClick={() => {
                       if (blocked || !selected || !expectation) return;
                       setTab('examples');
-                      const mappedLocalInputs = isMultiInput && uploadedPortNames.length > 0
-                        ? Object.fromEntries(
-                            Object.entries(localInputs).map(([portName, uploaded]) => [
-                              portName,
-                              { kind: 'local' as const, filename: uploaded.filename, file: uploaded.file },
-                            ]),
-                          )
-                        : undefined;
+                      const mappedLocalInputs: Record<string, LocalRunInput | LocalRunInput[]> | undefined =
+                        isMultiInput && uploadedPortNames.length > 0
+                          ? {
+                              ...Object.fromEntries(
+                                Object.entries(localInputs).map(([portName, uploaded]) => [
+                                  portName,
+                                  { kind: 'local' as const, filename: uploaded.filename, file: uploaded.file },
+                                ]),
+                              ),
+                              ...Object.fromEntries(
+                                Object.entries(localVariadicInputs).map(([portName, list]) => [
+                                  portName,
+                                  list.map((uploaded) => ({
+                                    kind: 'local' as const,
+                                    filename: uploaded.filename,
+                                    file: uploaded.file,
+                                  })),
+                                ]),
+                              ),
+                            }
+                          : undefined;
                       const wantsGzip = canOptInGzip && (isMultiInput ? selectedDecompressPorts.length > 0 : decompressGzip);
                       void workbench.run({
                         snapshotId: catalog.snapshot.snapshotId,
@@ -660,14 +791,27 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                             },
                           };
                           setTab('examples');
-                          const mappedLocalInputs = isMultiInput && uploadedPortNames.length > 0
-                            ? Object.fromEntries(
-                                Object.entries(localInputs).map(([portName, uploaded]) => [
-                                  portName,
-                                  { kind: 'local' as const, filename: uploaded.filename, file: uploaded.file },
-                                ]),
-                              )
-                            : undefined;
+                          const mappedLocalInputs: Record<string, LocalRunInput | LocalRunInput[]> | undefined =
+                            isMultiInput && uploadedPortNames.length > 0
+                              ? {
+                                  ...Object.fromEntries(
+                                    Object.entries(localInputs).map(([portName, uploaded]) => [
+                                      portName,
+                                      { kind: 'local' as const, filename: uploaded.filename, file: uploaded.file },
+                                    ]),
+                                  ),
+                                  ...Object.fromEntries(
+                                    Object.entries(localVariadicInputs).map(([portName, list]) => [
+                                      portName,
+                                      list.map((uploaded) => ({
+                                        kind: 'local' as const,
+                                        filename: uploaded.filename,
+                                        file: uploaded.file,
+                                      })),
+                                    ]),
+                                  ),
+                                }
+                              : undefined;
                           const wantsGzip = canOptInGzip && (isMultiInput ? selectedDecompressPorts.length > 0 : decompressGzip);
                           await workbench.run({
                             snapshotId: catalog.snapshot.snapshotId,
@@ -1074,9 +1218,15 @@ function ExamplesPanel(props: {
   onApplyLocalSlice: (slice: LocalRegionSliceResult) => Promise<void>;
   onClearLocalSlice: () => Promise<void>;
   localInputs: Record<string, UploadedToolInput>;
+  localVariadicInputs: Record<string, UploadedToolInput[]>;
   localInputErrors: Record<string, string>;
   onUploadPortFile: (portName: string, file: File | undefined) => Promise<void>;
   onClearLocalPortInput: (portName: string) => void;
+  onAddVariadicPortFiles: (portName: string, files: FileList | null) => Promise<void>;
+  onMoveVariadicPortFile: (portName: string, index: number, delta: -1 | 1) => void;
+  onSortVariadicPortFiles: (portName: string) => void;
+  onRemoveVariadicPortFile: (portName: string, index: number) => void;
+  onClearLocalVariadicPortInput: (portName: string) => void;
   onApplyPortSlice: (portName: string, slice: LocalRegionSliceResult) => Promise<void>;
   onClearPortSlice: (portName: string) => Promise<void>;
   canOptInGzip: boolean;
@@ -1129,6 +1279,26 @@ function ExamplesPanel(props: {
             {orderedPortNames.map((portName) => {
               const portDef = props.tool.inputs.find((port) => port.name === portName);
               const asset = multiInputs[portName];
+              if (portDef?.variadic || Array.isArray(asset)) {
+                const fixtureAssets = Array.isArray(asset) ? asset : [asset];
+                return (
+                  <VariadicPortInputCard
+                    key={portName}
+                    portName={portName}
+                    portDef={portDef}
+                    assets={fixtureAssets}
+                    runnable={props.runnable}
+                    busy={props.busy}
+                    localFiles={props.localVariadicInputs[portName] ?? null}
+                    localInputError={props.localInputErrors[portName] ?? null}
+                    onAddFiles={(files) => props.onAddVariadicPortFiles(portName, files)}
+                    onMoveFile={(index, delta) => props.onMoveVariadicPortFile(portName, index, delta)}
+                    onSortFiles={() => props.onSortVariadicPortFiles(portName)}
+                    onRemoveFile={(index) => props.onRemoveVariadicPortFile(portName, index)}
+                    onClearLocalFiles={() => props.onClearLocalVariadicPortInput(portName)}
+                  />
+                );
+              }
               const canOptInPortGzip = Boolean(
                 props.canOptInGzip && portSupportsOptInGzip(portDef?.semanticContractRef),
               );
@@ -1299,10 +1469,20 @@ function ExamplesPanel(props: {
       {(() => {
         const inputPorts = multiInputs
           ? Object.fromEntries(
-              orderedPortNames.map((portName) => [
-                portName,
-                props.localInputs[portName]?.filename ?? multiInputs[portName].path.split('/').pop() ?? portName,
-              ]),
+              orderedPortNames.map((portName): [string, string | string[]] => {
+                const variadicLocal = props.localVariadicInputs[portName];
+                if (variadicLocal && variadicLocal.length > 0) {
+                  return [portName, variadicLocal.map((item) => item.filename)];
+                }
+                const asset = multiInputs[portName];
+                if (Array.isArray(asset)) {
+                  return [portName, asset.map((item, idx) => item.path.split('/').pop() ?? `${portName}-${idx + 1}`)];
+                }
+                return [
+                  portName,
+                  props.localInputs[portName]?.filename ?? asset.path.split('/').pop() ?? portName,
+                ];
+              }),
             )
           : undefined;
         const selectedDecompress = multiInputs && props.canOptInGzip
@@ -1353,7 +1533,11 @@ function ExamplesPanel(props: {
                   {formatStreamingBadge(props.view.streaming.chunkBytes)}
                 </Badge>
                 <span className="text-foreground">
-                  port <Mono>{props.view.streaming.port}</Mono> ·{' '}
+                  port <Mono>{props.view.streaming.port}</Mono>
+                  {props.view.streaming.itemCount !== undefined && props.view.streaming.itemIndex !== undefined
+                    ? <> · file <Mono>{props.view.streaming.itemIndex + 1} / {props.view.streaming.itemCount}</Mono></>
+                    : null}
+                  {' · '}
                   <Mono>{formatByteCount(props.view.streaming.bytesProcessed)}</Mono>
                   {' / '}
                   <Mono>{formatByteCount(props.view.streaming.totalBytes)}</Mono>
@@ -1404,10 +1588,20 @@ function ExamplesPanel(props: {
           if (!parsed) return null;
           const qcInputFilenames: Record<string, string> = multiInputs
             ? Object.fromEntries(
-                orderedPortNames.map((portName) => [
-                  portName,
-                  props.localInputs[portName]?.filename ?? multiInputs[portName].path.split('/').pop() ?? portName,
-                ]),
+                orderedPortNames.map((portName) => {
+                  const variadicLocal = props.localVariadicInputs[portName];
+                  if (variadicLocal && variadicLocal.length > 0) {
+                    return [portName, variadicLocal.map((item) => item.filename).join(', ')];
+                  }
+                  const asset = multiInputs[portName];
+                  if (Array.isArray(asset)) {
+                    return [portName, asset.map((item) => item.path.split('/').pop() ?? portName).join(', ')];
+                  }
+                  return [
+                    portName,
+                    props.localInputs[portName]?.filename ?? asset.path.split('/').pop() ?? portName,
+                  ];
+                }),
               )
             : props.selected?.input
               ? {
@@ -1895,6 +2089,192 @@ function PortInputCard(props: {
           Port <Mono>{props.portName}</Mono> appears to be gzip/BGZF-compressed (<Mono>{props.localInput.filename}</Mono>). Moonwater never auto-decompresses silently — check the option above to stream-decompress it.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function VariadicPortInputCard(props: {
+  portName: string;
+  portDef: Port | undefined;
+  assets: readonly Asset[];
+  runnable: boolean;
+  busy: boolean;
+  localFiles: UploadedToolInput[] | null;
+  localInputError: string | null;
+  onAddFiles: (files: FileList | null) => Promise<void>;
+  onMoveFile: (index: number, delta: -1 | 1) => void;
+  onSortFiles: () => void;
+  onRemoveFile: (index: number) => void;
+  onClearLocalFiles: () => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const localTotalBytes = props.localFiles
+    ? props.localFiles.reduce((sum, item) => sum + item.size, 0)
+    : 0;
+  const fixtureTotalBytes = props.assets.reduce((sum, item) => sum + item.bytes, 0);
+
+  return (
+    <div data-testid={`tool-input-port-${props.portName}`} className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="muted" className="font-mono text-xs">port {props.portName}</Badge>
+          <Badge variant="secondary" className="font-mono text-[0.7rem]">variadic · ordered</Badge>
+          {props.portDef ? (
+            <span className="font-mono text-xs text-muted-foreground">
+              {props.portDef.type.id} v{props.portDef.type.version}
+            </span>
+          ) : null}
+        </div>
+        {props.runnable ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              aria-label={`Select local files for variadic port ${props.portName}`}
+              className="hidden"
+              accept=".bam,.bgz,.bgzf,.bcf,.bed,.vcf,.gff,.gff3,.gtf,.txt,.tsv,.csv,.fa,.fasta,.fq,.fastq,.gz"
+              onChange={(event) => {
+                void props.onAddFiles(event.target.files);
+                event.target.value = '';
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FolderOpen /> {props.localFiles ? `Add files (${props.portName})` : `Select files (${props.portName})`}
+            </Button>
+            {props.localFiles && props.localFiles.length > 1 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={props.busy}
+                onClick={props.onSortFiles}
+              >
+                <ArrowUpDown /> Sort A–Z
+              </Button>
+            ) : null}
+            {props.localFiles ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={props.busy}
+                onClick={props.onClearLocalFiles}
+              >
+                <RotateCcw /> Use catalog fixtures
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {props.localInputError ? (
+        <p className="text-sm text-destructive">{props.localInputError}</p>
+      ) : null}
+
+      <div className="overflow-hidden rounded-lg border">
+        {props.localFiles && props.localFiles.length > 0 ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+              <span>
+                Local ordered list: <Mono className="text-foreground">{props.localFiles.length} file{props.localFiles.length === 1 ? '' : 's'}</Mono> · Total:{' '}
+                <Mono className="text-foreground">{formatByteCount(localTotalBytes)}</Mono> ({localTotalBytes} bytes)
+              </span>
+              <span>Streamed sequentially via <Mono>File.slice()</Mono> (header taken from file #1)</span>
+            </div>
+            <ol className="divide-y text-xs">
+              {props.localFiles.map((item, idx) => (
+                <li
+                  key={`${item.filename}-${item.size}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="w-6 shrink-0 font-mono text-muted-foreground">{idx + 1}.</span>
+                    <Mono className="truncate text-foreground">{item.filename}</Mono>
+                    <span className="shrink-0 text-muted-foreground">({formatByteCount(item.size)})</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      aria-label={`Move ${item.filename} up`}
+                      disabled={props.busy || idx === 0}
+                      onClick={() => props.onMoveFile(idx, -1)}
+                    >
+                      <ArrowUp className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      aria-label={`Move ${item.filename} down`}
+                      disabled={props.busy || idx === (props.localFiles?.length ?? 1) - 1}
+                      onClick={() => props.onMoveFile(idx, 1)}
+                    >
+                      <ArrowDown className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      aria-label={`Remove ${item.filename}`}
+                      disabled={props.busy}
+                      onClick={() => props.onRemoveFile(idx)}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+              <span>
+                Catalog fixtures: <Mono className="text-foreground">{props.assets.length} file{props.assets.length === 1 ? '' : 's'}</Mono> · Total:{' '}
+                <Mono className="text-foreground">{formatByteCount(fixtureTotalBytes)}</Mono> ({fixtureTotalBytes} bytes)
+              </span>
+              <span>Select multiple local files to concatenate your own batches in exact order.</span>
+            </div>
+            <ol className="divide-y text-xs">
+              {props.assets.map((asset, idx) => (
+                <li
+                  key={`${asset.path}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="w-6 shrink-0 font-mono text-muted-foreground">{idx + 1}.</span>
+                    <Mono className="text-foreground">{asset.path.split('/').pop() ?? asset.path}</Mono>
+                    <span className="text-muted-foreground">
+                      <Mono>{asset.bytes} bytes</Mono> · SHA-256 <Hash value={asset.sha256} />
+                    </span>
+                  </div>
+                  {asset.redistribution === 'allowed' ? (
+                    <a
+                      className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+                      href={catalogAssetUrl(asset.path)}
+                      download
+                    >
+                      <Download className="size-3.5" /> Download
+                    </a>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </div>
     </div>
   );
 }

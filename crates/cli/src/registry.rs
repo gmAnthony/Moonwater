@@ -827,6 +827,13 @@ const BAM_CHIMERIC_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bam-chimeric/src/lib.rs"),
 }];
 
+const BAM_CAT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_cat.rs",
+    contents: include_str!("../../bam-cat/src/lib.rs"),
+}];
+
+const BAM_CAT_TESTS: &[EmbeddedFile] = &[];
+
 const BAM_CHIMERIC_TESTS: &[EmbeddedFile] = &[];
 
 const BAM_DEPTH_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -927,6 +934,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-allele-counts/moonwater-tool.json"),
         source_files: BAM_ALLELE_COUNTS_SOURCES,
         test_files: BAM_ALLELE_COUNTS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-cat",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-cat",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-cat/moonwater-tool.json"),
+        source_files: BAM_CAT_SOURCES,
+        test_files: BAM_CAT_TESTS,
     },
     ToolEntry {
         id: "moonwater.bam-chimeric",
@@ -1585,8 +1605,17 @@ pub fn list_tools_human() -> String {
     out
 }
 
-/// Return declared input ports `(name, required)` in manifest order for `tool`.
-pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliError> {
+/// Full manifest descriptor for one declared tool input port (including ADR-0026 variadic metadata).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolInputPortSpec {
+    pub name: String,
+    pub required: bool,
+    pub variadic: bool,
+    pub min_items: u64,
+}
+
+/// Return full declared input port descriptors in manifest order for `tool`.
+pub fn tool_input_port_specs(tool: &ToolEntry) -> Result<Vec<ToolInputPortSpec>, CliError> {
     let parsed = parse_json(tool.manifest_json)
         .map_err(|e| CliError::io(format!("manifest parse failed: {e}")))?;
     let ports = parsed
@@ -1612,9 +1641,36 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
                 _ => None,
             })
             .unwrap_or(true);
-        out.push((name.to_string(), required));
+        let variadic = obj
+            .get("variadic")
+            .and_then(|v| match v {
+                JsonValue::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(false);
+        let min_items = obj
+            .get("minItems")
+            .and_then(|v| match v {
+                JsonValue::Int(n) if *n >= 0 => Some(*n as u64),
+                _ => None,
+            })
+            .unwrap_or(1);
+        out.push(ToolInputPortSpec {
+            name: name.to_string(),
+            required,
+            variadic,
+            min_items,
+        });
     }
     Ok(out)
+}
+
+/// Return declared input ports `(name, required)` in manifest order for `tool`.
+pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliError> {
+    Ok(tool_input_port_specs(tool)?
+        .into_iter()
+        .map(|p| (p.name, p.required))
+        .collect())
 }
 
 /// Validate scientific configuration JSON for a specific built-in tool.
@@ -1630,6 +1686,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.bam-cat", "0.1.0") => moonwater_bam_cat::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-chimeric", "1.0.0") => moonwater_bam_chimeric::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1801,6 +1860,13 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.bam-allele-counts", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-allele-counts requires multiple named input ports (`alignments`, `sites`); pass `--input-port alignments=<BAM> --input-port sites=<VCF>`",
         )),
+        ("moonwater.bam-cat", "0.1.0") => {
+            let config = moonwater_bam_cat::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bam_limits = moonwater_bam_cat::Limits::new(limits.max_decompressed_bytes);
+            moonwater_bam_cat::concat_readers(std::iter::once(reader), &mut writer, &config, bam_limits)
+                .map_err(map_bam_cat_err)
+        }
         ("moonwater.bam-chimeric", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-chimeric requires multiple named input ports (`alignments`, `genes`); pass `--input-port alignments=<BAM> --input-port genes=<BED>`",
         )),
@@ -3054,6 +3120,61 @@ fn map_bam_depth_err(err: moonwater_bam_depth::Error) -> CliError {
         cli_err = cli_err.with_port_if_none(port);
     }
     cli_err
+}
+
+/// Execute a variadic-input built-in tool (ADR-0026) over an ordered sequence of
+/// readers on its declared variadic port.
+pub fn run_tool_variadic<R, I, W>(
+    tool: &ToolEntry,
+    config_json: &[u8],
+    port: &str,
+    readers: I,
+    writer: &mut W,
+    limits: &ExecLimits,
+) -> Result<(), CliError>
+where
+    R: std::io::Read,
+    I: IntoIterator<Item = R>,
+    W: Write,
+{
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1").with_tool(tool.id));
+    }
+    let res = match (tool.id, tool.version) {
+        ("moonwater.bam-cat", "0.1.0") => {
+            if port != "alignments" {
+                return Err(CliError::usage(format!(
+                    "unknown variadic input port `{port}` for {}@{}",
+                    tool.id, tool.version
+                ))
+                .with_tool(tool.id)
+                .with_port(port));
+            }
+            let config = moonwater_bam_cat::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bam_limits = moonwater_bam_cat::Limits::new(limits.max_decompressed_bytes);
+            moonwater_bam_cat::concat_readers(readers, writer, &config, bam_limits)
+                .map_err(map_bam_cat_err)
+        }
+        _ => Err(CliError::usage(format!(
+            "{}@{} does not support variadic streaming execution",
+            tool.id, tool.version
+        ))),
+    };
+    res.map_err(|e| e.with_tool_if_none(tool.id))
+}
+
+fn map_bam_cat_err(err: moonwater_bam_cat::Error) -> CliError {
+    match &err {
+        moonwater_bam_cat::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_bam_cat::Error::TooFewInputItems
+        | moonwater_bam_cat::Error::UnterminatedStreamItem => {
+            CliError::config_kind(err.kind_name(), err.to_string())
+        }
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), None, None),
+    }
 }
 
 fn map_bam_filter_err(err: moonwater_bam_filter::Error) -> CliError {
@@ -7003,8 +7124,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_42_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 42);
+    fn all_43_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 43);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

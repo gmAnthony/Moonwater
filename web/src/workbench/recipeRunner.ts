@@ -690,8 +690,11 @@ export function recipeInputPresetsForPort(
     let asset: Asset | undefined;
     if (example.input && example.input.redistribution === 'allowed') {
       asset = example.input;
-    } else if (targetPortName && example.inputs?.[targetPortName]?.redistribution === 'allowed') {
-      asset = example.inputs[targetPortName];
+    } else if (targetPortName) {
+      const portAsset = example.inputs?.[targetPortName];
+      if (portAsset && !Array.isArray(portAsset) && portAsset.redistribution === 'allowed') {
+        asset = portAsset;
+      }
     }
     if (!asset) continue;
     const exampleFormat = typeof example.config.format === 'string' ? example.config.format : undefined;

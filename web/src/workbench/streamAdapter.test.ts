@@ -450,4 +450,135 @@ describe('moonwater-stream-v1 browser adapter (ADR-0013)', () => {
       sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
     });
   });
+
+  it('streams variadic moonwater-stream-v2 ports with endItem boundaries, progress itemIndex/itemCount, and canonical variadic digest', async () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const memory = new WebAssembly.Memory({ initial: 4 });
+    const activeAllocs = new Map<number, number>();
+    let heapPtr = 4096;
+    let outputPtr = 0;
+    let outputLen = 0;
+    const events: string[] = [];
+    const itemsReceived: Uint8Array[] = [];
+    let currentItem: number[] = [];
+
+    const writeOut = (bytes: Uint8Array) => {
+      if (bytes.byteLength === 0) {
+        outputPtr = 0;
+        outputLen = 0;
+        return;
+      }
+      const ptr = heapPtr;
+      heapPtr += bytes.byteLength + 16;
+      new Uint8Array(memory.buffer, ptr, bytes.byteLength).set(bytes);
+      outputPtr = ptr;
+      outputLen = bytes.byteLength;
+    };
+
+    const exports: MoonwaterStreamV1Exports = {
+      memory,
+      mw_alloc: (len) => {
+        if (len === 0) return 0;
+        const ptr = heapPtr;
+        heapPtr += len + 16;
+        activeAllocs.set(ptr, len);
+        return ptr;
+      },
+      mw_dealloc: (ptr, len) => {
+        expect(activeAllocs.get(ptr)).toBe(len);
+        activeAllocs.delete(ptr);
+      },
+      mw_output_ptr: () => outputPtr,
+      mw_output_len: () => outputLen,
+      mw_stream_abi_version: () => 2,
+      mw_stream_port_order: () => {
+        writeOut(encoder.encode('["alignments"]'));
+        return 0;
+      },
+      mw_stream_port_specs: () => {
+        writeOut(encoder.encode('[{"name":"alignments","variadic":true,"minItems":1}]'));
+        return 0;
+      },
+      mw_stream_begin: () => {
+        outputPtr = 0;
+        outputLen = 0;
+        events.push('begin');
+        return 0;
+      },
+      mw_stream_push: (portPtr, portLen, chunkPtr, chunkLen) => {
+        outputPtr = 0;
+        outputLen = 0;
+        const port = decoder.decode(new Uint8Array(memory.buffer, portPtr, portLen));
+        const chunk = new Uint8Array(memory.buffer, chunkPtr, chunkLen).slice();
+        events.push(`push:${port}:${chunk.byteLength}`);
+        for (const b of chunk) currentItem.push(b);
+        return 0;
+      },
+      mw_stream_end_item: (portPtr, portLen) => {
+        const port = decoder.decode(new Uint8Array(memory.buffer, portPtr, portLen));
+        events.push(`end_item:${port}`);
+        const itemBytes = new Uint8Array(currentItem);
+        itemsReceived.push(itemBytes);
+        currentItem = [];
+        writeOut(encoder.encode(`[${decoder.decode(itemBytes)}]`));
+        return 0;
+      },
+      mw_stream_end_port: (portPtr, portLen) => {
+        outputPtr = 0;
+        outputLen = 0;
+        const port = decoder.decode(new Uint8Array(memory.buffer, portPtr, portLen));
+        events.push(`end_port:${port}`);
+        return 0;
+      },
+      mw_stream_finish: () => {
+        events.push('finish');
+        writeOut(encoder.encode('|DONE'));
+        return 0;
+      },
+    };
+
+    const item1 = encoder.encode('batch1');
+    const item2 = encoder.encode('batch2-longer');
+    const progress: StreamProgressEvent[] = [];
+
+    const result = await executeStream(exports, {
+      inputs: { alignments: [item1, item2] },
+      config: {},
+      chunkBytes: 4,
+      onProgress: (ev) => progress.push(ev),
+    });
+
+    expect(activeAllocs.size).toBe(0);
+    expect(decoder.decode(result.outputBytes)).toBe('[batch1][batch2-longer]|DONE');
+    expect(events).toEqual([
+      'begin',
+      'push:alignments:4',
+      'push:alignments:2',
+      'end_item:alignments',
+      'push:alignments:4',
+      'push:alignments:4',
+      'push:alignments:4',
+      'push:alignments:1',
+      'end_item:alignments',
+      'end_port:alignments',
+      'finish',
+    ]);
+    expect(itemsReceived.map((b) => decoder.decode(b))).toEqual(['batch1', 'batch2-longer']);
+    expect(progress[0]).toMatchObject({ port: 'alignments', itemIndex: 0, itemCount: 2 });
+    expect(progress[progress.length - 1]).toMatchObject({ port: 'alignments', itemIndex: 1, itemCount: 2 });
+
+    const expectedVariadicSha = await sha256Hex(
+      encoder.encode(
+        JSON.stringify([
+          { bytes: item1.byteLength, sha256: await sha256Hex(item1) },
+          { bytes: item2.byteLength, sha256: await sha256Hex(item2) },
+        ]),
+      ),
+    );
+    expect(result.inputDigests.alignments).toEqual({
+      bytes: item1.byteLength + item2.byteLength,
+      sha256: expectedVariadicSha,
+    });
+  });
 });

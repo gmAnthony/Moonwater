@@ -1,0 +1,238 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-cat",
+      "version": "0.1.0"
+    },
+    "name": "BAM zero-recompression concatenator",
+    "summary": "Zero-recompression streaming SAMv1 BGZF BAM concatenator for multi-batch ONT Dorado unaligned BAMs and sharded aligned BAMs in O(header + 64 KiB) RAM.",
+    "domain": "alignments",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bgzf",
+      "cat",
+      "concat",
+      "ont",
+      "nanopore",
+      "dorado",
+      "streaming",
+      "variadic",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "variadic": true,
+        "minItems": 1,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "concatenated",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-cat.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-cat.v1",
+    "resolvedDefaults": {
+      "compressionLevel": 6,
+      "headerPolicy": "strict",
+      "requireBgzfEof": false,
+      "verifyBlocks": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-cat.0.1.0",
+    "title": "BAM zero-recompression concatenator 0.1.0",
+    "whenToUse": "Use it to concatenate multiple ordered BGZF-compressed SAMv1 BAM files—such as dozens to thousands of ONT Dorado/MinKNOW unaligned batch BAMs or non-overlapping sharded aligned BAMs—into a single valid BGZF BAM directly in browser WASM (OPFS / disk sink) or native CLI without installing samtools.",
+    "whenNotToUse": "Do not use it to merge independently coordinate-sorted BAMs whose genomic ranges overlap (concatenation preserves input order and does not re-sort). Do not feed plain non-BGZF gzip, plain-text SAM, CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2).",
+    "assumptions": [
+      "Every input item is a valid SAMv1 §4.1 BGZF-compressed SAMv1 §4.2 binary BAM stream (`BC` subfield present in every BGZF member).",
+      "All inputs must have an identical binary `@SQ` reference sequence dictionary (`n_ref` and `(name, length)` in exact `ref_id` order); unaligned Dorado BAMs (`n_ref == 0`) satisfy this automatically.",
+      "Under default `headerPolicy=\"strict\"`, input #1's SAM header is emitted verbatim and any subsequent input declaring an `@RG` `ID` absent from input #1 fails closed with `header_read_group_mismatch` (catching accidental cross-barcode or cross-run mixing).",
+      "Under `headerPolicy=\"first\"`, input #1's header is emitted verbatim and only `@SQ` equality is enforced (`samtools cat` parity).",
+      "Body BGZF blocks are copied byte-for-byte without re-compression; only the single header/record boundary block per input 2..N is deterministically re-compressed."
+    ],
+    "limitations": [
+      "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0026.",
+      "Experimental `0.1.0` maturity during ONT Dorado corpus burn-in; `scientificValidation` is `not-provided`."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-cat-v1.md",
+        "note": "Approved contract for moonwater.bam-cat 0.1.0 (ADR-0026)."
+      },
+      {
+        "label": "specs/types/moonwater-stream-v2.md",
+        "note": "Additive variadic push-streaming WASM ABI (`mw_stream_abi_version() == 2`)."
+      },
+      {
+        "label": "docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md",
+        "note": "ADR-0026 recording variadic streaming input ports, bam-cat, and bam-index."
+      }
+    ],
+    "complexity": {
+      "summary": "Zero-recompression single-pass BGZF block splicing in O(header + 64 KiB) RAM independent of input size or file count",
+      "time": "O(sum(B_in)) with DEFLATE only on leading header blocks and one boundary block per input 2..N",
+      "space": "O(H + R_ref + 64 KiB)",
+      "variables": [
+        "B_in = compressed input bytes across all BAM files",
+        "H = SAM header text bytes of the largest single input",
+        "R_ref = reference sequences in input #1's BAM header"
+      ],
+      "note": "Streams one input file at a time via moonwater-stream-v2 (`mw_stream_push` / `mw_stream_end_item`) and drains raw BGZF blocks incrementally to disk/OPFS."
+    },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "light",
+      "hostGuidance": "Streams each input BAM sequentially via moonwater-stream-v2 (`File.slice()` chunks + `mw_stream_end_item`) and emits raw BGZF blocks straight to an OPFS / File System Access disk sink."
+    },
+    "markdown": "Zero-recompression streaming SAMv1 BGZF BAM concatenator (`moonwater-bam-cat`, ADR-0026).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **O(header + 64 KiB) RAM at near I/O speed**: inflates only header blocks to validate `@SQ` (and `@RG` under default `headerPolicy=\"strict\"`), re-compresses only the single header/record boundary block per file `2..N`, and copies all remaining BGZF blocks verbatim.\n- **Variadic browser WASM (`moonwater-stream-v2`)**: drops the `samtools` burden for LMIC and ONT Dorado users by concatenating arbitrarily many local `.bam` files directly in a zero-upload browser session."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-cat.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "headerPolicy",
+        "kind": "enum",
+        "values": [
+          "strict",
+          "first"
+        ],
+        "default": "strict"
+      },
+      {
+        "name": "verifyBlocks",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "compressionLevel",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 9,
+        "default": 6
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-cat-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bam-cat -- batch1.bam batch2.bam -o merged.bam` or `moonwater run moonwater.bam-cat --input-port alignments=batch1.bam --input-port alignments=batch2.bam --output merged.bam` (or `--input-list alignments=bams.txt`)."
+  },
+  "suite": {
+    "id": "suite.bam-cat-v1",
+    "version": "1",
+    "name": "bam-cat v1 BGZF block-splicing & Dorado batch suite",
+    "note": "Verifies zero-recompression BGZF block splicing, strict @RG and @SQ validation, chunk-size invariance, and native/WASM byte-for-byte parity on synthetic unaligned Dorado and aligned multi-block BAM fixtures. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-cat/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-cat-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_cat_wasm.wasm",
+    "assetName": "moonwater_bam_cat_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-stream-v2",
+    "demoAdapterId": "moonwater-stream-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-cat-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-cat-wasm for wasm32-unknown-unknown (moonwater-stream-v2 variadic streaming, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0026). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-cat-dorado-two-batches",
+      "label": "Concatenate two unaligned ONT Dorado batch BAMs (strict @RG policy)",
+      "inputPaths": {
+        "alignments": [
+          "fixtures/dorado_batch1.bam",
+          "fixtures/dorado_batch2.bam"
+        ]
+      },
+      "assetNames": {
+        "alignments": [
+          "dorado_batch1.bam",
+          "dorado_batch2.bam"
+        ]
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream"
+      },
+      "config": {
+        "compressionLevel": 6,
+        "headerPolicy": "strict",
+        "requireBgzfEof": false,
+        "verifyBlocks": false
+      },
+      "expectedPath": "fixtures/dorado_expected.bam",
+      "expectedAssetName": "dorado_expected.bam",
+      "expectedMediaType": "application/octet-stream",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bam-cat-dorado-two-batches",
+        "detailsAssetName": "evidence-dorado-two-batches.json",
+        "referenceName": "moonwater-bamio-roundtrip-oracle",
+        "referenceVersion": "samv1-4.1-4.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact zero-recompression BGZF splicing across two unaligned Dorado-style BAM batches, valid 28-byte BGZF EOF marker, and native/WASM byte-for-byte parity. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

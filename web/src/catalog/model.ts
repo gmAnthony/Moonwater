@@ -5,18 +5,26 @@ export const implementedAdapters: Record<string, { abi: string; targets: readonl
   'calibration-abi-v1': { abi: 'calibration-abi-v1', targets: ['wasm32-browser'] },
   'moonwater-abi-v1': { abi: 'moonwater-abi-v1', targets: ['wasm32-browser'] },
   'moonwater-abi-v2': { abi: 'moonwater-abi-v2', targets: ['wasm32-browser'] },
+  'moonwater-stream-v2': { abi: 'moonwater-stream-v2', targets: ['wasm32-browser'] },
 };
 
 export function exampleInputAssets(example: Example): Asset[] {
-  if (example.inputs) return Object.values(example.inputs);
+  if (example.inputs) {
+    const out: Asset[] = [];
+    for (const val of Object.values(example.inputs)) {
+      if (Array.isArray(val)) out.push(...val);
+      else out.push(val);
+    }
+    return out;
+  }
   return example.input ? [example.input] : [];
 }
 
 export function exampleInputFingerprint(example: Example): string {
   if (example.inputs) {
-    const map: Record<string, string> = {};
-    for (const [port, asset] of Object.entries(example.inputs)) {
-      map[port] = asset.sha256;
+    const map: Record<string, unknown> = {};
+    for (const [port, val] of Object.entries(example.inputs)) {
+      map[port] = Array.isArray(val) ? val.map((asset) => asset.sha256) : val.sha256;
     }
     return canonicalJson(map);
   }

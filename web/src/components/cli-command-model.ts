@@ -18,7 +18,7 @@ export type ToolCliCommandParams = {
   version: string;
   config: Record<string, unknown>;
   inputFilename?: string;
-  inputPorts?: Record<string, string>;
+  inputPorts?: Record<string, string | readonly string[]>;
   decompressGzip?: boolean;
   decompressPorts?: string[];
   outputFilename?: string;
@@ -39,8 +39,14 @@ export function buildToolCliCommand(params: ToolCliCommandParams): string {
     : [];
 
   if (portEntries.length > 0) {
-    for (const [port, filename] of portEntries) {
-      parts.push('--input-port', shellQuote(`${port}=${filename}`));
+    for (const [port, value] of portEntries) {
+      if (Array.isArray(value)) {
+        for (const filename of value) {
+          parts.push('--input-port', shellQuote(`${port}=${filename}`));
+        }
+      } else {
+        parts.push('--input-port', shellQuote(`${port}=${value}`));
+      }
     }
     const decompressPorts = [...new Set((params.decompressPorts ?? []).filter((port) => port.length > 0))].sort();
     for (const port of decompressPorts) {

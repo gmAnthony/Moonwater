@@ -23,6 +23,8 @@ APPROVED_ADAPTER_CRATES: dict[str, str] = {
     "moonwater-bamio": "ADR-0012 Option 2A (shared streaming SAMv1 §4.2 BAM binary reader reusing ADR-0004 flate2)",
     "moonwater-bam-allele-counts": "ADR-0012 Option 2A (read-only SAMv1 BAM per-site allele-count adapter reusing moonwater-bamio + moonwater-vcfio)",
     "moonwater-bam-allele-counts-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v2 wrapper for bam-allele-counts)",
+    "moonwater-bam-cat": "ADR-0026 (zero-recompression streaming SAMv1 BAM concatenation adapter reusing moonwater-bamio / ADR-0004 flate2)",
+    "moonwater-bam-cat-wasm": "ADR-0026 (WASM moonwater-stream-v2 variadic wrapper for bam-cat)",
     "moonwater-bam-chimeric": "ADR-0018 Phase 2 (read-only SAMv1 BAM chimeric split-read & gene-fusion adapter reusing moonwater-bamio + moonwater-bedio)",
     "moonwater-bam-chimeric-wasm": "ADR-0018 Phase 2 (WASM moonwater-abi-v2 + moonwater-stream-v1 wrapper for bam-chimeric)",
     "moonwater-bam-depth": "ADR-0012 Option 2A (read-only SAMv1 BAM per-base target coverage depth adapter reusing moonwater-bamio + moonwater-bedio)",
