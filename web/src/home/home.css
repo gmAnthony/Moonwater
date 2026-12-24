@@ -1,0 +1,436 @@
+/*
+ * Home page. Same neutral, light-only tokens as the rest of the catalog:
+ * ink, grey and hairline rules, no accent hue. Charts use ink for Moonwater
+ * and grey for everything else, so color stays reserved for status.
+ */
+
+.mw-home {
+  --mw-ink: var(--foreground);
+  --mw-rule: color-mix(in oklch, var(--foreground) 85%, transparent);
+  --mw-grey: oklch(0.78 0 0);
+  --mw-faint: oklch(0.93 0 0);
+}
+
+/* Heavier rule that opens a section or a table, as in a printed journal. */
+.mw-home .mw-rule {
+  border-top: 1px solid var(--mw-rule);
+}
+
+.mw-home .mw-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Journal-style tables: rule above and below, hairlines inside, no boxes. */
+.mw-home .mw-table {
+  border-top: 1px solid var(--mw-rule);
+  border-bottom: 1px solid var(--mw-rule);
+}
+
+.mw-home .mw-table thead tr {
+  border-bottom-color: var(--mw-rule);
+}
+
+.mw-home .mw-table th {
+  height: auto;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  font-weight: 500;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  vertical-align: bottom;
+}
+
+.mw-home .mw-table td {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  vertical-align: top;
+}
+
+.mw-home .mw-table tbody tr:hover {
+  background: transparent;
+}
+
+/* Charts */
+.mw-svg {
+  display: block;
+  overflow: visible;
+}
+
+.mw-chart .mw-grid {
+  stroke: var(--mw-faint);
+  stroke-width: 1;
+}
+
+.mw-chart .mw-axis {
+  stroke: var(--mw-rule);
+  stroke-width: 1;
+}
+
+.mw-chart text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  fill: var(--muted-foreground);
+}
+
+.mw-chart .mw-chart-value {
+  fill: var(--mw-ink);
+  font-weight: 500;
+}
+
+.mw-chart .mw-chart-head {
+  font-size: 9.5px;
+}
+
+.mw-chart .mw-row-rule {
+  stroke: var(--mw-faint);
+  stroke-width: 1;
+}
+
+.mw-chart .mw-span {
+  stroke: var(--mw-grey);
+  stroke-width: 1;
+}
+
+.mw-chart .mw-median {
+  stroke: var(--mw-ink);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.mw-chart .mw-tick {
+  stroke: var(--mw-ink);
+  stroke-width: 2;
+  transition: stroke 120ms ease-out;
+}
+
+.mw-chart:has(.mw-tick-hover) .mw-tick:not(.mw-tick-hover) {
+  stroke: var(--mw-grey);
+}
+
+.mw-chart .mw-dot {
+  fill: var(--mw-ink);
+  stroke: var(--background);
+  stroke-width: 1.5;
+}
+
+.mw-chart .mw-dot-bounded {
+  fill: var(--background);
+  stroke: var(--mw-ink);
+  stroke-width: 1.25;
+}
+
+.mw-chart .mw-dot-full {
+  fill: var(--mw-grey);
+}
+
+.mw-chart .mw-ring {
+  fill: none;
+  stroke: var(--mw-ink);
+  stroke-width: 1;
+}
+
+.mw-chart .mw-halo {
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.mw-hbar {
+  height: 0.5rem;
+  border-radius: 1px;
+  background: var(--mw-ink);
+}
+
+/* Demo report */
+.mw-chart .mw-col {
+  fill: var(--mw-ink);
+  transition: fill 120ms ease-out;
+}
+
+.mw-chart .mw-col-low {
+  fill: var(--mw-grey);
+}
+
+.mw-chart:has(.mw-col-hover) .mw-col:not(.mw-col-hover) {
+  fill: var(--mw-faint);
+}
+
+.mw-seg {
+  display: block;
+  min-width: 2px;
+}
+
+.mw-seg-a { background: var(--mw-ink); }
+.mw-seg-c { background: oklch(0.45 0 0); }
+.mw-seg-g { background: oklch(0.62 0 0); }
+.mw-seg-t { background: var(--mw-grey); }
+.mw-seg-n { background: oklch(0.88 0 0); }
+
+.mw-hbar-thin {
+  height: 0.375rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-chart .mw-col {
+    transition: none;
+  }
+
+  .mw-chart .mw-tick {
+    transition: none;
+  }
+}
+
+/* Hero water: crisp dither pixels, fading out before the fact strip. */
+.mw-water canvas {
+  image-rendering: pixelated;
+}
+
+.mw-water {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+[data-water-zone] {
+  isolation: isolate;
+}
+
+/*
+ * The story. A dotted "stream" runs down the left rail, echoing the hero's
+ * dithered water; each chapter sits on it as a dot. Large screens only.
+ */
+@media (min-width: 64rem) {
+  .mw-story::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0.3125rem;
+    width: 2px;
+    background-image: radial-gradient(circle, var(--mw-grey) 0.75px, transparent 1.25px);
+    background-size: 2px 6px;
+    background-repeat: repeat-y;
+    mask-image: linear-gradient(to bottom, transparent, #000 4rem, #000 calc(100% - 6rem), transparent);
+  }
+}
+
+.mw-chapter-dot {
+  position: relative;
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--background);
+  border: 1.5px solid var(--mw-ink);
+}
+
+.mw-chapter-dot::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 999px;
+  background: var(--mw-ink);
+}
+
+.mw-bridge {
+  border-top: 1px solid var(--border);
+  color: var(--mw-ink);
+}
+
+.mw-bridge span {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color 150ms ease-out;
+}
+
+.mw-bridge:hover span {
+  text-decoration-color: var(--mw-grey);
+}
+
+/* Demo: one filter fanning out into three summaries. */
+.mw-flow-branch {
+  position: relative;
+}
+
+@media (min-width: 40rem) {
+  .mw-flow-head {
+    position: relative;
+  }
+
+  .mw-flow-head::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -1.25rem;
+    width: 1.25rem;
+    border-top: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branches {
+    position: relative;
+  }
+
+  .mw-flow-branch::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: -1.25rem;
+    width: 1.25rem;
+    border-top: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branch::after {
+    content: '';
+    position: absolute;
+    left: -1.25rem;
+    top: -0.25rem;
+    bottom: -0.25rem;
+    border-left: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branch:first-child::after {
+    top: 50%;
+  }
+
+  .mw-flow-branch:last-child::after {
+    bottom: 50%;
+  }
+}
+
+.mw-status {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--mw-faint);
+  border: 1px solid var(--mw-grey);
+}
+
+.mw-status-running {
+  background: var(--mw-ink);
+  border-color: var(--mw-ink);
+  animation: mw-pulse 900ms ease-in-out infinite alternate;
+}
+
+.mw-status-ok {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.mw-status-error {
+  background: var(--destructive);
+  border-color: var(--destructive);
+}
+
+@keyframes mw-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-status-running {
+    animation: none;
+  }
+
+  .mw-bridge span {
+    transition: none;
+  }
+}
+
+/*
+ * Scroll-in. A <Reveal> wrapper gets .mw-in once it is in view; marks inside
+ * carry their own delay in --mw-d, ordered left to right. Short, eased, and
+ * only opacity and transform. Reduced motion shows everything at once.
+ */
+.mw-reveal .mw-pop,
+.mw-reveal .mw-grow,
+.mw-reveal .mw-rise,
+.mw-reveal .mw-fade {
+  transform-box: fill-box;
+  transition:
+    opacity 380ms ease-out var(--mw-d, 0ms),
+    transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--mw-d, 0ms),
+    fill 120ms ease-out,
+    stroke 120ms ease-out;
+}
+
+.mw-reveal .mw-pop {
+  transform-origin: center;
+}
+
+.mw-reveal .mw-grow {
+  transform-origin: center;
+}
+
+.mw-reveal .mw-rise {
+  transform-origin: bottom;
+}
+
+.mw-reveal:not(.mw-in) .mw-pop {
+  opacity: 0;
+  transform: scale(0.2);
+}
+
+.mw-reveal:not(.mw-in) .mw-grow {
+  opacity: 0;
+  transform: scaleY(0);
+}
+
+.mw-reveal:not(.mw-in) .mw-rise {
+  transform: scaleY(0);
+}
+
+.mw-reveal:not(.mw-in) .mw-fade {
+  opacity: 0;
+}
+
+/* Lines draw from left to right. */
+.mw-reveal .mw-draw {
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 900ms cubic-bezier(0.4, 0, 0.2, 1) var(--mw-d, 0ms);
+}
+
+.mw-reveal:not(.mw-in) .mw-draw {
+  clip-path: inset(0 100% 0 0);
+}
+
+/* Table rows and figure rows settle in one after another. */
+.mw-reveal :is(tbody > tr, .mw-stagger > *) {
+  transition:
+    opacity 360ms ease-out,
+    transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.mw-reveal:not(.mw-in) :is(tbody > tr, .mw-stagger > *) {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(2) { transition-delay: 50ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(3) { transition-delay: 100ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(4) { transition-delay: 150ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(5) { transition-delay: 200ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(6) { transition-delay: 250ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(7) { transition-delay: 300ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(8) { transition-delay: 350ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(n + 9) { transition-delay: 400ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-reveal *,
+  .mw-reveal *::before,
+  .mw-reveal *::after {
+    transition: none !important;
+  }
+
+  .mw-reveal:not(.mw-in) :is(.mw-pop, .mw-grow, .mw-rise, .mw-fade, tbody > tr, .mw-stagger > *) {
+    opacity: 1;
+    transform: none;
+  }
+
+  .mw-reveal:not(.mw-in) .mw-draw {
+    clip-path: none;
+  }
+}

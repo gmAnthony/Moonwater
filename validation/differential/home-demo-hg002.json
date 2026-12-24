@@ -1,0 +1,775 @@
+{
+  "schemaVersion": "moonwater.home-demo-reference/v1",
+  "scientificValidation": "not-provided",
+  "notice": "Agreement with seqkit on this one file shows the two tools agree here. It is not validation of either tool.",
+  "dataset": {
+    "name": "GIAB HG002 (NA24385) Illumina 2x250, lane 1, read 1",
+    "source": "NIST Genome in a Bottle",
+    "license": "Public Domain (U.S. Government Work / NIST Open Benchmark)",
+    "url": "https://giab.s3.amazonaws.com/data/AshkenazimTrio/HG002_NA24385_son/NIST_Illumina_2x250bps/reads/D1_S1_L001_R1_001.fastq.gz",
+    "reads": 20000,
+    "selection": "first 20,000 reads (first 80,000 lines)",
+    "fastqBytes": 11043444,
+    "fastqSha256": "0ab81b1dfe6d8901c2976e3718cd9b225bf6a89d9735d7def31a6c30c0838452",
+    "samplePath": "web/public/home/hg002-r1-20k.fastq.gz",
+    "sampleBytes": 3420125,
+    "sampleSha256": "8827a390f4d958980fce7f168901f75fcb54d302b60af4a4425bb4e677074c0c"
+  },
+  "moonwater": {
+    "version": "moonwater 1.7.0",
+    "command": "moonwater run-recipe recipes/fastq-qc-bundle.json --input hg002_r1_20k.fq --output qc.json",
+    "outputSha256": "41556deac2c4b218574077fb173487c2391987a7bbad878aea14a44298f1a7b7",
+    "output": {
+      "outputs": {
+        "kmer": {
+          "alphabet": "dna",
+          "canonical": true,
+          "distinctKmers": 136,
+          "emittedKmers": 136,
+          "k": 4,
+          "kmers": [
+            {
+              "count": 151247,
+              "kmer": "AAAA"
+            },
+            {
+              "count": 56304,
+              "kmer": "AAAC"
+            },
+            {
+              "count": 71474,
+              "kmer": "AAAG"
+            },
+            {
+              "count": 100089,
+              "kmer": "AAAT"
+            },
+            {
+              "count": 59622,
+              "kmer": "AACA"
+            },
+            {
+              "count": 31408,
+              "kmer": "AACC"
+            },
+            {
+              "count": 7679,
+              "kmer": "AACG"
+            },
+            {
+              "count": 46047,
+              "kmer": "AACT"
+            },
+            {
+              "count": 65202,
+              "kmer": "AAGA"
+            },
+            {
+              "count": 34981,
+              "kmer": "AAGC"
+            },
+            {
+              "count": 45013,
+              "kmer": "AAGG"
+            },
+            {
+              "count": 47625,
+              "kmer": "AAGT"
+            },
+            {
+              "count": 74175,
+              "kmer": "AATA"
+            },
+            {
+              "count": 42428,
+              "kmer": "AATC"
+            },
+            {
+              "count": 65816,
+              "kmer": "AATG"
+            },
+            {
+              "count": 37206,
+              "kmer": "AATT"
+            },
+            {
+              "count": 54546,
+              "kmer": "ACAA"
+            },
+            {
+              "count": 38544,
+              "kmer": "ACAC"
+            },
+            {
+              "count": 50811,
+              "kmer": "ACAG"
+            },
+            {
+              "count": 52824,
+              "kmer": "ACAT"
+            },
+            {
+              "count": 40154,
+              "kmer": "ACCA"
+            },
+            {
+              "count": 28436,
+              "kmer": "ACCC"
+            },
+            {
+              "count": 5217,
+              "kmer": "ACCG"
+            },
+            {
+              "count": 37194,
+              "kmer": "ACCT"
+            },
+            {
+              "count": 6225,
+              "kmer": "ACGA"
+            },
+            {
+              "count": 5716,
+              "kmer": "ACGC"
+            },
+            {
+              "count": 7244,
+              "kmer": "ACGG"
+            },
+            {
+              "count": 3794,
+              "kmer": "ACGT"
+            },
+            {
+              "count": 32041,
+              "kmer": "ACTA"
+            },
+            {
+              "count": 34671,
+              "kmer": "ACTC"
+            },
+            {
+              "count": 41844,
+              "kmer": "ACTG"
+            },
+            {
+              "count": 77194,
+              "kmer": "AGAA"
+            },
+            {
+              "count": 35509,
+              "kmer": "AGAC"
+            },
+            {
+              "count": 53350,
+              "kmer": "AGAG"
+            },
+            {
+              "count": 46710,
+              "kmer": "AGAT"
+            },
+            {
+              "count": 45977,
+              "kmer": "AGCA"
+            },
+            {
+              "count": 36859,
+              "kmer": "AGCC"
+            },
+            {
+              "count": 6509,
+              "kmer": "AGCG"
+            },
+            {
+              "count": 20603,
+              "kmer": "AGCT"
+            },
+            {
+              "count": 52657,
+              "kmer": "AGGA"
+            },
+            {
+              "count": 40498,
+              "kmer": "AGGC"
+            },
+            {
+              "count": 37338,
+              "kmer": "AGGG"
+            },
+            {
+              "count": 36540,
+              "kmer": "AGTA"
+            },
+            {
+              "count": 28819,
+              "kmer": "AGTC"
+            },
+            {
+              "count": 44685,
+              "kmer": "AGTG"
+            },
+            {
+              "count": 66345,
+              "kmer": "ATAA"
+            },
+            {
+              "count": 33186,
+              "kmer": "ATAC"
+            },
+            {
+              "count": 35571,
+              "kmer": "ATAG"
+            },
+            {
+              "count": 36157,
+              "kmer": "ATAT"
+            },
+            {
+              "count": 47353,
+              "kmer": "ATCA"
+            },
+            {
+              "count": 31917,
+              "kmer": "ATCC"
+            },
+            {
+              "count": 6656,
+              "kmer": "ATCG"
+            },
+            {
+              "count": 51968,
+              "kmer": "ATGA"
+            },
+            {
+              "count": 32988,
+              "kmer": "ATGC"
+            },
+            {
+              "count": 48884,
+              "kmer": "ATGG"
+            },
+            {
+              "count": 58381,
+              "kmer": "ATTA"
+            },
+            {
+              "count": 56515,
+              "kmer": "ATTC"
+            },
+            {
+              "count": 41885,
+              "kmer": "ATTG"
+            },
+            {
+              "count": 72280,
+              "kmer": "CAAA"
+            },
+            {
+              "count": 31495,
+              "kmer": "CAAC"
+            },
+            {
+              "count": 40281,
+              "kmer": "CAAG"
+            },
+            {
+              "count": 54487,
+              "kmer": "CACA"
+            },
+            {
+              "count": 35927,
+              "kmer": "CACC"
+            },
+            {
+              "count": 9157,
+              "kmer": "CACG"
+            },
+            {
+              "count": 54555,
+              "kmer": "CAGA"
+            },
+            {
+              "count": 42838,
+              "kmer": "CAGC"
+            },
+            {
+              "count": 51020,
+              "kmer": "CAGG"
+            },
+            {
+              "count": 40536,
+              "kmer": "CATA"
+            },
+            {
+              "count": 35637,
+              "kmer": "CATC"
+            },
+            {
+              "count": 22366,
+              "kmer": "CATG"
+            },
+            {
+              "count": 43026,
+              "kmer": "CCAA"
+            },
+            {
+              "count": 39151,
+              "kmer": "CCAC"
+            },
+            {
+              "count": 50609,
+              "kmer": "CCAG"
+            },
+            {
+              "count": 48895,
+              "kmer": "CCCA"
+            },
+            {
+              "count": 35195,
+              "kmer": "CCCC"
+            },
+            {
+              "count": 10499,
+              "kmer": "CCCG"
+            },
+            {
+              "count": 6205,
+              "kmer": "CCGA"
+            },
+            {
+              "count": 7721,
+              "kmer": "CCGC"
+            },
+            {
+              "count": 4304,
+              "kmer": "CCGG"
+            },
+            {
+              "count": 27516,
+              "kmer": "CCTA"
+            },
+            {
+              "count": 44384,
+              "kmer": "CCTC"
+            },
+            {
+              "count": 8265,
+              "kmer": "CGAA"
+            },
+            {
+              "count": 3647,
+              "kmer": "CGAC"
+            },
+            {
+              "count": 8312,
+              "kmer": "CGAG"
+            },
+            {
+              "count": 5866,
+              "kmer": "CGCA"
+            },
+            {
+              "count": 9360,
+              "kmer": "CGCC"
+            },
+            {
+              "count": 1543,
+              "kmer": "CGCG"
+            },
+            {
+              "count": 6652,
+              "kmer": "CGGA"
+            },
+            {
+              "count": 7387,
+              "kmer": "CGGC"
+            },
+            {
+              "count": 4648,
+              "kmer": "CGTA"
+            },
+            {
+              "count": 5319,
+              "kmer": "CGTC"
+            },
+            {
+              "count": 37065,
+              "kmer": "CTAA"
+            },
+            {
+              "count": 25833,
+              "kmer": "CTAC"
+            },
+            {
+              "count": 13199,
+              "kmer": "CTAG"
+            },
+            {
+              "count": 51520,
+              "kmer": "CTCA"
+            },
+            {
+              "count": 45596,
+              "kmer": "CTCC"
+            },
+            {
+              "count": 47066,
+              "kmer": "CTGA"
+            },
+            {
+              "count": 41327,
+              "kmer": "CTGC"
+            },
+            {
+              "count": 35171,
+              "kmer": "CTTA"
+            },
+            {
+              "count": 45388,
+              "kmer": "CTTC"
+            },
+            {
+              "count": 75180,
+              "kmer": "GAAA"
+            },
+            {
+              "count": 28455,
+              "kmer": "GAAC"
+            },
+            {
+              "count": 35297,
+              "kmer": "GACA"
+            },
+            {
+              "count": 20843,
+              "kmer": "GACC"
+            },
+            {
+              "count": 51852,
+              "kmer": "GAGA"
+            },
+            {
+              "count": 28187,
+              "kmer": "GAGC"
+            },
+            {
+              "count": 31432,
+              "kmer": "GATA"
+            },
+            {
+              "count": 11591,
+              "kmer": "GATC"
+            },
+            {
+              "count": 36182,
+              "kmer": "GCAA"
+            },
+            {
+              "count": 26425,
+              "kmer": "GCAC"
+            },
+            {
+              "count": 37043,
+              "kmer": "GCCA"
+            },
+            {
+              "count": 26459,
+              "kmer": "GCCC"
+            },
+            {
+              "count": 5202,
+              "kmer": "GCGA"
+            },
+            {
+              "count": 3090,
+              "kmer": "GCGC"
+            },
+            {
+              "count": 24600,
+              "kmer": "GCTA"
+            },
+            {
+              "count": 57324,
+              "kmer": "GGAA"
+            },
+            {
+              "count": 21674,
+              "kmer": "GGAC"
+            },
+            {
+              "count": 36657,
+              "kmer": "GGCA"
+            },
+            {
+              "count": 14240,
+              "kmer": "GGCC"
+            },
+            {
+              "count": 41780,
+              "kmer": "GGGA"
+            },
+            {
+              "count": 22875,
+              "kmer": "GGTA"
+            },
+            {
+              "count": 34159,
+              "kmer": "GTAA"
+            },
+            {
+              "count": 9044,
+              "kmer": "GTAC"
+            },
+            {
+              "count": 29509,
+              "kmer": "GTCA"
+            },
+            {
+              "count": 40027,
+              "kmer": "GTGA"
+            },
+            {
+              "count": 28453,
+              "kmer": "GTTA"
+            },
+            {
+              "count": 79564,
+              "kmer": "TAAA"
+            },
+            {
+              "count": 47020,
+              "kmer": "TACA"
+            },
+            {
+              "count": 40797,
+              "kmer": "TAGA"
+            },
+            {
+              "count": 30449,
+              "kmer": "TATA"
+            },
+            {
+              "count": 51916,
+              "kmer": "TCAA"
+            },
+            {
+              "count": 55199,
+              "kmer": "TCCA"
+            },
+            {
+              "count": 4589,
+              "kmer": "TCGA"
+            },
+            {
+              "count": 62614,
+              "kmer": "TGAA"
+            },
+            {
+              "count": 24084,
+              "kmer": "TGCA"
+            },
+            {
+              "count": 31999,
+              "kmer": "TTAA"
+            }
+          ],
+          "minCount": 2,
+          "recordCount": 20000,
+          "skippedBases": 945,
+          "totalKmers": 4903690
+        },
+        "qual": {
+          "emptyRecordCount": 0,
+          "encoding": "phred33",
+          "maxQ": 40,
+          "medianQ": 39,
+          "minQ": 2,
+          "q20Bases": 4736954,
+          "q30Bases": 4597512,
+          "qHistogram": [
+            {
+              "count": 945,
+              "q": 2
+            },
+            {
+              "count": 2307,
+              "q": 10
+            },
+            {
+              "count": 10598,
+              "q": 11
+            },
+            {
+              "count": 63366,
+              "q": 12
+            },
+            {
+              "count": 55676,
+              "q": 13
+            },
+            {
+              "count": 37487,
+              "q": 14
+            },
+            {
+              "count": 17515,
+              "q": 15
+            },
+            {
+              "count": 39871,
+              "q": 16
+            },
+            {
+              "count": 417,
+              "q": 18
+            },
+            {
+              "count": 1040,
+              "q": 19
+            },
+            {
+              "count": 5006,
+              "q": 20
+            },
+            {
+              "count": 21260,
+              "q": 21
+            },
+            {
+              "count": 9983,
+              "q": 22
+            },
+            {
+              "count": 25023,
+              "q": 23
+            },
+            {
+              "count": 4985,
+              "q": 24
+            },
+            {
+              "count": 10509,
+              "q": 25
+            },
+            {
+              "count": 1682,
+              "q": 26
+            },
+            {
+              "count": 52742,
+              "q": 27
+            },
+            {
+              "count": 5763,
+              "q": 28
+            },
+            {
+              "count": 2489,
+              "q": 29
+            },
+            {
+              "count": 65536,
+              "q": 30
+            },
+            {
+              "count": 78342,
+              "q": 31
+            },
+            {
+              "count": 24028,
+              "q": 32
+            },
+            {
+              "count": 15275,
+              "q": 33
+            },
+            {
+              "count": 137600,
+              "q": 34
+            },
+            {
+              "count": 143075,
+              "q": 35
+            },
+            {
+              "count": 208135,
+              "q": 36
+            },
+            {
+              "count": 156483,
+              "q": 37
+            },
+            {
+              "count": 276844,
+              "q": 38
+            },
+            {
+              "count": 1215290,
+              "q": 39
+            },
+            {
+              "count": 2276904,
+              "q": 40
+            }
+          ],
+          "recordCount": 20000,
+          "sumQ": 184132825,
+          "totalBases": 4966176
+        },
+        "stats": {
+          "baseCounts": {
+            "a": 1457491,
+            "c": 1016826,
+            "g": 1000979,
+            "n": 945,
+            "other": 0,
+            "t": 1489935,
+            "u": 0
+          },
+          "calledBases": 4965231,
+          "emptyRecordCount": 0,
+          "gcBases": 2017805,
+          "l50": 9933,
+          "maxLength": 250,
+          "minLength": 46,
+          "n50": 250,
+          "recordCount": 20000,
+          "totalBases": 4966176
+        }
+      },
+      "recipe": {
+        "id": "moonwater.fastq-qc-bundle",
+        "version": "1.0.0"
+      },
+      "schemaVersion": "1"
+    }
+  },
+  "seqkit": {
+    "version": "seqkit v2.10.0",
+    "command": "seqkit stats -T -a hg002_r1_20k.fq",
+    "stats": {
+      "num_seqs": "20000",
+      "sum_len": "4966176",
+      "min_len": "46",
+      "avg_len": "248.3",
+      "max_len": "250",
+      "Q1": "249.0",
+      "Q2": "250.0",
+      "Q3": "250.0",
+      "sum_gap": "0",
+      "N50": "250",
+      "N50_num": "1",
+      "Q20(%)": "95.38",
+      "Q30(%)": "92.58",
+      "AvgQual": "25.87",
+      "GC(%)": "40.63",
+      "sum_n": "945"
+    }
+  },
+  "reproduce": [
+    "curl -sS https://giab.s3.amazonaws.com/data/AshkenazimTrio/HG002_NA24385_son/NIST_Illumina_2x250bps/reads/D1_S1_L001_R1_001.fastq.gz | gzip -dc | head -n 80000 > hg002_r1_20k.fq",
+    "sha256sum hg002_r1_20k.fq",
+    "seqkit stats -T -a hg002_r1_20k.fq",
+    "moonwater run-recipe recipes/fastq-qc-bundle.json --input hg002_r1_20k.fq --output qc.json"
+  ]
+}

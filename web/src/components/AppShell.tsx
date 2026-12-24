@@ -74,7 +74,7 @@ export function AppShell() {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:shadow">Skip to content</a>
       <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="flex h-14 items-center gap-6 px-4 lg:px-6">
-          <Link to="/tools" className="flex items-center gap-2">
+          <Link to="/" className="flex items-center gap-2" aria-label="Moonwater home">
             <span aria-hidden="true" className="flex size-6 items-center justify-center rounded-md bg-primary">
               <span className="size-2.5 rounded-full bg-primary-foreground" />
             </span>

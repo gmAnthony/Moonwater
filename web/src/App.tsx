@@ -1,8 +1,12 @@
 import { Suspense, lazy } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.tsx';
 import { Skeleton } from './components/ui/skeleton.tsx';
 import { ToolCatalogPage } from './pages/ToolCatalogPage.tsx';
+
+const HomePage = lazy(() =>
+  import('./pages/HomePage.tsx').then((m) => ({ default: m.HomePage })),
+);
 
 const ToolPage = lazy(() =>
   import('./pages/ToolPage.tsx').then((m) => ({ default: m.ToolPage })),
@@ -66,7 +70,7 @@ export function App() {
   return (
     <Routes>
       <Route element={<AppShell />}>
-        <Route path="/" element={<Navigate to="/tools" replace />} />
+        <Route path="/" element={withSuspense(<HomePage />)} />
         <Route path="/tools" element={<ToolCatalogPage />} />
         <Route path="/tools/:toolId" element={withSuspense(<ToolPage />)} />
         <Route path="/tools/:toolId/versions/:version" element={withSuspense(<ToolPage />)} />
