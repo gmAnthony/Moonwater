@@ -2,8 +2,8 @@
  * Static copy for the home page. Every number here is either a design
  * constant (labelled as such) or a measurement copied from a committed
  * benchmark record; `content.test.ts` re-reads those records so the page
- * cannot drift from them. Anything not yet accepted in a decision record
- * (for example ADR-0025 fusion) is left off the page.
+ * cannot drift from them. Recipe-fusion figures (ADR-0025) live in
+ * `fusion.ts`, checked the same way by `fusion.test.ts`.
  */
 
 import { githubBlobUrl } from '../lib/links.ts';

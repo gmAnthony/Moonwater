@@ -15,6 +15,7 @@ test('the home page explains the project, links into the catalog and never fetch
   for (const name of [
     'Bioinformatics shouldn’t need a server room.',
     'Don’t hold what you’ve already read.',
+    'Read in place, not an object at a time.',
     'Small enough to ship to a browser tab.',
     'Run a real QC recipe, right here.',
     'Change how it runs, not what it computes.',
@@ -125,4 +126,28 @@ test('the logo returns to the home page', async ({ page }) => {
   await page.getByRole('link', { name: 'Moonwater home' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId('home-page')).toBeVisible();
+});
+
+test('the data-path scene turns on drag and keys, and starts paused under reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const scene = page.getByRole('img', { name: /Gray blocks of FASTQ data moving through three programs/ });
+  await scene.scrollIntoViewIfNeeded();
+  await expect(scene).toBeVisible();
+  const section = page.locator('#datapath');
+  // Reduced motion: a still frame with Moonwater finished, and a Play button.
+  await expect(section.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(section.getByRole('row', { name: /^Moonwater/ }).first()).toContainText('81 / 81');
+  const before = await scene.screenshot();
+  const box = await scene.boundingBox();
+  if (!box) throw new Error('scene has no box');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  expect((await scene.screenshot()).equals(before)).toBe(false);
+  await scene.focus();
+  const afterDrag = await scene.screenshot();
+  await page.keyboard.press('ArrowLeft');
+  expect((await scene.screenshot()).equals(afterDrag)).toBe(false);
 });

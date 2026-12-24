@@ -11,6 +11,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.
 import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
 import { perfStats, type PerfStats } from '../home/perf.ts';
 import { RecipeDemo } from '../home/recipe-demo.tsx';
+import { DataPathScene } from '../home/datapath-scene.tsx';
+import { DATAPATH_PROVENANCE, DATAPATH_RECORD_PATH, DATAPATH_SCRIPT_PATH, SEQKIT, SIZES, fmtMB, inputMB } from '../home/datapath.ts';
 import {
   ADR,
   BENCHMARK_IS_PROVISIONAL,
@@ -102,6 +104,7 @@ export function HomePage() {
       <div className="mw-story relative space-y-24 pt-16 lg:space-y-32 lg:pt-20">
         <WhyChapter perf={perf} stats={stats} />
         <HowChapter perf={perf} />
+        <DataPathChapter />
         <WhereChapter stats={stats} perf={perf} />
         {catalog ? <TryChapter catalog={catalog} /> : null}
         <TrustChapter stats={stats} />
@@ -206,7 +209,7 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
       label="The idea"
       title="Don’t hold what you’ve already read."
       lede="A pipeline’s memory mostly goes to data it has finished with. Moonwater tools keep only what the answer needs, so memory stays flat however large the file gets."
-      bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
+      bridge={{ text: 'Here is what that looks like next to Python.', to: 'datapath' }}
     >
       <ol className="grid gap-8 sm:grid-cols-3 sm:gap-10">
         {HOW_IDEAS.map((idea, index) => (
@@ -246,6 +249,35 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
           <DesignTable />
         </CollapsibleContent>
       </Collapsible>
+    </Chapter>
+  );
+}
+
+function DataPathChapter() {
+  return (
+    <Chapter
+      id="datapath"
+      label="The data path"
+      title="Read in place, not an object at a time."
+      lede="Moonwater scans each buffer where it lies and reuses the memory. A Python script makes new objects for every read, and needs an interpreter nearly a hundred times the size."
+      bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
+    >
+      <figure className="space-y-4">
+        <DataPathScene />
+        <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
+          <span className="font-medium text-foreground">Same answer, three programs.</span> Read count, bases, lengths, GC and N50 for {inputMB()} MB of HG002 reads,
+          one thread each; all three agreed. Everything is drawn to one volume scale: the solid cube is the input file, each long box is the most RAM the program held, and each dashed cube is what it needs installed. Blocks show reads moving through the four numbered stages. In a browser the same Moonwater tool is a{' '}
+          {fmtMB(SIZES.moonwaterWasmModule)} module.
+        </figcaption>
+      </figure>
+
+      <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
+        Fast Rust and C tools read data the same way: seqkit took {Math.round(SEQKIT.medianMs)} ms here while also computing quality metrics, from a{' '}
+        {fmtMB(SEQKIT.sizeBytes)} binary. <span className="font-medium text-foreground">Provisional:</span> measured on a {DATAPATH_PROVENANCE.machine} at{' '}
+        <span className="mw-num">{DATAPATH_PROVENANCE.gitCommit}</span>.{' '}
+        <TextLink link={{ label: 'Record', href: githubBlobUrl(DATAPATH_RECORD_PATH) }} /> ·{' '}
+        <TextLink link={{ label: 'Script', href: githubBlobUrl(DATAPATH_SCRIPT_PATH) }} />
+      </p>
     </Chapter>
   );
 }
