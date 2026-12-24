@@ -181,6 +181,57 @@ def tool_version(cmd: list[str]) -> str:
         return "absent"
 
 
+SIZE_PROBE = r"""
+import json, os, sys, sysconfig
+def tree(path):
+    total = 0
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d != "site-packages"]
+        for name in files:
+            fp = os.path.join(root, name)
+            if not os.path.islink(fp):
+                total += os.path.getsize(fp)
+    return total
+exe = os.path.realpath(sys.executable)
+libdir = sysconfig.get_config_var("LIBDIR") or ""
+ldlib = sysconfig.get_config_var("LDLIBRARY") or ""
+shared = os.path.join(libdir, ldlib)
+interp = os.path.getsize(exe) + tree(sysconfig.get_paths()["stdlib"])
+if ldlib.endswith((".so", ".dylib")) and os.path.exists(shared) and not os.path.islink(shared):
+    interp += os.path.getsize(shared)
+bio = None
+try:
+    import Bio, numpy
+    bio = 0
+    for mod in (Bio, numpy):
+        pkg = os.path.dirname(mod.__file__)
+        bio += tree(pkg)
+        libs = pkg + ".libs"
+        if os.path.isdir(libs):
+            bio += tree(libs)
+except ImportError:
+    pass
+print(json.dumps({"interpreter": interp, "biopythonAndNumpy": bio}))
+"""
+
+
+def measure_sizes(python: str, moonwater: Path, seqkit: str | None) -> dict:
+    """Bytes someone has to ship or install to run each program (see the record's notes)."""
+    probe = json.loads(subprocess.run([python, "-I", "-c", SIZE_PROBE], capture_output=True, text=True, check=True).stdout)
+    wasm = ROOT / "web/public/catalog/assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm"
+    sizes = {
+        "moonwaterNativeBinary": moonwater.stat().st_size,
+        "moonwaterWasmModule": wasm.stat().st_size,
+        "pythonInterpreterAndStdlib": probe["interpreter"],
+        "plainPythonScript": len(PLAIN_PYTHON.encode()),
+    }
+    if probe["biopythonAndNumpy"] is not None:
+        sizes["biopythonAndNumpy"] = probe["biopythonAndNumpy"]
+    if seqkit:
+        sizes["seqkitBinary"] = Path(seqkit).resolve().stat().st_size
+    return sizes
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--python", default=sys.executable, help="Python interpreter for the Python baselines")
@@ -232,6 +283,7 @@ def main() -> int:
                 raise SystemExit(f"seqkit disagrees with Moonwater:\n  {r['summary']}\n  {want}")
             results.append(r)
 
+        sizes = measure_sizes(args.python, Path(args.moonwater), seqkit)
         record = {
             "schemaVersion": "1",
             "workload": "FASTQ summary statistics, 1 thread",
@@ -251,6 +303,12 @@ def main() -> int:
                 "method": "median wall time on a warm page cache after one warm-up; peak RSS from wait4 ru_maxrss via a minimal python3 -I -S fork spawner (a few MiB floor)",
             },
             "results": [{k: v for k, v in r.items() if k != "stdout"} for r in results],
+            "sizesBytes": sizes,
+            "sizeNotes": (
+                "Installed bytes on this machine. Moonwater: the release binary, and the catalog's browser module for the same tool. "
+                "Python: the interpreter executable, its shared library if any, and the standard library directory (no site-packages). "
+                "Biopython: the Bio and numpy package directories (numpy is Biopython's one required dependency), on top of Python."
+            ),
         }
 
     args.out.write_text(json.dumps(record, indent=2) + "\n")
@@ -270,6 +328,10 @@ def main() -> int:
     for r in results:
         lines.append(f"| {r['name']} | {r['medianMs']} | {r['iqrMs']} | {r['medianPeakRssMiB']} | {r['reps']} |")
     lines += ["", "seqkit `stats -a` also computes quality metrics (Q20, Q30, mean quality), so it does more work than the others.", ""]
+    lines += ["## What each needs installed", "", "| Item | Bytes | MiB |", "| --- | ---: | ---: |"]
+    for key, value in sizes.items():
+        lines.append(f"| `{key}` | {value} | {value / 2**20:.2f} |")
+    lines += ["", record["sizeNotes"], ""]
     args.markdown.write_text("\n".join(lines))
     print("\n".join(lines))
     return 0
