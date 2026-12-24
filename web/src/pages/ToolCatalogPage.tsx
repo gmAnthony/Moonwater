@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router';
-import { ArrowRight, Boxes, Compass, SearchX } from 'lucide-react';
+import { Boxes, SearchX } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { filterTools } from '../catalog/model.ts';
 import { ComplexitySummary, Highlight, PageHeader, StatusBadge } from '../components/design.tsx';
@@ -8,7 +8,6 @@ import { Badge } from '../components/ui/badge.tsx';
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.tsx';
-import { USABLE_TODAY_WEDGES } from './roadmapTracks.ts';
 import { verificationTagsForTool } from './verificationProfiles.ts';
 
 export function ToolCatalogPage() {
@@ -23,51 +22,13 @@ export function ToolCatalogPage() {
     demo: params.get('demo') ?? '',
     target: params.get('target') ?? '',
   };
-  const hasFilters = Object.values(filters).some(Boolean);
-  const hasMoonwaterTools = state.catalog.snapshot.tools.some((tool) => tool.ref.id.startsWith('moonwater.'));
   const tools = filterTools(state.catalog, filters);
   return (
     <div className="space-y-8">
       <PageHeader
         title="Tools"
-        description="Small, versioned Rust microtools for bioinformatics pipelines. Read the contract, copy the source, check the evidence, and run the examples in your browser."
+        description="Small, versioned Rust tools, each with its contract, source and evidence."
       />
-      {!hasFilters && hasMoonwaterTools ? (
-        <section
-          aria-label="Task-first quickstarts and roadmap"
-          data-testid="catalog-workflow-quickstarts"
-          className="rounded-lg border bg-muted/25 p-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Start with a zero-upload local workflow
-            </p>
-            <Link
-              to="/about/roadmap"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline underline-offset-4"
-            >
-              <Compass className="size-3.5 text-muted-foreground" />
-              View Roadmap (Now · Next · Later)
-              <ArrowRight className="size-3" />
-            </Link>
-          </div>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-            {USABLE_TODAY_WEDGES.map((wedge) => (
-              <Link
-                key={wedge.id}
-                to={wedge.primaryHref}
-                className="group rounded-md border bg-background p-3 transition-colors hover:bg-accent/50"
-              >
-                <span className="block font-mono text-[0.7rem] text-muted-foreground">{wedge.audience}</span>
-                <span className="mt-0.5 flex items-center justify-between gap-1 text-sm font-medium text-foreground group-hover:underline">
-                  <span>{wedge.primaryLabel}</span>
-                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
-                </span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      ) : null}
       {state.catalog.snapshot.tools.length === 0 ? (
         <Empty>
           <EmptyMedia><Boxes /></EmptyMedia>
@@ -83,8 +44,8 @@ export function ToolCatalogPage() {
         </Empty>
       ) : null}
       {tools.length > 0 ? (
-        <div className="rounded-lg border">
-          <Table className="min-w-[56rem]">
+        <div>
+          <Table className="mw-table min-w-[56rem]">
             <caption className="sr-only">Tool versions in this snapshot</caption>
             <TableHeader>
               <TableRow className="hover:bg-transparent">

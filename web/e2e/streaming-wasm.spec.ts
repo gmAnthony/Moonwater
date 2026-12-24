@@ -186,7 +186,7 @@ test('streams single-port moonwater.bam-stats and 2-port moonwater.bam-depth and
 
 test('publishes ADR-0013 on the /about/decisions page', async ({ page }) => {
   await page.goto('/about/decisions');
-  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Architecture decisions' })).toBeVisible();
   const adrLink = page.getByRole('link', { name: /ADR-0013/i });
   await expect(adrLink).toBeVisible();
   await adrLink.click();

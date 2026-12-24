@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('inspects all seven Lean 4 proof files on /about/validation/formal with GitHub source and CI links', async ({ page }) => {
   await page.goto('/about/validation/formal');
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Formal Verification Pilot (Lean 4)' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Formal verification (Lean 4)' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 2, name: 'Inspectable Lean 4 Proof Source' })).toBeVisible();
 
   const proofTabs = page.getByTestId('formal-proof-tabs');
@@ -93,8 +93,8 @@ test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normaliz
   await expect(card.getByRole('button', { name: 'Copy' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Download .lean' })).toBeVisible();
 
-  // Internal link to full Formal Verification Pilot page
-  await expect(card.getByRole('link', { name: 'Read full Formal Verification Pilot →' })).toHaveAttribute(
+  // Internal link to full formal verification page
+  await expect(card.getByRole('link', { name: 'Read the formal verification page →' })).toHaveAttribute(
     'href',
     '/about/validation/formal',
   );

@@ -100,7 +100,7 @@ export function RecipeCatalogPage() {
     <div className="space-y-8">
       <PageHeader
         title="Recipes"
-        description="Curated compositions of Moonwater tools. Compatible linear, fan-out, and multi-port acyclic DAG recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
+        description="Curated chains of Moonwater tools. Ones marked browser runnable run in this tab on small inputs. Compatible types are not scientific validation."
       >
         <div className="pt-2">
           <Button asChild size="sm">
@@ -117,35 +117,31 @@ export function RecipeCatalogPage() {
           <EmptyDescription>This snapshot has no recipes.</EmptyDescription>
         </Empty>
       ) : (
-        <ul className="grid gap-4 md:grid-cols-2">
+        <ul className="mw-rule divide-y">
           {recipes.map((recipe) => {
             const plan = resolveRecipePipeline(state.catalog, recipe);
+            const inputPorts = recipe.inputs ? new Set(recipe.inputs.map((b) => b.name)).size : 0;
             return (
               <li key={refKey(recipe.ref)}>
                 <Link
                   to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}
-                  className="group block h-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  className="group grid gap-x-8 gap-y-1.5 py-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:grid-cols-[minmax(0,1fr)_15rem]"
                 >
-                  <Card className="h-full gap-3 transition-colors group-hover:bg-muted/40">
-                    <CardHeader>
-                      <CardTitle className="flex items-center justify-between gap-2">
-                        <span><Highlight text={recipe.name} query={query} /></span>
-                        <Badge variant="outline">{recipe.ref.version}</Badge>
-                      </CardTitle>
-                      <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                        <span>{recipe.ref.id}</span>
-                        <span>· {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}</span>
-                        {recipe.inputs && new Set(recipe.inputs.map((b) => b.name)).size > 1 ? (
-                          <Badge variant="outline">{new Set(recipe.inputs.map((b) => b.name)).size} input ports</Badge>
-                        ) : null}
-                        {recipe.outputs && recipe.outputs.length > 0 ? (
-                          <Badge variant="outline">{recipe.outputs.length} named {recipe.outputs.length === 1 ? 'output' : 'outputs'}</Badge>
-                        ) : null}
-                        {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="text-sm text-muted-foreground">{recipe.summary}</CardContent>
-                  </Card>
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-medium text-balance group-hover:underline group-hover:underline-offset-4">
+                      <Highlight text={recipe.name} query={query} />
+                    </p>
+                    <p className="line-clamp-2 max-w-3xl text-sm text-muted-foreground" title={recipe.summary}>{recipe.summary}</p>
+                  </div>
+                  <div className="flex flex-wrap content-start items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground md:justify-end">
+                    <span>{recipe.ref.version}</span>
+                    <span>· {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}</span>
+                    {inputPorts > 1 ? <span>· {inputPorts} input ports</span> : null}
+                    {recipe.outputs && recipe.outputs.length > 0 ? (
+                      <span>· {recipe.outputs.length} named {recipe.outputs.length === 1 ? 'output' : 'outputs'}</span>
+                    ) : null}
+                    {plan.ok ? <Badge variant="secondary" className="font-sans">Browser runnable</Badge> : null}
+                  </div>
                 </Link>
               </li>
             );

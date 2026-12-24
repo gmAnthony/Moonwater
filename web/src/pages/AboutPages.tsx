@@ -5,7 +5,7 @@ import differentialSource from '../../../docs/differential-characterization.md?r
 import forAgentsSource from '../../../docs/for-agents.md?raw';
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
-import { ArrowRight, CheckCircle2, Compass, ExternalLink, FileCheck2, FlaskConical, Milestone, Rocket, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ExternalLink, FileCheck2, FlaskConical, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { CodeBlock, InlineCode, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { FormalProofTabs } from '../components/FormalProofViewer.tsx';
@@ -47,8 +47,8 @@ function DocumentToc({
   ];
   if (sections.length === 0) return null;
   return (
-    <nav aria-label="On this page" className="max-w-3xl rounded-lg border bg-muted/30 p-4">
-      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">On this page</p>
+    <nav aria-label="On this page" className="mw-rule max-w-3xl pt-3">
+      <p className="mb-2 font-mono text-xs text-muted-foreground">On this page</p>
       <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
         {sections.map((section) => (
           <li key={section.id}>
@@ -65,12 +65,15 @@ function DocumentToc({
   );
 }
 
+/** A Card laid out the editorial way: no box, a heavier rule on top (docs/design-system.md). */
+const EDITORIAL_CARD = 'gap-3 rounded-none border-0 border-t border-t-[var(--rule)] bg-transparent py-4 shadow-none';
+
 export function AgentsAboutPage() {
   return (
     <article className="space-y-8">
       <PageHeader
-        title="For AI Agents"
-        description="Zero-clone machine-readable discovery (/llms.txt, /catalog/snapshot.json), deterministic CLI & DAG recipe authoring, @moonwater/wasm browser embedding, and Error Contract v2 recovery."
+        title="For AI agents"
+        description="How an agent finds, runs and chains Moonwater tools without cloning the repository."
       />
       <DocumentToc source={forAgentsSource} />
       <Markdown source={forAgentsSource} variant="article" docDir="docs" skipFirstH1 />
@@ -98,7 +101,7 @@ export function RoadmapAboutPage() {
     <article className="space-y-10">
       <PageHeader
         title="Roadmap"
-        description="What you can run locally today, the active goals we are working toward (tracked as GitHub issues and milestones), contract graduation status, and the explicit boundaries keeping Moonwater focused."
+        description="What runs today, what we are working toward, and what stays out of scope."
       />
 
       <div
@@ -106,49 +109,29 @@ export function RoadmapAboutPage() {
         className="max-w-4xl rounded-lg border bg-muted/30 p-4 text-sm leading-6 text-foreground/90"
       >
         <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-          <Compass className="size-4 text-muted-foreground" />
-          <span>Strategic Focus: Last-Mile Usefulness Over Tool Sprawl</span>
-          <StatusBadge kind="pass">42/42 Frozen at 1.0.0</StatusBadge>
+          <span>Focus: last-mile usefulness over more tools</span>
+          <StatusBadge kind="pass">{`${frozenToolsCount || VERIFICATION_COUNTS.releasedTools} released`}</StatusBadge>
         </p>
         <p className="mt-1.5 text-muted-foreground">
-          With{' '}
-          <strong className="font-medium text-foreground">
-            {moonwaterTools.length || VERIFICATION_COUNTS.totalTools} microtools
-          </strong>{' '}
-          and <strong className="font-medium text-foreground">16/16 curated recipes</strong> frozen at{' '}
-          <InlineCode>1.0.0</InlineCode> ({frozenToolsCount || VERIFICATION_COUNTS.releasedTools} released,{' '}
-          {burnInTools.length} experimental) under <InlineCode>ADR-0015</InlineCode>,{' '}
-          <InlineCode>ADR-0023</InlineCode>, and <InlineCode>ADR-0024</InlineCode>, Moonwater&apos;s deterministic
-          plumbing surface across sequence, intervals, liftover, variants, annotations, BAM alignments, privacy
-          redaction, and frozen-model MLP inference is complete. New tool-domain expansion remains paused while
-          shipping <strong className="font-medium text-foreground">1-command installation</strong>,{' '}
-          <strong className="font-medium text-foreground">browser OPFS checkpoints &amp; disk sinks</strong>, and{' '}
-          <strong className="font-medium text-foreground">offline compiled recipes &amp; MCP tooling</strong>.
+          {moonwaterTools.length || VERIFICATION_COUNTS.totalTools} tools ({burnInTools.length} experimental) and{' '}
+          {catalog?.documents.recipes.filter((recipe) => recipe.ref.id.startsWith('moonwater.')).length ?? 0} curated recipes. New tool domains are paused while we ship one-command install, browser checkpoints and disk
+          sinks, and offline compiled recipes.
         </p>
       </div>
 
       <section aria-labelledby="roadmap-usable-today-heading" className="max-w-4xl space-y-4">
         <div className="space-y-1">
-          <SectionHeading id="roadmap-usable-today-heading" className="flex items-center gap-2">
-            <Rocket className="size-4 text-muted-foreground" />
-            Ready to Use Today — Zero-Upload Local Workflows
-          </SectionHeading>
-          <p className="text-sm text-muted-foreground">
-            Run directly in your browser on local files (<InlineCode>File.slice()</InlineCode> streaming, zero network
-            uploads) or via the native CLI, Python SDK, and signed OCI images.
-          </p>
+          <SectionHeading id="roadmap-usable-today-heading">Runs today, with nothing uploaded</SectionHeading>
+          <p className="text-sm text-muted-foreground">In this browser on local files, or from the CLI, Python SDK and OCI images.</p>
         </div>
         <div data-testid="roadmap-usable-today" className="grid gap-4 md:grid-cols-2">
           {USABLE_TODAY_WEDGES.map((wedge) => (
-            <Card key={wedge.id} className="gap-3 shadow-none">
-              <CardHeader className="pb-0">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs text-muted-foreground">{wedge.audience}</span>
-                  <StatusBadge kind="pass">Runnable now</StatusBadge>
-                </div>
+            <Card key={wedge.id} className={EDITORIAL_CARD}>
+              <CardHeader className="px-0 pb-0">
+                <span className="font-mono text-xs text-muted-foreground">{wedge.audience}</span>
                 <CardTitle className="text-base">{wedge.title}</CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+              <CardContent className="flex flex-1 flex-col justify-between gap-3 px-0 text-sm text-muted-foreground">
                 <p>{wedge.description}</p>
                 <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
                   <Link
@@ -175,32 +158,25 @@ export function RoadmapAboutPage() {
 
       <section aria-labelledby="roadmap-schedule-overview-heading" className="max-w-4xl space-y-4">
         <div className="space-y-1">
-          <SectionHeading id="roadmap-schedule-overview-heading" className="flex items-center gap-2">
-            <Milestone className="size-4 text-muted-foreground" />
-            Active Goals
-          </SectionHeading>
+          <SectionHeading id="roadmap-schedule-overview-heading">Active goals</SectionHeading>
           <p className="text-sm text-muted-foreground">
-            Larger outcomes with measurable exit criteria. Individual work items are tracked as{' '}
+            Each goal has a measurable exit gate. Work items are{' '}
             <a
               href="https://github.com/gmAnthony/Moonwater/issues"
               className="text-foreground underline underline-offset-4"
             >
               GitHub issues
             </a>{' '}
-            grouped by milestone; shipped history lives in the changelog.
+            by milestone.
           </p>
         </div>
         <div data-testid="roadmap-horizons" className="grid gap-4 md:grid-cols-2">
           {ROADMAP_HORIZONS.map((track) => (
             <Card
               key={track.id}
-              className={
-                track.statusKind === 'skip'
-                  ? 'gap-3 border-dashed bg-muted/20 shadow-none'
-                  : 'gap-3 shadow-none'
-              }
+              className={EDITORIAL_CARD}
             >
-              <CardHeader className="pb-0">
+              <CardHeader className="px-0 pb-0">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs text-muted-foreground">{track.eyebrow}</span>
                   <StatusBadge kind={track.statusKind}>{track.statusLabel}</StatusBadge>
@@ -208,7 +184,7 @@ export function RoadmapAboutPage() {
                 <CardTitle className="text-base">{track.title}</CardTitle>
                 <CardDescription>{track.summary}</CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+              <CardContent className="flex flex-1 flex-col justify-between gap-3 px-0 text-sm text-muted-foreground">
                 <div className="space-y-2">
                   <p className="text-xs">
                     <span className="font-medium text-foreground">Scope rule:</span> {track.sprawlPolicy}
@@ -251,18 +227,15 @@ export function RoadmapAboutPage() {
         <section aria-labelledby="roadmap-graduation-heading" className="max-w-4xl space-y-4">
           <div className="space-y-1">
             <SectionHeading id="roadmap-graduation-heading">
-              Live 0.1.0 → 1.0.0 Contract Graduation Queue ({burnInTools.length}{' '}
-              {burnInTools.length === 1 ? 'Microtool' : 'Microtools'})
+              Graduating to 1.0.0 ({burnInTools.length} {burnInTools.length === 1 ? 'tool' : 'tools'})
             </SectionHeading>
             <p className="text-sm text-muted-foreground">
-              Derived live from the active catalog snapshot. Experimental <InlineCode>0.1.0</InlineCode> contracts ship
-              with full unit, WASI/WASM, and reference oracle coverage, and freeze at <InlineCode>1.0.0</InlineCode>{' '}
-              only after clearing real-world public corpus burn-in (Gate 5) and a maintainer graduation ADR (Gate 6).
-              Every tool retains <InlineCode>scientificValidation: &quot;not-provided&quot;</InlineCode>.
+              Experimental tools freeze at <InlineCode>1.0.0</InlineCode> after burn-in on public data (Gate 5) and a
+              graduation ADR (Gate 6). From the live catalog.
             </p>
           </div>
-          <div data-testid="roadmap-graduation-tracker" className="rounded-lg border">
-            <Table>
+          <div data-testid="roadmap-graduation-tracker">
+            <Table className="mw-table">
               <caption className="sr-only">Experimental 0.1.0 tools awaiting 1.0.0 contract graduation</caption>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
@@ -332,7 +305,7 @@ export function RoadmapAboutPage() {
         <section aria-labelledby="roadmap-graduation-heading" className="max-w-4xl space-y-4">
           <div className="space-y-1">
             <SectionHeading id="roadmap-graduation-heading">
-              Live 0.1.0 → 1.0.0 Contract Graduation Status
+              Graduating to 1.0.0
             </SectionHeading>
             <p className="text-sm text-muted-foreground">
               Derived live from the active catalog snapshot. Every tool retains{' '}
@@ -358,51 +331,37 @@ export function RoadmapAboutPage() {
   );
 }
 
+/** The first word of a decision's status ("Accepted", "Proposed"); "Accepted" is the default and is left out. */
+function decisionStatusWord(status: string): string {
+  const word = status.replace(/[*_`]/g, '').trim().split(/[\s—(:,.]/)[0] ?? '';
+  return word === 'Accepted' ? '' : word;
+}
+
 export function DecisionsIndexPage() {
   return (
     <article className="space-y-8">
       <PageHeader
-        title="Architecture Decisions"
-        description="Recorded maintainer decisions governing licensing, zero-dependency boundaries, WASM ABIs, streaming pipes, deterministic threading, provenance receipts, and fan-out recipes."
+        title="Architecture decisions"
+        description="Decisions the maintainer has recorded. Each one is bound by the Constitution."
       />
-      <div className="max-w-3xl space-y-3">
+      <ol className="mw-rule max-w-3xl divide-y">
         {DECISIONS.map((decision) => (
-          <Link
-            key={decision.slug}
-            to={`/about/decisions/${decision.slug}`}
-            className="block rounded-lg border p-4 transition-colors hover:bg-muted/40"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-semibold text-foreground">{decision.id}</span>
-              <Badge variant="secondary">{decision.statusShort}</Badge>
-              {decision.date ? (
-                <span className="font-mono text-xs text-muted-foreground">{decision.date}</span>
-              ) : null}
-            </div>
-            <h2 className="mt-1.5 text-base font-semibold tracking-tight text-foreground">
-              {decision.title.replaceAll('`', '')}
-            </h2>
-            {decision.scope ? (
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                Scope: {decision.scope.replaceAll('`', '')}
-              </p>
-            ) : null}
-          </Link>
+          <li key={decision.slug}>
+            <Link
+              to={`/about/decisions/${decision.slug}`}
+              className="group grid gap-x-6 gap-y-1 py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:grid-cols-[5.5rem_minmax(0,1fr)_auto]"
+            >
+              <span className="mw-num pt-0.5 text-xs text-muted-foreground">{decision.id}</span>
+              <h2 className="text-sm font-medium text-balance text-foreground group-hover:underline group-hover:underline-offset-4">
+                {decision.title.replaceAll('`', '')}
+              </h2>
+              <span className="mw-num pt-0.5 text-xs text-muted-foreground">
+                {[decisionStatusWord(decision.statusShort), decision.date].filter(Boolean).join(' · ')}
+              </span>
+            </Link>
+          </li>
         ))}
-      </div>
-      <Prose>
-        <p className="text-sm text-muted-foreground">
-          All decisions are bound by the{' '}
-          <Link to="/about/constitution" className="text-foreground underline underline-offset-4">
-            Constitution
-          </Link>{' '}
-          and linked from the{' '}
-          <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">
-            Roadmap
-          </Link>
-          .
-        </p>
-      </Prose>
+      </ol>
     </article>
   );
 }
@@ -418,7 +377,7 @@ export function DecisionDetailPage() {
           to="/about/decisions"
           className="inline-flex items-center text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
         >
-          ← All Architecture Decisions
+          ← All decisions
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs font-semibold text-muted-foreground">{decision.id}</span>
@@ -440,7 +399,7 @@ export function ConstitutionAboutPage() {
     <article className="space-y-8">
       <PageHeader
         title="Constitution"
-        description="Project Moonwater's governing design policy: scientific honesty, portability, privacy, zero-dependency core defaults, and clear boundaries."
+        description="The rules the project runs by: scientific honesty, portability, privacy and a zero-dependency core."
       />
       <DocumentToc source={constitutionSource} />
       <Markdown source={constitutionSource} variant="article" docDir="" skipFirstH1 />
@@ -456,11 +415,11 @@ export function DifferentialAboutPage() {
           to="/about/validation"
           className="inline-flex items-center text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
         >
-          ← Validation Overview
+          ← Validation
         </Link>
         <PageHeader
-          title="Differential Characterization Report"
-          description="Live side-by-side comparison of Moonwater microtools against seqkit, bedtools, and bcftools—every exact agreement, every deliberate divergence, and known scope boundaries."
+          title="Differential characterization"
+          description="Moonwater against seqkit, bedtools and bcftools: where results agree, where they differ on purpose, and what is out of scope."
         />
       </div>
       <DocumentToc source={differentialSource} />
@@ -477,11 +436,11 @@ export function FormalVerificationAboutPage() {
           to="/about/validation"
           className="inline-flex items-center text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
         >
-          ← Validation Overview
+          ← Validation
         </Link>
         <PageHeader
-          title="Formal Verification Pilot (Lean 4)"
-          description="Machine-checked Lean 4 specification proofs (zero external dependencies, zero sorry) covering half-open interval algebra, Tan et al. VCF normalization, and ADR-0006 parallel monoid reduction."
+          title="Formal verification (Lean 4)"
+          description="Machine-checked proofs, with no dependencies and no sorry, for interval algebra, VCF normalization and parallel reduction."
         />
       </div>
       <DocumentToc
@@ -490,7 +449,7 @@ export function FormalVerificationAboutPage() {
       />
       <Markdown source={formalVerificationSource} variant="article" docDir="docs" skipFirstH1 />
       <section id="inspectable-lean-4-proof-source" className="scroll-mt-20 space-y-4">
-        <h2 className="max-w-3xl border-b pb-2 pt-2 text-xl font-semibold tracking-tight text-foreground">
+        <h2 className="mw-rule max-w-3xl pt-4 text-xl font-medium tracking-tight text-foreground">
           Inspectable Lean 4 Proof Source
         </h2>
         <FormalProofTabs />
@@ -503,19 +462,15 @@ export function ValidationAboutPage() {
   return (
     <article className="space-y-10">
       <PageHeader
-        title="Validation & Standards"
-        description="What Project Moonwater verifies across specifications, formal proofs, differential suites, and NIST cryptographic vectors—and where laboratory-owned clinical validation begins."
+        title="Validation and standards"
+        description="What Moonwater verifies, and where a laboratory's own clinical validation begins."
       />
 
       <div className="max-w-4xl rounded-lg border bg-muted/30 p-4 text-sm leading-6 text-foreground/90">
-        <p className="font-medium text-foreground">Benchmarked ≠ Component-Verified ≠ Clinically Validated</p>
+        <p className="font-medium text-foreground">Benchmarked ≠ component-verified ≠ clinically validated</p>
         <p className="mt-1 text-muted-foreground">
-          Benchmarks measure speed and memory on a workload. Component verification checks whether each microtool obeys
-          its written contract across inputs, thread counts, and native/WASM targets. Clinical or scientific validation is
-          fitness for a specific assay or medical decision on real samples—and always belongs to the laboratory or study.
-          Read more in the <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">Roadmap</Link>,{' '}
-          <Link to="/about/decisions" className="text-foreground underline underline-offset-4">Decisions</Link>, and{' '}
-          <Link to="/about/constitution" className="text-foreground underline underline-offset-4">Constitution</Link>.
+          Benchmarks measure speed and memory. Component verification checks each tool against its contract. Clinical
+          validation of an assay on real samples always belongs to the laboratory.
         </p>
       </div>
 
@@ -529,8 +484,8 @@ export function ValidationAboutPage() {
         </div>
 
         <div data-testid="validation-layers" className="grid gap-4 md:grid-cols-2">
-          <Card className="gap-3 shadow-none">
-            <CardHeader className="pb-0">
+          <Card className={EDITORIAL_CARD}>
+            <CardHeader className="px-0 pb-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted-foreground">Layer 1 · Specifications</span>
                 <StatusBadge kind="pass">Shipped</StatusBadge>
@@ -544,7 +499,7 @@ export function ValidationAboutPage() {
                 {VERIFICATION_COUNTS.experimentalTools} experimental), each pinned to an explicit specification.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm text-muted-foreground">
+            <CardContent className="px-0 space-y-2 text-sm text-muted-foreground">
               <p>
                 Implements published bioinformatics and wire standards: GA4GH <InlineCode>hts-specs</InlineCode> (SAMv1,
                 VCF 4.x, BGZF, SAMtags <InlineCode>MM</InlineCode>/<InlineCode>ML</InlineCode>), IETF RFC 1951/1952,
@@ -557,8 +512,8 @@ export function ValidationAboutPage() {
             </CardContent>
           </Card>
 
-          <Card className="gap-3 shadow-none">
-            <CardHeader className="pb-0">
+          <Card className={EDITORIAL_CARD}>
+            <CardHeader className="px-0 pb-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted-foreground">Layer 2a · Proofs &amp; Crypto</span>
                 <StatusBadge kind="pass">Verified</StatusBadge>
@@ -572,7 +527,7 @@ export function ValidationAboutPage() {
                 plus NIST FIPS 180-4 &amp; SHAVS §6.4 SHA-256 verification.
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+            <CardContent className="px-0 flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
               <p>
                 Proves half-open interval algebra, Tan et al. VCF normalization haplotype preservation &amp; parsimony,
                 ADR-0006 parallel reduction, and DAG staging across all valid inputs. Provenance receipt SHA-256 passes
@@ -584,15 +539,15 @@ export function ValidationAboutPage() {
                   to="/about/validation/formal"
                   className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
                 >
-                  Formal Verification Pilot (Lean 4)
+                  Formal verification (Lean 4)
                   <ArrowRight className="size-3.5" />
                 </Link>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="gap-3 shadow-none">
-            <CardHeader className="pb-0">
+          <Card className={EDITORIAL_CARD}>
+            <CardHeader className="px-0 pb-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted-foreground">Layer 2b · Empirical &amp; IQ/OQ</span>
                 <StatusBadge kind="pass">Automated</StatusBadge>
@@ -607,7 +562,7 @@ export function ValidationAboutPage() {
                 differential fuzz checks, {VERIFICATION_COUNTS.streamingTools}-tool streaming invariance.
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+            <CardContent className="px-0 flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
               <p>
                 Characterized live against <InlineCode>seqkit</InlineCode>, <InlineCode>bedtools</InlineCode>,{' '}
                 <InlineCode>bcftools</InlineCode>, <InlineCode>samtools</InlineCode>, <InlineCode>bgzip</InlineCode>, and{' '}
@@ -620,15 +575,15 @@ export function ValidationAboutPage() {
                   to="/about/validation/differential"
                   className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
                 >
-                  Differential Characterization Report
+                  Differential characterization
                   <ArrowRight className="size-3.5" />
                 </Link>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="gap-3 border-dashed bg-muted/20 shadow-none">
-            <CardHeader className="pb-0">
+          <Card className={EDITORIAL_CARD}>
+            <CardHeader className="px-0 pb-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted-foreground">Layer 3 · Clinical &amp; Biological PQ</span>
                 <StatusBadge kind="warn">Not provided</StatusBadge>
@@ -641,7 +596,7 @@ export function ValidationAboutPage() {
                 <InlineCode>scientificValidation: &quot;not-provided&quot;</InlineCode> across all catalog records.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm text-muted-foreground">
+            <CardContent className="px-0 space-y-2 text-sm text-muted-foreground">
               <p>
                 Passing component goldens, Lean 4 proofs, or differential checks against community tools does{' '}
                 <strong className="font-medium text-foreground">not</strong> establish biological accuracy or clinical
@@ -665,8 +620,8 @@ export function ValidationAboutPage() {
             and clinical quality standards.
           </p>
         </div>
-        <div data-testid="standards-traceability-table" className="rounded-lg border">
-          <Table>
+        <div data-testid="standards-traceability-table">
+          <Table className="mw-table">
             <caption className="sr-only">Standards traceability matrix</caption>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
@@ -733,12 +688,12 @@ python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`
           </p>
         </div>
         <div data-testid="auditable-artifacts-links" className="grid gap-4 md:grid-cols-2">
-          <Card className="gap-3 shadow-none">
-            <CardHeader className="pb-0">
+          <Card className={EDITORIAL_CARD}>
+            <CardHeader className="px-0 pb-0">
               <CardTitle className="text-base">Repository, Releases &amp; CI</CardTitle>
               <CardDescription>Full commit history, release checksums, and automated CI logs.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm">
+            <CardContent className="px-0 space-y-2 text-sm">
               <ul className="space-y-1.5 text-muted-foreground">
                 <li>
                   <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4">
@@ -764,12 +719,12 @@ python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`
             </CardContent>
           </Card>
 
-          <Card className="gap-3 shadow-none">
-            <CardHeader className="pb-0">
+          <Card className={EDITORIAL_CARD}>
+            <CardHeader className="px-0 pb-0">
               <CardTitle className="text-base">Harnesses &amp; Shared Format Crates</CardTitle>
               <CardDescription>Executable verification scripts and internal zero-dep I/O crates.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm">
+            <CardContent className="px-0 space-y-2 text-sm">
               <ul className="space-y-1.5 text-muted-foreground">
                 <li>
                   <a href={githubBlobUrl('validation/tier2b/run_conformance.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
@@ -828,8 +783,8 @@ python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`
             These dimensions stay separate in every catalog snapshot. A passing badge in one row never promotes another.
           </p>
         </div>
-        <div className="rounded-lg border">
-          <Table>
+        <div>
+          <Table className="mw-table">
             <caption className="sr-only">Evidence dimensions</caption>
             <TableHeader>
               <TableRow className="hover:bg-transparent"><TableHead>Dimension</TableHead><TableHead>What it can say</TableHead></TableRow>

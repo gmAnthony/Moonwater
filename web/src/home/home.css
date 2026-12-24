@@ -5,46 +5,10 @@
  */
 
 .mw-home {
-  --mw-ink: var(--foreground);
-  --mw-rule: color-mix(in oklch, var(--foreground) 85%, transparent);
-  --mw-grey: oklch(0.78 0 0);
-  --mw-faint: oklch(0.93 0 0);
-}
-
-/* Heavier rule that opens a section or a table, as in a printed journal. */
-.mw-home .mw-rule {
-  border-top: 1px solid var(--mw-rule);
-}
-
-.mw-home .mw-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Journal-style tables: rule above and below, hairlines inside, no boxes. */
-.mw-home .mw-table {
-  border-top: 1px solid var(--mw-rule);
-  border-bottom: 1px solid var(--mw-rule);
-}
-
-.mw-home .mw-table thead tr {
-  border-bottom-color: var(--mw-rule);
-}
-
-.mw-home .mw-table th {
-  height: auto;
-  padding-top: 0.625rem;
-  padding-bottom: 0.625rem;
-  font-weight: 500;
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-  vertical-align: bottom;
-}
-
-.mw-home .mw-table td {
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
-  vertical-align: top;
+  --mw-ink: var(--ink);
+  --mw-rule: var(--rule);
+  --mw-grey: var(--grey);
+  --mw-faint: var(--faint);
 }
 
 .mw-home .mw-table tbody tr:hover {
@@ -180,19 +144,6 @@
   .mw-chart .mw-tick {
     transition: none;
   }
-}
-
-/* Hero water: crisp dither pixels, fading out before the fact strip. */
-.mw-water canvas {
-  image-rendering: pixelated;
-}
-
-.mw-water {
-  mask-image: linear-gradient(to bottom, #000 70%, transparent);
-}
-
-[data-water-zone] {
-  isolation: isolate;
 }
 
 /*
