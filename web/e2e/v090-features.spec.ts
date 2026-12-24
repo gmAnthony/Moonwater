@@ -218,12 +218,13 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater');
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows');
   expect(body).toContain('validation/tier2b/run_conformance.py');
-  expect(body).toContain('43 sealed microtools across 9 domains');
-  expect(body).toContain('33 supporting `moonwater-stream-v1`/`v2`');
-  expect(body).toContain('Maturity: 42 `released`, 1 `experimental`;');
+  expect(body).toContain('44 sealed microtools across 9 domains');
+  expect(body).toContain('34 supporting `moonwater-stream-v1`/`v2`');
+  expect(body).toContain('Maturity: 42 `released`, 2 `experimental`;');
   expect(body).toContain('moonwater.seq-stats@1.0.0');
   expect(body).toContain('moonwater.allele-concordance@1.0.0');
   expect(body).toContain('moonwater.bam-cat@0.1.0');
+  expect(body).toContain('moonwater.bam-index@0.1.0');
   expect(body).toContain('moonwater.bam-chimeric@1.0.0');
   expect(body).toContain('moonwater.bam-redact@1.0.0');
   expect(body).toContain('moonwater.bam-filter@1.0.0');
@@ -240,6 +241,7 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@1.0.0');
   expect(body).toContain('moonwater.rna-chimeric-fusion-candidates@1.0.0');
   expect(body).toContain('moonwater.somatic-panel-tumor-normal-qc@1.0.0');
+  expect(body).toContain('moonwater.bam-cat-and-index@0.1.0');
 });
 
 test('runs moonwater.bam-redact, moonwater.bam-filter, moonwater.mod-pileup-merge, moonwater.bam-chimeric, and moonwater.allele-concordance live in Chrome WASM', async ({ page }) => {

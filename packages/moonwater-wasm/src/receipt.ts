@@ -40,7 +40,8 @@ export type RecipeReceipt = {
   inputs: Record<string, StreamDigest>;
   kind: 'recipe';
   moonwaterVersion: string;
-  output: StreamDigest;
+  output?: StreamDigest;
+  outputs?: Record<string, StreamDigest>;
   recipe: {
     id: string;
     sha256: string;
@@ -57,7 +58,8 @@ export type BuildRecipeReceiptParams = {
   };
   decompress: ReceiptDecompressCodec;
   inputs: Record<string, StreamDigest>;
-  output: StreamDigest;
+  output?: StreamDigest;
+  outputs?: Record<string, StreamDigest>;
   moonwaterVersion?: string;
 };
 
@@ -272,22 +274,57 @@ export function buildRecipeReceipt(params: BuildRecipeReceiptParams): string {
     normalizedInputs[portName] = checked.digest;
   }
 
-  const checkedOutput = validateStreamDigest(params.output, 'output');
-  if (!checkedOutput.ok) throw new Error(checkedOutput.error);
+  const hasOutput = params.output !== undefined;
+  const hasOutputs = params.outputs !== undefined;
+  if (hasOutput === hasOutputs) {
+    throw new Error('Recipe receipt requires exactly one of `output` or `outputs`.');
+  }
 
-  const receipt: RecipeReceipt = {
-    decompress: checkedDecompress.value,
-    inputs: normalizedInputs,
-    kind: 'recipe',
-    moonwaterVersion,
-    output: checkedOutput.digest,
-    recipe: {
-      id: params.recipe.id,
-      sha256: params.recipe.sha256,
-      version: params.recipe.version,
-    },
-    schemaVersion: RECEIPT_SCHEMA_VERSION,
-  };
+  let receipt: RecipeReceipt;
+  if (params.outputs !== undefined) {
+    const outPortNames = Object.keys(params.outputs).sort();
+    if (outPortNames.length === 0) {
+      throw new Error('Receipt `outputs` must contain at least one named output digest.');
+    }
+    const normalizedOutputs: Record<string, StreamDigest> = {};
+    for (const outPort of outPortNames) {
+      if (!outPort) {
+        throw new Error('Receipt output port name must be non-empty.');
+      }
+      const checked = validateStreamDigest(params.outputs[outPort], `outputs.${outPort}`);
+      if (!checked.ok) throw new Error(checked.error);
+      normalizedOutputs[outPort] = checked.digest;
+    }
+    receipt = {
+      decompress: checkedDecompress.value,
+      inputs: normalizedInputs,
+      kind: 'recipe',
+      moonwaterVersion,
+      outputs: normalizedOutputs,
+      recipe: {
+        id: params.recipe.id,
+        sha256: params.recipe.sha256,
+        version: params.recipe.version,
+      },
+      schemaVersion: RECEIPT_SCHEMA_VERSION,
+    };
+  } else {
+    const checkedOutput = validateStreamDigest(params.output, 'output');
+    if (!checkedOutput.ok) throw new Error(checkedOutput.error);
+    receipt = {
+      decompress: checkedDecompress.value,
+      inputs: normalizedInputs,
+      kind: 'recipe',
+      moonwaterVersion,
+      output: checkedOutput.digest,
+      recipe: {
+        id: params.recipe.id,
+        sha256: params.recipe.sha256,
+        version: params.recipe.version,
+      },
+      schemaVersion: RECEIPT_SCHEMA_VERSION,
+    };
+  }
 
   return `${canonicalJson(receipt)}\n`;
 }

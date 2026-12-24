@@ -1,7 +1,23 @@
 import { configErrors } from '../catalog/config.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
-import type { Artifact, Asset, Catalog, DataFlowProfile, Port, Recipe, Ref, ToolVersion } from '../catalog/types.ts';
+import type {
+  Artifact,
+  Asset,
+  Catalog,
+  DataFlowProfile,
+  Port,
+  Recipe,
+  RecipeOutputBinding,
+  Ref,
+  ToolVersion,
+} from '../catalog/types.ts';
+import {
+  runMoonwaterRecipe,
+  type MoonwaterRecipe,
+  type ToolDataFlowHint,
+} from '../../../packages/moonwater-wasm/src/recipe.ts';
+import type { StreamOutputSink } from '../../../packages/moonwater-wasm/src/sink.ts';
 import {
   MoonwaterAbiV1Adapter,
   MoonwaterAbiV2Adapter,
@@ -36,6 +52,7 @@ import { IncrementalSha256 } from './sha256.ts';
 
 export const RECIPE_RUNNER_ABI = 'moonwater-abi-v1';
 export const RECIPE_RUNNER_V2_ABI = 'moonwater-abi-v2';
+export const RECIPE_RUNNER_STREAM_V2_ABI = 'moonwater-stream-v2';
 export const RECIPE_RUNNER_TARGET = 'wasm32-browser';
 
 export class RecipeTimeoutError extends Error {
@@ -67,6 +84,27 @@ export type ResolvedRecipeInput = {
   port: Port;
   /** True when synthesized implicitly for a legacy single-input recipe (omitting `"inputs"`). */
   implicit: boolean;
+};
+
+export type ResolvedRecipeOutput = {
+  name: string;
+  fromStep: string;
+  fromPort: string;
+  tool: ToolVersion;
+  port: Port;
+};
+
+export type BrowserNamedRecipeOutput = {
+  name: string;
+  fromStep: string;
+  fromPort: string;
+  bytes?: Uint8Array;
+  blob?: Blob;
+  byteLength: number;
+  sha256: string;
+  preview?: string;
+  previewTruncated?: boolean;
+  streamedToSink?: boolean;
 };
 
 export type ResolvedRecipeStep = {
@@ -102,6 +140,9 @@ export type RecipePlanResult =
       recipeRef: Ref;
       recipeInputs: ResolvedRecipeInput[];
       hasExplicitInputs: boolean;
+      recipeOutputs?: ResolvedRecipeOutput[];
+      hasExplicitOutputs?: boolean;
+      hasVariadicInputs?: boolean;
     }
   | { ok: false; reason: string };
 
@@ -109,6 +150,8 @@ export type RecipeInputPreset = {
   exampleId: string;
   label: string;
   asset: Asset;
+  /** Ordered multi-file assets when the example targets a variadic input port (ADR-0026). */
+  assets?: Asset[];
   matchesFirstStepFormat: boolean;
   exampleFormat?: string;
   hasExpectedOutput: boolean;
@@ -178,11 +221,14 @@ export type RecipeRunState = {
   finalOutputSha256?: string;
   finalPreview?: string;
   finalPreviewTruncated?: boolean;
+  /** Named binary/text outputs when the recipe declares ADR-0026 `"outputs"`. */
+  namedOutputs?: Record<string, BrowserNamedRecipeOutput>;
   failure?: FailureKind;
   failedStepId?: string;
 };
 
-export type RecipeInitialInput = StreamInputSource | Record<string, StreamInputSource>;
+export type RecipeInitialInputValue = StreamInputSource | readonly StreamInputSource[];
+export type RecipeInitialInput = StreamInputSource | Record<string, RecipeInitialInputValue>;
 
 export type StepExecutionInput = {
   step: ResolvedRecipeStep;
@@ -235,6 +281,8 @@ export type RunRecipeOptions = {
   loadModule: ModuleBytesLoader;
   executeStep: RecipeStepExecutor;
   recipeRef?: Ref;
+  /** Named output bindings declared by ADR-0026 recipes (e.g. `alignments` + `index`). */
+  recipeOutputs?: readonly RecipeOutputBinding[];
   gzipDecompressArtifact?: Artifact;
   timeoutMs?: number;
   previewBudgetBytes?: number;
@@ -245,6 +293,10 @@ export type RunRecipeOptions = {
   onUpdate?: (state: RecipeRunState) => void;
   /** Stream final output chunks incrementally to disk without retaining terminal output chunks in JS heap RAM. */
   onOutputChunk?: (chunk: Uint8Array) => void | Promise<void>;
+  /** Stream named output chunks incrementally to per-port disk sinks (ADR-0026). */
+  onNamedOutputChunk?: (port: string, chunk: Uint8Array) => void | Promise<void>;
+  /** Explicit list of named output ports backed by `onNamedOutputChunk` disk sinks. */
+  outputSinkNames?: readonly string[];
   /** Explicit flag indicating `onOutputChunk` acts as the terminal disk sink. */
   streamToSink?: boolean;
   /** Optional OPFS / in-memory StageCut checkpoint store for crash-resumable multi-wave DAG recipes. */
@@ -325,7 +377,12 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     }
     toolByStepId.set(step.id, tool);
 
-    const requiredAbi = tool.inputs.length > 1 ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI;
+    const hasVariadicInput = tool.inputs.some((port) => port.variadic === true);
+    const requiredAbi = hasVariadicInput
+      ? RECIPE_RUNNER_STREAM_V2_ABI
+      : tool.inputs.length > 1
+        ? RECIPE_RUNNER_V2_ABI
+        : RECIPE_RUNNER_ABI;
     const matchingArtifacts = catalog.snapshot.artifacts.filter(
       (artifact) =>
         tool.artifactIds.includes(artifact.id)
@@ -651,18 +708,69 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
   });
 
   const sinkSteps = resolvedSteps.filter((step) => step.isSink);
-  if (sinkSteps.length >= 2) {
+  const hasExplicitOutputs = recipe.outputs !== undefined;
+  const resolvedOutputs: ResolvedRecipeOutput[] = [];
+  if (recipe.outputs !== undefined) {
+    if (!Array.isArray(recipe.outputs) || recipe.outputs.length === 0) {
+      return {
+        ok: false,
+        reason: 'Recipe `outputs` array must declare at least one named output binding when present.',
+      };
+    }
+    const seenOutputNames = new Set<string>();
+    const boundOutputSteps = new Set<string>();
+    for (const binding of recipe.outputs) {
+      if (!binding.name) {
+        return { ok: false, reason: 'Recipe named output must have a non-empty name.' };
+      }
+      if (seenOutputNames.has(binding.name)) {
+        return { ok: false, reason: `Recipe declares duplicate output name "${binding.name}".` };
+      }
+      seenOutputNames.add(binding.name);
+      const sourceTool = toolByStepId.get(binding.fromStep);
+      if (!sourceTool) {
+        return {
+          ok: false,
+          reason: `Recipe output "${binding.name}" references unknown step "${binding.fromStep}".`,
+        };
+      }
+      const sourcePort = sourceTool.outputs.find((port) => port.name === binding.fromPort);
+      if (!sourcePort) {
+        return {
+          ok: false,
+          reason: `Recipe output "${binding.name}" references unknown port "${binding.fromPort}" on step "${binding.fromStep}".`,
+        };
+      }
+      boundOutputSteps.add(binding.fromStep);
+      resolvedOutputs.push({
+        name: binding.name,
+        fromStep: binding.fromStep,
+        fromPort: binding.fromPort,
+        tool: sourceTool,
+        port: sourcePort,
+      });
+    }
+    for (const sink of sinkSteps) {
+      if (!boundOutputSteps.has(sink.stepId)) {
+        return {
+          ok: false,
+          reason: `Terminal sink step "${sink.stepId}" is not bound in recipe \`outputs\`.`,
+        };
+      }
+    }
+  } else if (sinkSteps.length >= 2) {
     for (const sink of sinkSteps) {
       const emitsJson = sink.tool.outputs.length === 1 && sink.tool.outputs.every((port) => port.type.id !== 'bytes');
       if (!emitsJson) {
         return {
           ok: false,
-          reason: `Fan-out terminal sink "${sink.stepId}" (${refKey(sink.tool.ref)}) emits raw bytes; multi-sink recipes require JSON-output terminal sinks (ADR-0009).`,
+          reason: `Fan-out terminal sink "${sink.stepId}" (${refKey(sink.tool.ref)}) emits raw bytes; multi-sink recipes require JSON-output terminal sinks (ADR-0009) or explicit named \`outputs\` (ADR-0026).`,
         };
       }
     }
   }
 
+  const hasVariadicInputs = resolvedInputs.some((binding) => binding.port.variadic === true);
   const topology: RecipeTopology =
     hasExplicitInputs || hasFanIn ? 'dag' : sinkSteps.length >= 2 ? 'fanout' : 'linear';
 
@@ -674,6 +782,8 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     recipeRef: recipe.ref,
     recipeInputs: resolvedInputs,
     hasExplicitInputs,
+    ...(hasExplicitOutputs ? { recipeOutputs: resolvedOutputs, hasExplicitOutputs: true } : {}),
+    ...(hasVariadicInputs ? { hasVariadicInputs: true } : {}),
   };
 }
 
@@ -688,11 +798,17 @@ export function recipeInputPresetsForPort(
   for (const example of catalog.snapshot.examples) {
     if (refKey(example.subject) !== refKey(targetStep.tool.ref)) continue;
     let asset: Asset | undefined;
+    let assets: Asset[] | undefined;
     if (example.input && example.input.redistribution === 'allowed') {
       asset = example.input;
     } else if (targetPortName) {
       const portAsset = example.inputs?.[targetPortName];
-      if (portAsset && !Array.isArray(portAsset) && portAsset.redistribution === 'allowed') {
+      if (Array.isArray(portAsset)) {
+        if (portAsset.length > 0 && portAsset.every((item) => item.redistribution === 'allowed')) {
+          asset = portAsset[0];
+          assets = portAsset;
+        }
+      } else if (portAsset && portAsset.redistribution === 'allowed') {
         asset = portAsset;
       }
     }
@@ -702,6 +818,7 @@ export function recipeInputPresetsForPort(
       exampleId: example.id,
       label: example.label,
       asset,
+      ...(assets ? { assets } : {}),
       matchesFirstStepFormat: stepFormat ? exampleFormat === stepFormat : true,
       exampleFormat,
       hasExpectedOutput: Boolean(example.expected),
@@ -956,8 +1073,27 @@ export async function runRecipePipeline(
 
   const isMultiInput = !isStreamInputSource(initialInput);
   const totalInitialBytes = isMultiInput
-    ? Object.values(initialInput).reduce((sum, src) => sum + sourceByteLength(src), 0)
+    ? Object.values(initialInput).reduce((sum, src) => sum + inputValueByteLength(src), 0)
     : sourceByteLength(initialInput);
+
+  const hasExplicitOutputs = Boolean(options.recipeOutputs && options.recipeOutputs.length > 0);
+  const hasVariadicInitialInput =
+    isMultiInput && Object.values(initialInput).some((value) => Array.isArray(value));
+  const hasVariadicStepPort = steps.some((step) =>
+    step.tool.inputs.some((port) => port.variadic === true),
+  );
+  if (hasExplicitOutputs || hasVariadicInitialInput || hasVariadicStepPort) {
+    return runAdr0026RecipePipeline(steps, initialInput, options, {
+      now,
+      timeoutMs,
+      previewBudget,
+      profile,
+      effectiveChunkBytes,
+      traces,
+      emit,
+      totalInitialBytes,
+    });
+  }
 
   if (options.gzipDecompressArtifact) {
     if (isMultiInput) {
@@ -1160,8 +1296,15 @@ export async function runRecipePipeline(
     if (isMultiInput) {
       for (const portName of Object.keys(initialInput).sort()) {
         const src = initialInput[portName];
-        externalInputSources.set(portName, src);
-        namedInputSources.set(portName, src);
+        if (Array.isArray(src)) {
+          throw new WorkbenchError(
+            'preparation',
+            `Unexpected variadic array input on non-variadic port "${portName}".`,
+          );
+        }
+        const singleSource = src as StreamInputSource;
+        externalInputSources.set(portName, singleSource);
+        namedInputSources.set(portName, singleSource);
       }
       if (!executorSupportsStreaming) {
         const digests: Record<string, StreamDigest> = {};
@@ -2803,6 +2946,322 @@ export function isStreamInputSource(value: unknown): value is StreamInputSource 
 
 export function sourceByteLength(source: StreamInputSource): number {
   return source instanceof Uint8Array ? source.byteLength : source.size;
+}
+
+export function inputValueByteLength(value: RecipeInitialInputValue): number {
+  if (Array.isArray(value)) {
+    return value.reduce((sum, item) => sum + sourceByteLength(item), 0);
+  }
+  return sourceByteLength(value as StreamInputSource);
+}
+
+async function runAdr0026RecipePipeline(
+  steps: readonly ResolvedRecipeStep[],
+  initialInput: RecipeInitialInput,
+  options: RunRecipeOptions,
+  ctx: {
+    now: () => number;
+    timeoutMs: number;
+    previewBudget: number;
+    profile: BrowserExecutionProfile;
+    effectiveChunkBytes: number;
+    traces: RecipeStepTrace[];
+    emit: (state: RecipeRunState) => RecipeRunState;
+    totalInitialBytes: number;
+  },
+): Promise<RecipeRunState> {
+  const { now, timeoutMs, previewBudget, profile, effectiveChunkBytes, traces, emit, totalInitialBytes } = ctx;
+  const runStart = now();
+  let deadline = runStart + timeoutMs;
+  const streamingStepIds: string[] = [];
+  let lastStreaming: RecipeStreamingProgress | undefined;
+
+  const uniqueArtifacts = new Map<string, Artifact>();
+  const artifactByToolKey = new Map<string, Artifact>();
+  for (const step of steps) {
+    uniqueArtifacts.set(step.artifact.id, step.artifact);
+    artifactByToolKey.set(refKey(step.tool.ref), step.artifact);
+  }
+
+  try {
+    throwIfAborted(options.signal);
+    emit({
+      phase: 'preparing',
+      summary: `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'}.`,
+      steps: traces,
+      streamingStepIds,
+      inputBytes: totalInitialBytes,
+    });
+
+    const loadedEntries = await Promise.all(
+      [...uniqueArtifacts.values()].map(async (artifact) => {
+        const bytes = await options.loadModule(artifact, options.signal);
+        return [artifact.id, bytes] as const;
+      }),
+    );
+    throwIfAborted(options.signal);
+    const moduleBytesById = new Map<string, Uint8Array>(loadedEntries);
+
+    const resolvedRecipeRef = options.recipeRef ?? steps[0]?.recipeRef ?? {
+      id: 'moonwater.custom-recipe',
+      version: '0.1.0',
+    };
+
+    const recipeInputs: { name: string; toStep: string; toPort: string }[] = [];
+    const recipeEdges: { fromStep: string; fromPort: string; toStep: string; toPort: string }[] = [];
+    const toolDataFlow: Record<string, ToolDataFlowHint> = {};
+
+    for (const step of steps) {
+      for (const ext of step.externalInputs ?? []) {
+        recipeInputs.push({ name: ext.name, toStep: step.stepId, toPort: ext.toPort });
+      }
+      const inEdges = step.incomingEdges ?? (step.incomingEdge ? [step.incomingEdge] : []);
+      for (const edge of inEdges) {
+        recipeEdges.push({
+          fromStep: edge.fromStep,
+          fromPort: edge.fromPort,
+          toStep: step.stepId,
+          toPort: edge.toPort,
+        });
+      }
+      if (step.dataFlow) {
+        toolDataFlow[step.tool.ref.id] = {
+          inputPorts: step.dataFlow.inputPorts.map((p) => ({ port: p.port, role: p.role })),
+          volumeProfile: step.dataFlow.volumeProfile,
+          computeWeight: step.dataFlow.computeWeight,
+        };
+      }
+    }
+
+    const synthesizedRecipe: MoonwaterRecipe = {
+      ref: { id: resolvedRecipeRef.id, version: resolvedRecipeRef.version },
+      ...(recipeInputs.length > 0 ? { inputs: recipeInputs } : {}),
+      ...(options.recipeOutputs && options.recipeOutputs.length > 0
+        ? { outputs: options.recipeOutputs.map((binding) => ({ ...binding })) }
+        : {}),
+      steps: steps.map((step) => ({
+        id: step.stepId,
+        tool: { id: step.tool.ref.id, version: step.tool.ref.version },
+        config: step.config,
+      })),
+      edges: recipeEdges,
+      composition: 'compatible',
+      scientificValidation: 'not-provided',
+    };
+
+    const isMultiInput = !isStreamInputSource(initialInput);
+    const inputsMap: Record<string, RecipeInitialInputValue> = isMultiInput
+      ? initialInput
+      : { [recipeInputs[0]?.name ?? 'input']: initialInput };
+
+    const outputSinks: Record<string, StreamOutputSink> | undefined =
+      options.outputSinkNames && options.outputSinkNames.length > 0 && options.onNamedOutputChunk
+        ? Object.fromEntries(
+            options.outputSinkNames.map((portName) => [
+              portName,
+              {
+                write: async (chunk: Uint8Array) => {
+                  throwIfAborted(options.signal);
+                  if (now() > deadline) {
+                    throw new RecipeTimeoutError('Timed out while streaming output to disk sink. The execution worker was terminated.');
+                  }
+                  await options.onNamedOutputChunk!(portName, chunk);
+                  deadline = Math.max(deadline, now() + timeoutMs);
+                },
+              } satisfies StreamOutputSink,
+            ]),
+          )
+        : undefined;
+
+    const singleOutputSink: StreamOutputSink | undefined =
+      !outputSinks && typeof options.onOutputChunk === 'function' && (options.streamToSink ?? true)
+        ? {
+            write: async (chunk: Uint8Array) => {
+              throwIfAborted(options.signal);
+              if (now() > deadline) {
+                throw new RecipeTimeoutError('Timed out while streaming output to disk sink. The execution worker was terminated.');
+              }
+              await options.onOutputChunk!(chunk);
+              deadline = Math.max(deadline, now() + timeoutMs);
+            },
+          }
+        : undefined;
+
+    for (let i = 0; i < traces.length; i += 1) {
+      traces[i] = { ...traces[i], status: 'running' };
+    }
+    emit({
+      phase: 'running',
+      summary: `Streaming ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} in single-pass lockstep…`,
+      steps: traces,
+      streaming: lastStreaming,
+      streamingStepIds,
+      activeStepIndex: 0,
+      inputBytes: totalInitialBytes,
+    });
+
+    const sdkResult = await runMoonwaterRecipe({
+      recipe: synthesizedRecipe,
+      resolveModule: (toolId, version) => {
+        const artifact = artifactByToolKey.get(`${toolId}@${version}`);
+        if (!artifact) {
+          throw new WorkbenchError('preparation', `WASM artifact for "${toolId}@${version}" was not loaded.`);
+        }
+        const bytes = moduleBytesById.get(artifact.id);
+        if (!bytes) {
+          throw new WorkbenchError('preparation', `WASM artifact "${artifact.id}" was not loaded.`);
+        }
+        return bytes;
+      },
+      inputs: inputsMap,
+      chunkBytes: effectiveChunkBytes,
+      previewLimitBytes: previewBudget,
+      toolDataFlow,
+      ...(outputSinks ? { outputSinks } : {}),
+      ...(singleOutputSink ? { outputSink: singleOutputSink } : {}),
+      ...(options.stageCutStore ? { stageStore: options.stageCutStore } : {}),
+      ...(options.resumeFromCheckpoints !== undefined
+        ? { resumeFromCheckpoints: options.resumeFromCheckpoints }
+        : {}),
+      onProgress: (event) => {
+        deadline = Math.max(deadline, now() + timeoutMs);
+        if (!streamingStepIds.includes(event.stepId)) {
+          streamingStepIds.push(event.stepId);
+        }
+        lastStreaming = {
+          stepId: event.stepId,
+          port: event.port,
+          bytesProcessed: event.bytesProcessed,
+          totalBytes: event.totalBytes,
+          chunkBytes: event.chunkBytes,
+          tier: profile.tier,
+          note: profile.note,
+          active: true,
+        };
+        emit({
+          phase: 'running',
+          summary: `Streaming step ${event.stepIndex + 1} of ${event.totalSteps}: ${event.stepId} (${formatByteCount(event.bytesProcessed)} / ${formatByteCount(event.totalBytes)}).`,
+          steps: traces,
+          streaming: lastStreaming,
+          streamingStepIds,
+          activeStepIndex: event.stepIndex,
+          inputBytes: totalInitialBytes,
+        });
+      },
+    });
+    throwIfAborted(options.signal);
+
+    const totalElapsedMs = Math.max(0, now() - runStart);
+    const stepResultById = new Map(sdkResult.steps.map((s) => [s.stepId, s]));
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
+      const sr = stepResultById.get(step.stepId);
+      if (sr?.streamed && !streamingStepIds.includes(step.stepId)) {
+        streamingStepIds.push(step.stepId);
+      }
+      traces[i] = {
+        ...traces[i],
+        status: 'ok',
+        streamed: sr?.streamed ?? false,
+        resumedFromCheckpoint: sdkResult.resumedStepIds?.includes(step.stepId) ?? false,
+        outputBytes: sr?.outputDigest.bytes,
+        outputSha256: sr?.outputDigest.sha256,
+        warnings: [],
+      };
+    }
+
+    if (lastStreaming) {
+      lastStreaming = { ...lastStreaming, active: false };
+    }
+
+    let namedOutputs: Record<string, BrowserNamedRecipeOutput> | undefined;
+    if (sdkResult.outputs) {
+      namedOutputs = {};
+      for (const [name, out] of Object.entries(sdkResult.outputs)) {
+        namedOutputs[name] = {
+          name: out.name,
+          fromStep: out.fromStep,
+          fromPort: out.fromPort,
+          bytes: out.outputBytes,
+          blob: out.outputBlob,
+          byteLength: out.outputDigest.bytes,
+          sha256: out.outputDigest.sha256,
+          preview: out.outputTextPreview,
+          previewTruncated: out.outputDigest.bytes > previewBudget,
+          streamedToSink: out.outputStreamedToSink,
+        };
+      }
+    }
+
+    const streamedToSink = Boolean(
+      sdkResult.outputStreamedToSink
+      || (namedOutputs && Object.values(namedOutputs).some((o) => o.streamedToSink)),
+    );
+    const outputSummary = namedOutputs
+      ? Object.entries(namedOutputs)
+          .map(([name, out]) => `${name}: ${formatByteCount(out.byteLength)}`)
+          .join(', ')
+      : formatByteCount(sdkResult.outputDigest.bytes);
+
+    return emit({
+      phase: 'completed',
+      summary: `Completed ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} in ${formatDurationMs(totalElapsedMs)} (${outputSummary}; ${sdkResult.wavePlan.numWaves} ${sdkResult.wavePlan.numWaves === 1 ? 'streaming wave' : 'waves'}).`,
+      steps: traces,
+      streaming: lastStreaming,
+      streamingStepIds,
+      streamedToSink,
+      totalElapsedMs,
+      inputBytes: totalInitialBytes,
+      inputDigests: sdkResult.inputDigests,
+      namedOutputs,
+      finalOutputBytes: sdkResult.outputBytes,
+      finalOutputBlob: sdkResult.outputBlob,
+      finalOutputByteLength: sdkResult.outputDigest.bytes,
+      finalOutputSha256: sdkResult.outputDigest.sha256,
+      finalPreview: sdkResult.outputTextPreview,
+      finalPreviewTruncated: sdkResult.outputDigest.bytes > previewBudget,
+    });
+  } catch (error) {
+    if (lastStreaming) {
+      lastStreaming = { ...lastStreaming, active: false };
+    }
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return emit({
+        phase: 'canceled',
+        summary: 'Canceled. The execution worker was terminated.',
+        steps: traces.map((t) => (t.status === 'running' ? { ...t, status: 'idle' } : t)),
+        streaming: lastStreaming,
+        streamingStepIds,
+        inputBytes: totalInitialBytes,
+      });
+    }
+    if (error instanceof RecipeTimeoutError) {
+      return emit({
+        phase: 'timed-out',
+        summary: error.message,
+        steps: traces,
+        streaming: lastStreaming,
+        streamingStepIds,
+        inputBytes: totalInitialBytes,
+      });
+    }
+    const message = error instanceof Error ? error.message : 'Execution failed.';
+    const failure: FailureKind = error instanceof WorkbenchError ? error.failure : 'trap';
+    for (let i = 0; i < traces.length; i += 1) {
+      if (traces[i].status === 'running') {
+        traces[i] = { ...traces[i], status: 'error', failure, errorMessage: message };
+      }
+    }
+    return emit({
+      phase: 'failed',
+      summary: message,
+      steps: traces,
+      streaming: lastStreaming,
+      streamingStepIds,
+      inputBytes: totalInitialBytes,
+      failure,
+    });
+  }
 }
 
 export async function materializeStreamSource(source: StreamInputSource): Promise<Uint8Array> {

@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 43,
+  totalTools: 44,
   releasedTools: 42,
-  experimentalTools: 1,
-  streamingTools: 33,
+  experimentalTools: 2,
+  streamingTools: 34,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -149,6 +149,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: false,
     },
     oracle: 'Live samtools 1.19.2 quickcheck/view differential verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-index': {
+    standards: ['GA4GH SAMv1 §4.1 (BGZF)', 'GA4GH SAMv1 §5.2 (.bai)', 'GA4GH CSIv1 (.csi)'],
+    differential: {
+      reference: 'samtools index / view / idxstats 1.19.2',
+      summary: 'Live differential samtools 1.19.2 idxstats, 12-region view queries, and byte-identical .bai parity on sample & 0-ref Dorado BAMs',
+      fuzzed: false,
+    },
+    oracle: 'Live samtools 1.19.2 differential verification + moonwater slice round-trip + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

@@ -170,6 +170,13 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     targetRelease: 'v1.5.0',
     remainingGate: 'Multi-aligner real-world BAM tag/region differential burn-in vs samtools view (Gate 5)',
   },
+  'moonwater.bam-index': {
+    tier: 'Tier A',
+    adrId: 'ADR-0026',
+    adrSlug: '0026-variadic-streaming-ports-bam-cat-and-bam-index',
+    targetRelease: 'v1.8.0',
+    remainingGate: 'Multi-cohort .bai / .csi differential burn-in vs samtools index & htslib region queries (Gate 5)',
+  },
   'moonwater.bam-redact': {
     tier: 'Tier A',
     adrId: 'ADR-0017',

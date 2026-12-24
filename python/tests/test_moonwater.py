@@ -80,7 +80,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 43)
+            self.assertEqual(len(client.list_tools()), 44)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -137,6 +137,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.bam-chimeric",
                 "moonwater.bam-depth",
                 "moonwater.bam-filter",
+                "moonwater.bam-index",
                 "moonwater.bam-mod-pileup",
                 "moonwater.bam-redact",
                 "moonwater.bam-stats",
@@ -184,7 +185,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 43)
+        self.assertEqual(len(entries), 44)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -542,7 +543,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 16)
+        self.assertEqual(len(recipe_files), 17)
 
         cases = [
             (
@@ -5291,7 +5292,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIsInstance(res, DoctorResult)
             self.assertEqual(res.status, "ok")
             self.assertEqual(res.version, "1.7.0")
-            self.assertEqual(res.tool_count, 43)
+            self.assertEqual(res.tool_count, 44)
             self.assertEqual(res.scientific_validation, "not-provided")
             self.assertEqual(len(res.checks), 3)
             self.assertEqual(

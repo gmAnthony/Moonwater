@@ -806,9 +806,12 @@ for (const recipe of [...realRecipes].sort((a, b) => a.ref.id.localeCompare(b.re
   const inputPorts = Array.isArray(recipe.inputs) && recipe.inputs.length > 0
     ? [...new Set(recipe.inputs.map((b) => b.name))].join(', ')
     : 'input';
+  const outputPorts = Array.isArray(recipe.outputs) && recipe.outputs.length > 0
+    ? ` | Named outputs: \`${recipe.outputs.map((b) => b.name).join(', ')}\``
+    : '';
   const stepChain = recipe.steps.map((s) => `${s.id}:${s.tool.id}`).join(' -> ');
   llmsLines.push(
-    `- [${recipe.ref.id}@${recipe.ref.version}](/recipes/${recipe.ref.id}/versions/${recipe.ref.version}): ${recipe.name} | External inputs: \`${inputPorts}\` | Steps: \`${stepChain}\``,
+    `- [${recipe.ref.id}@${recipe.ref.version}](/recipes/${recipe.ref.id}/versions/${recipe.ref.version}): ${recipe.name} | External inputs: \`${inputPorts}\`${outputPorts} | Steps: \`${stepChain}\``,
   );
 }
 llmsLines.push('');
