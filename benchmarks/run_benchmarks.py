@@ -1958,7 +1958,7 @@ def collect_provenance(native_opt_level: str) -> dict[str, Any]:
         ),
         "wasmBuildSettings": (
             f"cargo build --release --target wasm32-unknown-unknown "
-            f"(opt-level=z, lto=true, codegen-units=1, strip=debuginfo); {rustc_ver}; Node {node_ver}"
+            f"(opt-level=3, lto=true, codegen-units=1, strip=debuginfo); {rustc_ver}; Node {node_ver}"
         ),
     }
 
@@ -4611,7 +4611,7 @@ def render_markdown(report: dict[str, Any]) -> str:
 
 def build_artifacts(native_opt_level: str, skip_wasm: bool) -> tuple[Path, Path]:
     """Build native and WASM release artifacts cleanly without modifying Cargo.toml."""
-    if native_opt_level == "z":
+    if native_opt_level == "3":
         native_target_dir = REPO_ROOT / "target"
         env = os.environ.copy()
     else:
@@ -4641,15 +4641,13 @@ def build_artifacts(native_opt_level: str, skip_wasm: bool) -> tuple[Path, Path]
 
     wasm_dir = REPO_ROOT / "target" / "wasm32-unknown-unknown" / "release"
     if not skip_wasm:
-        print("[bench] Building wasm32-unknown-unknown release modules...", file=sys.stderr)
+        print("[bench] Building wasm32-unknown-unknown release modules (opt-level=3)...", file=sys.stderr)
         subprocess.run(
             [
                 "cargo",
                 "build",
                 "--workspace",
                 "--release",
-                "--config",
-                'profile.release.opt-level="z"',
                 "--target",
                 "wasm32-unknown-unknown",
                 "--locked",
@@ -4677,8 +4675,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--native-opt-level",
         choices=["z", "s", "2", "3"],
-        default="z",
-        help="Cargo opt-level for native release binaries (default: z, matching workspace Cargo.toml).",
+        default="3",
+        help="Cargo opt-level for native release binaries (default: 3, matching workspace Cargo.toml).",
     )
     p.add_argument(
         "--skip-build",
@@ -4804,7 +4802,7 @@ def main() -> int:
     if args.skip_build:
         native_dir = (
             REPO_ROOT / "target" / "release"
-            if args.native_opt_level == "z"
+            if args.native_opt_level == "3"
             else REPO_ROOT / "target" / f"bench-opt-{args.native_opt_level}" / "release"
         )
         wasm_dir = REPO_ROOT / "target" / "wasm32-unknown-unknown" / "release"

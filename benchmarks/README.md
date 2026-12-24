@@ -19,8 +19,8 @@ python3 benchmarks/run_benchmarks.py \
   --out benchmarks/results/local-standard.json \
   --markdown benchmarks/results/local-standard.md
 
-# Compare workspace default opt-level="z" against native opt-level=3
-python3 benchmarks/run_benchmarks.py --preset standard --native-opt-level 3 --skip-wasm
+# Compare workspace default opt-level=3 against size-optimized native opt-level="z"
+python3 benchmarks/run_benchmarks.py --preset standard --native-opt-level z --skip-wasm
 
 # Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, FASTQ SplitMix64 redact, FASTQ 3' adapter + Mott seq-trim, paired FASTQ pair-check, VCF 4.2 Decimal filter, VCF 4.2 stats, VCF normalize, VCF concordance, BED3 intersect, BED3 complement, BED6 strand-aware slop, VCF x BED intersect, GFF3 stats, GFF3 exons -> BED6; plus single-threaded `seqkit -j 1` if installed)
 python3 benchmarks/run_benchmarks.py --preset standard --compare-references
