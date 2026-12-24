@@ -98,22 +98,21 @@ report(count, bases, mn, mx, gc, lengths)
 
 
 def run_once(cmd: list[str]) -> tuple[float, float, str]:
-    """Wall ms, peak RSS MiB, stdout."""
-    out = tempfile.TemporaryFile()
-    t0 = time.perf_counter()
-    pid = os.fork()
-    if pid == 0:  # child
-        os.dup2(out.fileno(), 1)
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, 2)
-        os.execvp(cmd[0], cmd)
-    _, status, usage = os.wait4(pid, 0)
-    wall = (time.perf_counter() - t0) * 1000
-    if os.waitstatus_to_exitcode(status) != 0:
-        raise SystemExit(f"command failed: {cmd}")
-    rss = usage.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
-    out.seek(0)
-    return wall, rss, out.read().decode()
+    """Wall ms, peak RSS MiB, stdout. posix_spawn, so the child's peak RSS excludes this script."""
+    with tempfile.TemporaryFile() as out:
+        actions = [
+            (os.POSIX_SPAWN_DUP2, out.fileno(), 1),
+            (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
+        ]
+        t0 = time.perf_counter()
+        pid = os.posix_spawnp(cmd[0], cmd, os.environ, file_actions=actions)
+        _, status, usage = os.wait4(pid, 0)
+        wall = (time.perf_counter() - t0) * 1000
+        if os.waitstatus_to_exitcode(status) != 0:
+            raise SystemExit(f"command failed: {cmd}")
+        rss = usage.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+        out.seek(0)
+        return wall, rss, out.read().decode()
 
 
 def measure(name: str, cmd: list[str], reps: int) -> dict:
@@ -147,6 +146,18 @@ def seqkit_summary(stdout: str) -> str:
     return f"reads={cells['num_seqs']} bases={cells['sum_len']} min={cells['min_len']} max={cells['max_len']} n50={cells['N50']}"
 
 
+def cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        return tool_version(["sysctl", "-n", "machdep.cpu.brand_string"])
+    return platform.machine()
+
+
 def git_commit() -> str:
     head = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
@@ -178,6 +189,7 @@ def main() -> int:
         with fastq.open("wb") as f:
             for _ in range(args.repeat):
                 f.write(one)
+        del one
         plain = tmpdir / "plain_python.py"
         plain.write_text(PLAIN_PYTHON)
         bio = tmpdir / "biopython_seqio.py"
@@ -222,7 +234,7 @@ def main() -> int:
             "provenance": {
                 "recordedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "gitCommit": commit,
-                "machine": f"{platform.processor() or platform.machine()} ({os.cpu_count()} logical CPUs), {platform.system()} {platform.release()}",
+                "machine": f"{cpu_model()} ({os.cpu_count()} logical CPUs), {platform.system()} {platform.release()} ({platform.machine()})",
                 "python": python_version,
                 "biopython": bio_version,
                 "seqkit": seqkit_version,
