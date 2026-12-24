@@ -15,7 +15,7 @@ test('the home page explains the project, links into the catalog and never fetch
   // Counts come from the served snapshot, not hard-coded copy.
   await expect(home.getByText(/Moonwater · snapshot dev-2026-12-08/)).toBeVisible();
   // The module-size chart is announced as an image with a text alternative.
-  await expect(home.getByRole('img', { name: /Browser module size for each of \d+ tools/ })).toBeVisible();
+  await expect(home.getByRole('img', { name: /Browser module size of \d+ tools grouped by domain/ })).toBeVisible();
   await home.getByRole('link', { name: 'Browse the tools' }).first().click();
   await expect(page).toHaveURL(/\/tools$/);
   await expect(page.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
