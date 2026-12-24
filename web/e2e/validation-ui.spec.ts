@@ -22,8 +22,8 @@ test('tools catalog replaces Demo column with Verification badges linking to too
 test('validation hub shows 4-layer verification stack, standards traceability matrix, and Lab IQ/OQ command', async ({ page }) => {
   await page.goto('/about/validation');
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Validation & Standards' })).toBeVisible();
-  await expect(page.getByText('Benchmarked ≠ Component-Verified ≠ Clinically Validated')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Validation and standards' })).toBeVisible();
+  await expect(page.getByText('Benchmarked ≠ component-verified ≠ clinically validated')).toBeVisible();
 
   const layers = page.getByTestId('validation-layers');
   await expect(layers).toBeVisible();

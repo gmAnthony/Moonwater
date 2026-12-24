@@ -170,7 +170,7 @@ test('Visual Recipe Composer BYO-WASM (Option 2A): rejects host-importing WASM f
 
 test('publishes ADR-0014 on the /about/decisions page', async ({ page }) => {
   await page.goto('/about/decisions');
-  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Architecture decisions' })).toBeVisible();
   const adrLink = page.getByRole('link', { name: /ADR-0014/i });
   await expect(adrLink).toBeVisible();
   await adrLink.click();
@@ -181,7 +181,7 @@ test('publishes ADR-0014 on the /about/decisions page', async ({ page }) => {
 
 test('publishes ADR-0015 on the /about/decisions page', async ({ page }) => {
   await page.goto('/about/decisions');
-  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Architecture decisions' })).toBeVisible();
   const adrLink = page.getByRole('link', { name: /ADR-0015/i });
   await expect(adrLink).toBeVisible();
   await adrLink.click();
@@ -192,7 +192,7 @@ test('publishes ADR-0015 on the /about/decisions page', async ({ page }) => {
 
 test('publishes ADR-0016 on the /about/decisions page', async ({ page }) => {
   await page.goto('/about/decisions');
-  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Architecture decisions' })).toBeVisible();
   const adrLink = page.getByRole('link', { name: /ADR-0016/i });
   await expect(adrLink).toBeVisible();
   await adrLink.click();
@@ -203,7 +203,7 @@ test('publishes ADR-0016 on the /about/decisions page', async ({ page }) => {
 
 test('publishes the /about/agents guide and auto-generated /llms.txt machine-readable index', async ({ page, request }) => {
   await page.goto('/about/agents');
-  await expect(page.getByRole('heading', { level: 1, name: 'For AI Agents' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'For AI agents' })).toBeVisible();
   const llmsLink = page.locator('article').getByRole('link', { name: '/llms.txt' });
   await expect(llmsLink).toHaveAttribute('href', '/llms.txt');
 
