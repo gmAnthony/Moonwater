@@ -4697,6 +4697,12 @@ pub fn compile_recipe_str(
     }
 
     let validated = check_recipe(recipe_text)?;
+    if validated.has_explicit_outputs() || validated.has_variadic_inputs() {
+        return Err(CliError::unsupported_topology(format!(
+            "standalone `compile-recipe` does not yet support ADR-0026 variadic inputs or named binary `outputs` on {}@{}; execute directly with `moonwater run-recipe` or `@moonwater/wasm`",
+            validated.id, validated.version
+        )));
+    }
     for step in &validated.ordered_steps {
         if !is_safe_step_id(&step.id) {
             return Err(CliError::incompatible_recipe(format!(

@@ -1,6 +1,6 @@
 # Project Moonwater
 
-> Clean, zero-dependency, `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools and streaming WebAssembly modules. 44 sealed microtools across 9 domains (34 supporting `moonwater-stream-v1`/`v2` chunked `File.slice()` streaming with 0 host imports) and 16 curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: 42 `released`, 2 `experimental`; `scientificValidation: "not-provided"`.
+> Clean, zero-dependency, `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools and streaming WebAssembly modules. 44 sealed microtools across 9 domains (34 supporting `moonwater-stream-v1`/`v2` chunked `File.slice()` streaming with 0 host imports) and 17 curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: 42 `released`, 2 `experimental`; `scientificValidation: "not-provided"`.
 
 ## Public Source Repository, Packages & Verification Artifacts
 
@@ -105,8 +105,9 @@
 - [moonwater.vcf-stats@1.0.0](/tools/moonwater.vcf-stats/versions/1.0.0): Exact streaming genome-wide and per-chromosome VCF 4.x variant statistics (SNPs, Ts/Tv, indels, MNPs, multiallelics, PASS, samples) as canonical JSON. | ABI: `moonwater-abi-v1 + moonwater-stream-v1 [variants]` | Inputs: variants (semantic.variants.plain-text-vcf4) | Outputs: stats (moonwater.vcf-stats.summary) · WASM: `/catalog/assets/moonwater.vcf-stats/1.0.0/moonwater_vcf_stats_wasm.wasm` (166483 B)
 - [moonwater.vcf-to-bcf@1.0.0](/tools/moonwater.vcf-to-bcf/versions/1.0.0): Deterministic streaming pure-Rust plain-text VCF 4.x encoder into BGZF-compressed GA4GH BCFv2.2 with bcftools-compatible IDX dictionaries and optional parallel BGZF compression. | ABI: `moonwater-abi-v1 + moonwater-stream-v1 [variants]` | Inputs: variants (semantic.variants.plain-text-vcf4) | Outputs: bcf (bytes) · WASM: `/catalog/assets/moonwater.vcf-to-bcf/1.0.0/moonwater_vcf_to_bcf_wasm.wasm` (310135 B)
 
-## Curated Recipes (16, `scientificValidation: "not-provided"`)
+## Curated Recipes (17, `scientificValidation: "not-provided"`)
 
+- [moonwater.bam-cat-and-index@0.1.0](/recipes/moonwater.bam-cat-and-index/versions/0.1.0): Single-pass BAM concatenate and index (bam-cat → merged.bam + .bai) | External inputs: `alignments` | Named outputs: `alignments, index` | Steps: `concat:moonwater.bam-cat -> index:moonwater.bam-index`
 - [moonwater.bed-merge-and-stats@1.0.0](/recipes/moonwater.bed-merge-and-stats/versions/1.0.0): Merge intervals and summarize | External inputs: `input` | Steps: `merge:moonwater.bed-merge -> stats:moonwater.bed-stats`
 - [moonwater.clinical-panel-bam-vcf-qc@1.0.0](/recipes/moonwater.clinical-panel-bam-vcf-qc/versions/1.0.0): Clinical panel BAM + VCF QC bundle (panel merge → BAM depth + VCF normalize/filter/intersect/stats) | External inputs: `alignments, panel, variants, reference` | Steps: `merge_panel:moonwater.bed-merge -> panel_depth:moonwater.bam-depth -> norm_vcf:moonwater.vcf-normalize -> filter_vcf:moonwater.vcf-filter -> intersect:moonwater.vcf-bed-intersect -> variant_qc:moonwater.vcf-stats`
 - [moonwater.clinical-panel-vcf-qc@1.0.0](/recipes/moonwater.clinical-panel-vcf-qc/versions/1.0.0): Clinical panel VCF QC (filter + panel merge → intersect → stats) | External inputs: `variants, panel` | Steps: `filter_vcf:moonwater.vcf-filter -> merge_panel:moonwater.bed-merge -> intersect:moonwater.vcf-bed-intersect -> stats:moonwater.vcf-stats`

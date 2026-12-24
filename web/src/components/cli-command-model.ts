@@ -77,10 +77,11 @@ export type RecipeCliCommandParams = {
   recipeId: string;
   recipeFilename?: string;
   inputFilename?: string;
-  inputPorts?: Record<string, string>;
+  inputPorts?: Record<string, string | readonly string[]>;
   decompressGzip?: boolean;
   decompressPorts?: string[];
   outputFilename?: string;
+  outputPorts?: Record<string, string>;
   receiptFilename?: string;
 };
 
@@ -97,8 +98,14 @@ export function buildRecipeCliCommand(params: RecipeCliCommandParams): string {
     : [];
 
   if (portEntries.length > 0) {
-    for (const [port, filename] of portEntries) {
-      parts.push('--input-port', shellQuote(`${port}=${filename}`));
+    for (const [port, value] of portEntries) {
+      if (Array.isArray(value)) {
+        for (const filename of value) {
+          parts.push('--input-port', shellQuote(`${port}=${filename}`));
+        }
+      } else {
+        parts.push('--input-port', shellQuote(`${port}=${value}`));
+      }
     }
     const decompressPorts = [...new Set((params.decompressPorts ?? []).filter((port) => port.length > 0))].sort();
     for (const port of decompressPorts) {
@@ -118,9 +125,18 @@ export function buildRecipeCliCommand(params: RecipeCliCommandParams): string {
     }
   }
 
-  const output = params.outputFilename ?? `${params.recipeId}.out`;
+  const outputPortEntries = params.outputPorts
+    ? Object.entries(params.outputPorts).sort(([left], [right]) => left.localeCompare(right))
+    : [];
+  if (outputPortEntries.length > 0) {
+    for (const [port, filename] of outputPortEntries) {
+      parts.push('--output-port', shellQuote(`${port}=${filename}`));
+    }
+  } else {
+    const output = params.outputFilename ?? `${params.recipeId}.out`;
+    parts.push('--output', shellQuote(output));
+  }
   const receipt = params.receiptFilename ?? 'receipt.json';
-  parts.push('--output', shellQuote(output));
   parts.push('--receipt', shellQuote(receipt));
   return parts.join(' ');
 }

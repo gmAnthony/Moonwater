@@ -10,6 +10,7 @@ import type {
 } from '../catalog/types.ts';
 import {
   RECIPE_RUNNER_ABI,
+  RECIPE_RUNNER_STREAM_V2_ABI,
   RECIPE_RUNNER_TARGET,
   RECIPE_RUNNER_V2_ABI,
   type RecipePlanResult,
@@ -267,6 +268,9 @@ export function graphFromRecipe(catalog: Catalog, recipe: Recipe | ComposerRecip
       inputs,
       steps,
       edges: [...inputEdges, ...stepEdges],
+      ...(recipe.outputs && recipe.outputs.length > 0
+        ? { outputs: recipe.outputs.map((binding) => ({ ...binding })) }
+        : {}),
     },
     catalog,
   );
@@ -676,7 +680,12 @@ export function validateComposerGraph(
 
     // Check browser WASM availability (non-blocking for structural compatibility,
     // tracked honestly for in-browser execution).
-    const requiredAbi = tool.inputs.length > 1 ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI;
+    const hasVariadicInput = tool.inputs.some((port) => port.variadic === true);
+    const requiredAbi = hasVariadicInput
+      ? RECIPE_RUNNER_STREAM_V2_ABI
+      : tool.inputs.length > 1
+        ? RECIPE_RUNNER_V2_ABI
+        : RECIPE_RUNNER_ABI;
     const wasmArtifacts = catalog.snapshot.artifacts.filter(
       (artifact) =>
         tool.artifactIds.includes(artifact.id)
@@ -987,7 +996,7 @@ export function validateComposerGraph(
     (stepId) => (outgoingFromStep.get(stepId)?.length ?? 0) === 0,
   );
 
-  if (sinkStepIds.length >= 2) {
+  if (sinkStepIds.length >= 2 && !(graph.outputs && graph.outputs.length > 0)) {
     for (const sinkId of sinkStepIds) {
       const sinkTool = toolByStepId.get(sinkId);
       if (!sinkTool) continue;
@@ -1008,12 +1017,15 @@ export function validateComposerGraph(
   // 10. Determine whether exported JSON uses explicit ADR-0011 `inputs` or legacy single-input form.
   const rootSteps = graph.steps.filter((s) => (stepInDegree.get(s.id) ?? 0) === 0);
   const inputEdges = graph.edges.filter((e) => e.kind === 'input');
+  const rootTool = rootSteps.length === 1 ? toolByStepId.get(rootSteps[0].id) : undefined;
   const isCleanSingleRootLegacy =
     graph.inputs.length === 1
     && inputEdges.length === 1
     && rootSteps.length === 1
     && inputEdges[0].toStepId === rootSteps[0].id
-    && (toolByStepId.get(rootSteps[0].id)?.inputs.length ?? 0) === 1;
+    && (rootTool?.inputs.length ?? 0) === 1
+    && rootTool?.inputs[0]?.variadic !== true
+    && !(graph.outputs && graph.outputs.length > 0);
 
   const usesExplicitInputs = graph.inputs.length > 0 && !isCleanSingleRootLegacy;
 
@@ -1140,6 +1152,9 @@ export function toCanonicalRecipe(
     summary: graph.meta.summary,
     maturity: 'experimental',
     ...(explicitInputs && explicitInputs.length > 0 ? { inputs: explicitInputs } : {}),
+    ...(graph.outputs && graph.outputs.length > 0
+      ? { outputs: graph.outputs.map((binding) => ({ ...binding })) }
+      : {}),
     steps,
     edges,
     composition: validation.composition,
@@ -1567,7 +1582,12 @@ export function resolveComposerPipeline(
         reason: `Step "${step.id}" references ${refKey(step.toolRef)}, which is not present in this catalog snapshot.`,
       };
     }
-    const requiredAbi = tool.inputs.length > 1 ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI;
+    const hasVariadicInput = tool.inputs.some((port) => port.variadic === true);
+    const requiredAbi = hasVariadicInput
+      ? RECIPE_RUNNER_STREAM_V2_ABI
+      : tool.inputs.length > 1
+        ? RECIPE_RUNNER_V2_ABI
+        : RECIPE_RUNNER_ABI;
     const matchingArtifacts = catalog.snapshot.artifacts.filter(
       (artifact) =>
         tool.artifactIds.includes(artifact.id)

@@ -232,7 +232,7 @@ fn mcp_lifecycle_resources_and_framing_round_trip() {
         .get("resources")
         .and_then(JsonValue::as_array)
         .unwrap();
-    assert_eq!(resources.len(), 18); // 2 catalog resources + 16 curated recipes
+    assert_eq!(resources.len(), 19); // 2 catalog resources + 17 curated recipes
 
     let tools_cat_text = replies[5]
         .get("result")
@@ -275,7 +275,7 @@ fn mcp_lifecycle_resources_and_framing_round_trip() {
             .as_array()
             .unwrap()
             .len(),
-        16
+        17
     );
 
     let single_tool_text = replies[7]

@@ -1,4 +1,4 @@
-import type { Artifact, Ref } from '../catalog/types.ts';
+import type { Artifact, RecipeOutputBinding, Ref } from '../catalog/types.ts';
 import {
   createAdapter,
   type DemoAdapter,
@@ -85,11 +85,13 @@ type WorkerRequest = {
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
   streamToSink?: boolean;
+  outputSinkNames?: string[];
   enableOpfsCheckpoints?: boolean;
   resumeFromCheckpoints?: boolean;
   seq?: number;
   message?: string;
   steps?: ResolvedRecipeStep[];
+  recipeOutputs?: RecipeOutputBinding[];
   initialInput?: RecipeInitialInput;
   modulesByArtifactId?: Record<string, ArrayBuffer>;
   recipeRef?: Ref;
@@ -171,6 +173,22 @@ async function handle(message: WorkerRequest) {
             })
         : undefined;
 
+      const onNamedOutputChunk =
+        message.outputSinkNames && message.outputSinkNames.length > 0
+          ? (port: string, chunk: Uint8Array) =>
+              new Promise<void>((resolve, reject) => {
+                if (abort.signal.aborted) {
+                  reject(new DOMException('The recipe run was canceled.', 'AbortError'));
+                  return;
+                }
+                const seq = nextChunkSeq++;
+                const key = `${runPrefix}${seq}`;
+                pendingChunkAcks.set(key, { resolve, reject });
+                const buf = chunk.slice().buffer;
+                scope.postMessage({ type: 'output-chunk', runId: message.runId, seq, port, chunk: buf }, [buf]);
+              })
+          : undefined;
+
       let lastPostTime = 0;
       let lastKey = '';
       try {
@@ -184,6 +202,7 @@ async function handle(message: WorkerRequest) {
           },
           executeStep,
           recipeRef: message.recipeRef,
+          recipeOutputs: message.recipeOutputs,
           gzipDecompressArtifact: message.gzipDecompressArtifact,
           timeoutMs: message.timeoutMs,
           executionProfileOptions: message.executionProfileOptions,
@@ -191,6 +210,8 @@ async function handle(message: WorkerRequest) {
           signal: abort.signal,
           streamToSink: message.streamToSink,
           onOutputChunk,
+          outputSinkNames: message.outputSinkNames,
+          onNamedOutputChunk,
           stageCutStore,
           resumeFromCheckpoints: message.resumeFromCheckpoints ?? message.enableOpfsCheckpoints,
           onUpdate: (snapshot: RecipeRunState) => {
