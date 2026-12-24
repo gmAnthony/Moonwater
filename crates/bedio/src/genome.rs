@@ -406,7 +406,7 @@ fn read_bounded_line<R: BufRead>(
             break;
         }
         any = true;
-        let newline = buf.iter().position(|&b| b == b'\n');
+        let newline = crate::reader::find_newline(buf);
         let take = newline.unwrap_or(buf.len());
         let new_len = line_buf
             .len()
