@@ -196,6 +196,34 @@ fn detect_compressed_magic(prefix: &[u8]) -> Option<&'static str> {
     None
 }
 
+#[inline]
+fn parse_ascii_u64(s: &str) -> Option<u64> {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    if len == 0 {
+        return None;
+    }
+    // Up to 18 ASCII digits never overflow u64 (10^18 - 1 < u64::MAX).
+    if len <= 18 {
+        let mut acc = 0u64;
+        for &b in bytes {
+            let d = b.wrapping_sub(b'0');
+            if d > 9 {
+                return s.parse::<u64>().ok();
+            }
+            acc = acc * 10 + u64::from(d);
+        }
+        return Some(acc);
+    }
+    s.parse::<u64>().ok()
+}
+
+#[inline]
+fn strip_line_ending(line: &str) -> &str {
+    let no_nl = line.strip_suffix('\n').unwrap_or(line);
+    no_nl.strip_suffix('\r').unwrap_or(no_nl)
+}
+
 fn encode_vcf_data_line_with_scratch(
     header: &BcfHeader,
     line: &str,
@@ -236,7 +264,7 @@ fn encode_vcf_data_line_with_scratch(
             ),
         }));
     }
-    let pos1: u64 = cols[1].parse().map_err(|_| {
+    let pos1: u64 = parse_ascii_u64(cols[1]).ok_or_else(|| {
         Error::Bcf(BcfError::InvalidRecord {
             record_index,
             detail: "invalid VCF POS integer".to_string(),
@@ -273,6 +301,37 @@ fn encode_vcf_data_line_with_scratch(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn process_vcf_data_line_bytes<W: Write>(
+    raw_line: &[u8],
+    header: &BcfHeader,
+    bcf_writer: &mut BcfWriter<W>,
+    line_no: &mut u64,
+    records: &mut u64,
+    max_records: u64,
+    rec_buf: &mut BcfRecordBuf,
+    scratch: &mut BcfCodecScratch,
+) -> Result<(), Error> {
+    *line_no += 1;
+    let line_str = std::str::from_utf8(raw_line).map_err(|e| Error::InvalidUtf8 {
+        line: *line_no,
+        detail: e.to_string(),
+    })?;
+    let clean = strip_line_ending(line_str);
+    if clean.is_empty() {
+        return Ok(());
+    }
+    *records += 1;
+    if *records > max_records {
+        return Err(Error::Bcf(BcfError::LimitExceeded {
+            detail: format!("VCF record count exceeded max_records ({max_records})"),
+        }));
+    }
+    encode_vcf_data_line_with_scratch(header, clean, *records, rec_buf, scratch)?;
+    bcf_writer.write_record(rec_buf)?;
+    Ok(())
+}
+
 /// Stream a plain-text VCF 4.x reader into a deterministic BGZF GA4GH BCFv2.2 writer.
 pub fn convert_reader<R: Read, W: Write>(
     reader: R,
@@ -287,7 +346,7 @@ pub fn convert_reader<R: Read, W: Write>(
         )));
     }
 
-    let mut br = BufReader::with_capacity(64 * 1024, reader);
+    let mut br = BufReader::with_capacity(256 * 1024, reader);
     let mut header_text = String::new();
     let mut line_buf = Vec::with_capacity(1024);
     let mut line_no = 0u64;
@@ -312,11 +371,7 @@ pub fn convert_reader<R: Read, W: Write>(
             line: line_no,
             detail: e.to_string(),
         })?;
-        let clean = line_str
-            .strip_suffix('\n')
-            .unwrap_or(line_str)
-            .strip_suffix('\r')
-            .unwrap_or_else(|| line_str.strip_suffix('\n').unwrap_or(line_str));
+        let clean = strip_line_ending(line_str);
         if clean.is_empty() {
             continue;
         }
@@ -366,35 +421,57 @@ pub fn convert_reader<R: Read, W: Write>(
     let mut records = 0u64;
 
     loop {
+        let consumed = {
+            let avail = br.fill_buf()?;
+            if avail.is_empty() {
+                break;
+            }
+            let mut cursor = 0usize;
+            while let Some(rel_nl) = avail[cursor..].iter().position(|&b| b == b'\n') {
+                let take = rel_nl + 1;
+                if take > limits.max_line_bytes {
+                    return Err(Error::LineTooLong {
+                        line: line_no + 1,
+                        limit: limits.max_line_bytes,
+                    });
+                }
+                let raw_line = &avail[cursor..cursor + take];
+                process_vcf_data_line_bytes(
+                    raw_line,
+                    &header,
+                    &mut bcf_writer,
+                    &mut line_no,
+                    &mut records,
+                    limits.max_records,
+                    &mut rec_buf,
+                    &mut scratch,
+                )?;
+                cursor += take;
+            }
+            cursor
+        };
+
+        if consumed > 0 {
+            br.consume(consumed);
+            continue;
+        }
+
+        // Line spans across BufReader capacity or reaches EOF without trailing '\n'.
         line_buf.clear();
         let n = read_bounded_line(&mut br, &mut line_buf, limits.max_line_bytes, line_no + 1)?;
         if n == 0 {
             break;
         }
-        line_no += 1;
-        let line_str = std::str::from_utf8(&line_buf).map_err(|e| Error::InvalidUtf8 {
-            line: line_no,
-            detail: e.to_string(),
-        })?;
-        let clean = line_str
-            .strip_suffix('\n')
-            .unwrap_or(line_str)
-            .strip_suffix('\r')
-            .unwrap_or_else(|| line_str.strip_suffix('\n').unwrap_or(line_str));
-        if clean.is_empty() {
-            continue;
-        }
-        records += 1;
-        if records > limits.max_records {
-            return Err(Error::Bcf(BcfError::LimitExceeded {
-                detail: format!(
-                    "VCF record count exceeded max_records ({})",
-                    limits.max_records
-                ),
-            }));
-        }
-        encode_vcf_data_line_with_scratch(&header, clean, records, &mut rec_buf, &mut scratch)?;
-        bcf_writer.write_record(&rec_buf)?;
+        process_vcf_data_line_bytes(
+            &line_buf,
+            &header,
+            &mut bcf_writer,
+            &mut line_no,
+            &mut records,
+            limits.max_records,
+            &mut rec_buf,
+            &mut scratch,
+        )?;
     }
 
     bcf_writer.finish()?;
@@ -474,11 +551,7 @@ fn convert_data_lines_parallel<R: BufRead, W: Write>(
                                 break;
                             }
                         };
-                        let clean = line_str
-                            .strip_suffix('\n')
-                            .unwrap_or(line_str)
-                            .strip_suffix('\r')
-                            .unwrap_or_else(|| line_str.strip_suffix('\n').unwrap_or(line_str));
+                        let clean = strip_line_ending(line_str);
                         if let Err(e) = encode_vcf_data_line_with_scratch(
                             header,
                             clean,
@@ -803,9 +876,18 @@ impl VcfToBcfStream {
         }
 
         let mut start = 0usize;
-        for (i, &b) in chunk.iter().enumerate() {
-            if b == b'\n' {
-                let seg = &chunk[start..=i];
+        while let Some(rel_nl) = chunk[start..].iter().position(|&b| b == b'\n') {
+            let nl_end = start + rel_nl + 1;
+            let seg = &chunk[start..nl_end];
+            if self.pending_line.is_empty() {
+                if seg.len() > self.limits.max_line_bytes {
+                    return Err(Error::LineTooLong {
+                        line: self.line_no + 1,
+                        limit: self.limits.max_line_bytes,
+                    });
+                }
+                self.process_line_bytes(seg, out)?;
+            } else {
                 if self.pending_line.len().saturating_add(seg.len()) > self.limits.max_line_bytes {
                     return Err(Error::LineTooLong {
                         line: self.line_no + 1,
@@ -813,10 +895,13 @@ impl VcfToBcfStream {
                     });
                 }
                 self.pending_line.extend_from_slice(seg);
-                self.process_pending_line(out)?;
+                let pending = std::mem::take(&mut self.pending_line);
+                let res = self.process_line_bytes(&pending, out);
+                self.pending_line = pending;
                 self.pending_line.clear();
-                start = i + 1;
+                res?;
             }
+            start = nl_end;
         }
 
         if start < chunk.len() {
@@ -841,8 +926,11 @@ impl VcfToBcfStream {
             }
         }
         if !self.pending_line.is_empty() {
-            self.process_pending_line(out)?;
+            let pending = std::mem::take(&mut self.pending_line);
+            let res = self.process_line_bytes(&pending, out);
+            self.pending_line = pending;
             self.pending_line.clear();
+            res?;
         }
         let writer = self.writer.take().ok_or_else(|| {
             Error::Bcf(BcfError::InvalidHeader {
@@ -854,17 +942,13 @@ impl VcfToBcfStream {
         Ok(())
     }
 
-    fn process_pending_line(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+    fn process_line_bytes(&mut self, raw_line: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         self.line_no += 1;
-        let line_str = std::str::from_utf8(&self.pending_line).map_err(|e| Error::InvalidUtf8 {
+        let line_str = std::str::from_utf8(raw_line).map_err(|e| Error::InvalidUtf8 {
             line: self.line_no,
             detail: e.to_string(),
         })?;
-        let clean = line_str
-            .strip_suffix('\n')
-            .unwrap_or(line_str)
-            .strip_suffix('\r')
-            .unwrap_or_else(|| line_str.strip_suffix('\n').unwrap_or(line_str));
+        let clean = strip_line_ending(line_str);
         if clean.is_empty() {
             return Ok(());
         }

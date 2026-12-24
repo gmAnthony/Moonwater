@@ -246,29 +246,31 @@ fn redact_qname_into(seed: u64, raw: &[u8], out: &mut [u8; 19]) {
 fn redact_seq_packed(raw: &[u8], l_seq: u32, seed: u64, record_index: u64, out: &mut Vec<u8>) {
     const ACGT_NIBBLES: [u8; 4] = [1, 2, 4, 8]; // A=1, C=2, G=4, T=8 per SAMv1 §4.2
     out.clear();
-    out.resize(raw.len(), 0);
+    out.reserve(raw.len());
     let mut rng =
         SplitMix64::new(mix64(seed ^ 0x243f_6a88_85a3_08d3) ^ mix64(record_index.wrapping_add(1)));
     let total = l_seq as usize;
-    let mut idx = 0usize;
-    while idx < total {
-        let byte = raw[idx >> 1];
+    let full_bytes = total >> 1;
+    for &byte in &raw[..full_bytes] {
         let hi = byte >> 4;
         let new_hi = match hi {
             1 | 2 | 4 | 8 => ACGT_NIBBLES[(rng.next_u64() & 3) as usize],
             other => other,
         };
-        let new_lo = if idx + 1 < total {
-            let lo = byte & 0x0f;
-            match lo {
-                1 | 2 | 4 | 8 => ACGT_NIBBLES[(rng.next_u64() & 3) as usize],
-                other => other,
-            }
-        } else {
-            0
+        let lo = byte & 0x0f;
+        let new_lo = match lo {
+            1 | 2 | 4 | 8 => ACGT_NIBBLES[(rng.next_u64() & 3) as usize],
+            other => other,
         };
-        out[idx >> 1] = (new_hi << 4) | new_lo;
-        idx += 2;
+        out.push((new_hi << 4) | new_lo);
+    }
+    if (total & 1) == 1 {
+        let hi = raw[full_bytes] >> 4;
+        let new_hi = match hi {
+            1 | 2 | 4 | 8 => ACGT_NIBBLES[(rng.next_u64() & 3) as usize],
+            other => other,
+        };
+        out.push(new_hi << 4);
     }
 }
 
@@ -377,8 +379,51 @@ fn scrub_sam_header(raw: &[u8]) -> (Vec<u8>, BTreeMap<Vec<u8>, String>) {
 }
 
 #[inline]
-fn is_structural_safe_tag(tag: [u8; 2]) -> bool {
-    STRUCTURAL_SAFE_TAGS.binary_search(&tag).is_ok()
+const fn is_structural_safe_tag(tag: [u8; 2]) -> bool {
+    const AS: u16 = u16::from_be_bytes(*b"AS");
+    const CG: u16 = u16::from_be_bytes(*b"CG");
+    const HI: u16 = u16::from_be_bytes(*b"HI");
+    const MC: u16 = u16::from_be_bytes(*b"MC");
+    const ML: u16 = u16::from_be_bytes(*b"ML");
+    const MM: u16 = u16::from_be_bytes(*b"MM");
+    const MQ: u16 = u16::from_be_bytes(*b"MQ");
+    const ML_LO: u16 = u16::from_be_bytes(*b"Ml");
+    const MM_LO: u16 = u16::from_be_bytes(*b"Mm");
+    const NH: u16 = u16::from_be_bytes(*b"NH");
+    const NM: u16 = u16::from_be_bytes(*b"NM");
+    const RG: u16 = u16::from_be_bytes(*b"RG");
+    const SA: u16 = u16::from_be_bytes(*b"SA");
+    const XS: u16 = u16::from_be_bytes(*b"XS");
+    const CM: u16 = u16::from_be_bytes(*b"cm");
+    const DE: u16 = u16::from_be_bytes(*b"de");
+    const MS: u16 = u16::from_be_bytes(*b"ms");
+    const RL: u16 = u16::from_be_bytes(*b"rl");
+    const S1: u16 = u16::from_be_bytes(*b"s1");
+    const S2: u16 = u16::from_be_bytes(*b"s2");
+    const TP: u16 = u16::from_be_bytes(*b"tp");
+    matches!(
+        u16::from_be_bytes(tag),
+        AS | CG
+            | HI
+            | MC
+            | ML
+            | MM
+            | MQ
+            | ML_LO
+            | MM_LO
+            | NH
+            | NM
+            | RG
+            | SA
+            | XS
+            | CM
+            | DE
+            | MS
+            | RL
+            | S1
+            | S2
+            | TP
+    )
 }
 
 fn rewrite_aux_into(
@@ -388,6 +433,9 @@ fn rewrite_aux_into(
     out: &mut Vec<u8>,
 ) -> Result<(), BamError> {
     out.clear();
+    if rec.aux_bytes().is_empty() {
+        return Ok(());
+    }
     let is_cg_sentinel = rec.is_cg_sentinel();
     for field in rec.aux_raw_iter() {
         let field = field?;
@@ -406,11 +454,15 @@ fn rewrite_aux_into(
         }
         if config.scrub_headers && field.tag == *b"RG" && field.val_type == b'Z' {
             // `field.raw` is `[b'R', b'G', b'Z', old_rg..., 0u8]`.
-            let old_rg = &field.raw[3..field.raw.len() - 1];
-            let mapped = rg_map
-                .get(old_rg)
-                .map(String::as_str)
-                .unwrap_or("RG_REDACTED");
+            let mapped = if rg_map.is_empty() {
+                "RG_REDACTED"
+            } else {
+                let old_rg = &field.raw[3..field.raw.len() - 1];
+                rg_map
+                    .get(old_rg)
+                    .map(String::as_str)
+                    .unwrap_or("RG_REDACTED")
+            };
             out.extend_from_slice(b"RGZ");
             out.extend_from_slice(mapped.as_bytes());
             out.push(0);
@@ -1540,6 +1592,20 @@ mod tests {
             .unwrap_err()
             .to_string();
             assert_eq!(err, err_1t, "threads={t} did not report earliest error");
+        }
+    }
+
+    #[test]
+    fn structural_safe_tag_fast_match_equals_sorted_table_exhaustively() {
+        for b0 in 0u8..=255 {
+            for b1 in 0u8..=255 {
+                let tag = [b0, b1];
+                assert_eq!(
+                    is_structural_safe_tag(tag),
+                    STRUCTURAL_SAFE_TAGS.binary_search(&tag).is_ok(),
+                    "mismatch for tag {tag:?}"
+                );
+            }
         }
     }
 }

@@ -703,11 +703,13 @@ async function pumpSourceIntoSessionPort(
   port: string,
   source: StreamInputSource,
   chunkBytes: number,
-  portHasher: IncrementalSha256,
+  portHasher: IncrementalSha256 | undefined,
   onEmit: (view: Uint8Array) => void,
   onProgress?: (bytesProcessed: number, totalBytes: number) => void,
   afterStep?: () => Promise<void>,
+  skipHash = false,
 ): Promise<void> {
+  const activeHasher = skipHash ? undefined : portHasher;
   if (source instanceof Uint8Array) {
     const totalBytes = source.byteLength;
     if (totalBytes === 0) {
@@ -716,7 +718,7 @@ async function pumpSourceIntoSessionPort(
       for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
         const end = Math.min(totalBytes, offset + chunkBytes);
         const slice = source.subarray(offset, end);
-        portHasher.update(slice);
+        activeHasher?.update(slice);
         session.push(port, slice, onEmit);
         if (afterStep) await afterStep();
         onProgress?.(end, totalBytes);
@@ -734,7 +736,7 @@ async function pumpSourceIntoSessionPort(
     for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
       const end = Math.min(totalBytes, offset + chunkBytes);
       const chunk = new Uint8Array(await source.slice(offset, end).arrayBuffer());
-      portHasher.update(chunk);
+      activeHasher?.update(chunk);
       session.push(port, chunk, onEmit);
       if (afterStep) await afterStep();
       onProgress?.(end, totalBytes);
@@ -1314,7 +1316,10 @@ export async function runMoonwaterRecipe(
               if (port === probePort) break;
               const binding = nodePorts.get(port);
               if (!binding) continue;
-              const portHasher = new IncrementalSha256();
+              const needHash = Boolean(
+                binding.extName && !externalInputDigests.has(binding.extName),
+              );
+              const portHasher = needHash ? new IncrementalSha256() : undefined;
               await pumpSourceIntoSessionPort(
                 session,
                 port,
@@ -1336,8 +1341,9 @@ export async function runMoonwaterRecipe(
                     }
                   : undefined,
                 leafSinkByStep.size > 0 ? flushPendingSinkWrites : undefined,
+                !needHash,
               );
-              if (binding.extName && !externalInputDigests.has(binding.extName)) {
+              if (binding.extName && portHasher && !externalInputDigests.has(binding.extName)) {
                 externalInputDigests.set(binding.extName, {
                   bytes: portHasher.totalBytes(),
                   sha256: portHasher.digestHex(),
@@ -1350,7 +1356,10 @@ export async function runMoonwaterRecipe(
           const rootSession = sessions.get(rootPlanned.spec.id)!;
           const rootProbePort = rootSession.portOrder[rootSession.portOrder.length - 1];
           const rootBinding = portSourceByNode.get(rootPlanned.spec.id)!.get(rootProbePort)!;
-          const rootHasher = new IncrementalSha256();
+          const needRootHash = Boolean(
+            rootBinding.extName && !externalInputDigests.has(rootBinding.extName),
+          );
+          const rootHasher = needRootHash ? new IncrementalSha256() : undefined;
           const rootStepIdx = stepIndexById.get(rootPlanned.spec.id)!;
 
           await pumpSourceIntoSessionPort(
@@ -1374,8 +1383,9 @@ export async function runMoonwaterRecipe(
                 }
               : undefined,
             leafSinkByStep.size > 0 ? flushPendingSinkWrites : undefined,
+            !needRootHash,
           );
-          if (rootBinding.extName && !externalInputDigests.has(rootBinding.extName)) {
+          if (rootBinding.extName && rootHasher && !externalInputDigests.has(rootBinding.extName)) {
             externalInputDigests.set(rootBinding.extName, {
               bytes: rootHasher.totalBytes(),
               sha256: rootHasher.digestHex(),

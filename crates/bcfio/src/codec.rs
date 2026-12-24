@@ -88,6 +88,10 @@ pub struct BcfCodecScratch {
     flat_float: Vec<u32>,
     gt_tmp: Vec<i32>,
     str_slices: Vec<(usize, usize)>,
+    /// Single-slot MRU caches verified against the active `BcfHeader` before use.
+    last_chrom_id: Option<i32>,
+    last_info_idx: Option<i32>,
+    last_fmt_idx: Option<i32>,
 }
 
 impl BcfCodecScratch {
@@ -930,6 +934,101 @@ fn write_typed_int_vec(
     Ok(())
 }
 
+#[inline]
+fn parse_ascii_i32(s: &str) -> Option<i32> {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    if len == 0 {
+        return None;
+    }
+    // Non-negative integers up to 9 digits never overflow i32 (max 999_999_999 <= i32::MAX).
+    if len <= 9 {
+        let mut acc = 0i32;
+        for &b in bytes {
+            let d = b.wrapping_sub(b'0');
+            if d > 9 {
+                return s.parse::<i32>().ok();
+            }
+            acc = acc * 10 + i32::from(d);
+        }
+        return Some(acc);
+    }
+    s.parse::<i32>().ok()
+}
+
+#[inline]
+fn parse_ascii_f32_fast(s: &str) -> Option<f32> {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    // Up to 7 unsigned ASCII digits (0..=9_999_999 < 2^24) are exactly representable in IEEE-754 f32.
+    if len > 0 && len <= 7 {
+        let mut acc = 0u32;
+        let mut all_digits = true;
+        for &b in bytes {
+            let d = b.wrapping_sub(b'0');
+            if d > 9 {
+                all_digits = false;
+                break;
+            }
+            acc = acc * 10 + u32::from(d);
+        }
+        if all_digits {
+            return Some(acc as f32);
+        }
+    }
+    s.parse::<f32>().ok()
+}
+
+#[inline]
+fn write_single_int_record(buf: &mut Vec<u8>, v: i32, record_index: u64) -> Result<(), BcfError> {
+    if (INT8_MIN_VALID..=INT8_MAX_VALID).contains(&v) {
+        buf.push((1 << 4) | TYPE_INT8);
+        buf.push((v as i8) as u8);
+    } else if (INT16_MIN_VALID..=INT16_MAX_VALID).contains(&v) {
+        buf.push((1 << 4) | TYPE_INT16);
+        buf.extend_from_slice(&(v as i16).to_le_bytes());
+    } else if (INT32_MIN_VALID..=INT32_MAX_VALID).contains(&v) {
+        buf.push((1 << 4) | TYPE_INT32);
+        buf.extend_from_slice(&v.to_le_bytes());
+    } else {
+        return Err(BcfError::InvalidRecord {
+            record_index,
+            detail: format!(
+                "integer value {v} falls inside BCFv2.2 reserved int32 sentinel range ({INT32_MISSING}..=-2147483641)"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Fast-path encoder for 3-byte diploid VCF `GT` values (`0/0`, `0/1`, `1/0`, `1/1`, `./.`,
+/// `0|0`, `0|1`, `1|0`, `1|1`, `.|.`, plus any single-digit diploid alleles `0..=9` or `.`).
+///
+/// Returns `Some((b0, b1))` with exact BCFv2.2 `INT8`-encoded allele bytes, or `None` to fall
+/// back to the general parser for multi-digit alleles, haploid/polyploid, or malformed inputs.
+#[inline]
+fn encode_diploid_gt_fast(bytes: &[u8]) -> Option<(u8, u8)> {
+    if bytes.len() != 3 {
+        return None;
+    }
+    let phased = match bytes[1] {
+        b'/' => 0u8,
+        b'|' => 1u8,
+        _ => return None,
+    };
+    let a0 = match bytes[0] {
+        b'.' => 0u8,
+        b'0'..=b'9' => (bytes[0] - b'0' + 1) << 1,
+        _ => return None,
+    };
+    let a1 = match bytes[2] {
+        b'.' => phased,
+        b'0'..=b'9' => ((bytes[2] - b'0' + 1) << 1) | phased,
+        _ => return None,
+    };
+    Some((a0, a1))
+}
+
 /// Encode parsed plain-text VCF 4.x record fields into a binary [`BcfRecordBuf`].
 #[allow(clippy::too_many_arguments)]
 pub fn encode_vcf_fields_to_record(
@@ -987,12 +1086,19 @@ pub fn encode_vcf_fields_to_record_with_scratch(
 ) -> Result<(), BcfError> {
     out.clear();
 
-    let chrom_id = header
-        .contig_idx(chrom)
-        .ok_or_else(|| BcfError::UndeclaredContig {
-            record_index,
-            chrom: chrom.to_string(),
-        })?;
+    let chrom_id = match scratch.last_chrom_id {
+        Some(cached) if header.contig_name(cached) == Some(chrom) => cached,
+        _ => {
+            let id = header
+                .contig_idx(chrom)
+                .ok_or_else(|| BcfError::UndeclaredContig {
+                    record_index,
+                    chrom: chrom.to_string(),
+                })?;
+            scratch.last_chrom_id = Some(id);
+            id
+        }
+    };
     if pos1 == 0 {
         return Err(BcfError::InvalidRecord {
             record_index,
@@ -1014,7 +1120,7 @@ pub fn encode_vcf_fields_to_record_with_scratch(
     let qual_bits = if qual_raw == "." {
         FLOAT_MISSING_BITS
     } else {
-        let q: f32 = qual_raw.parse().map_err(|_| BcfError::InvalidRecord {
+        let q: f32 = parse_ascii_f32_fast(qual_raw).ok_or_else(|| BcfError::InvalidRecord {
             record_index,
             detail: "invalid QUAL float".to_string(),
         })?;
@@ -1030,27 +1136,31 @@ pub fn encode_vcf_fields_to_record_with_scratch(
     // Alleles: REF + ALTs (when ALT == ".", n_allele == 1)
     scratch.alt_ranges.clear();
     if alt_raw != "." {
-        let mut start = 0usize;
         let bytes = alt_raw.as_bytes();
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b',' {
-                if i == start {
-                    return Err(BcfError::InvalidRecord {
-                        record_index,
-                        detail: "empty allele in ALT column".to_string(),
-                    });
+        if bytes.len() == 1 && bytes[0] != b',' {
+            scratch.alt_ranges.push((0, 1));
+        } else {
+            let mut start = 0usize;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b',' {
+                    if i == start {
+                        return Err(BcfError::InvalidRecord {
+                            record_index,
+                            detail: "empty allele in ALT column".to_string(),
+                        });
+                    }
+                    scratch.alt_ranges.push((start, i));
+                    start = i + 1;
                 }
-                scratch.alt_ranges.push((start, i));
-                start = i + 1;
             }
+            if start >= bytes.len() {
+                return Err(BcfError::InvalidRecord {
+                    record_index,
+                    detail: "empty allele in ALT column".to_string(),
+                });
+            }
+            scratch.alt_ranges.push((start, bytes.len()));
         }
-        if start >= bytes.len() {
-            return Err(BcfError::InvalidRecord {
-                record_index,
-                detail: "empty allele in ALT column".to_string(),
-            });
-        }
-        scratch.alt_ranges.push((start, bytes.len()));
     }
     let n_allele = 1usize + scratch.alt_ranges.len();
     if n_allele > u16::MAX as usize {
@@ -1083,7 +1193,7 @@ pub fn encode_vcf_fields_to_record_with_scratch(
                     Some(eq_pos) => ((start, eq_pos), Some((eq_pos + 1, end))),
                     None => ((start, end), None),
                 };
-                if &info_raw[k_range.0..k_range.1] == "END" {
+                if k_range.1 - k_range.0 == 3 && &info_raw[k_range.0..k_range.1] == "END" {
                     if let Some((vs, ve)) = v_range {
                         if let Ok(end_pos) = info_raw[vs..ve].parse::<i64>() {
                             info_end = Some(end_pos);
@@ -1171,12 +1281,14 @@ pub fn encode_vcf_fields_to_record_with_scratch(
     let n_info_allele = ((n_allele as u32) << 16) | (scratch.info_ranges.len() as u32);
     let n_fmt_sample = ((n_fmt as u32) << 24) | (n_sample as u32);
 
-    out.shared.extend_from_slice(&chrom_id.to_le_bytes());
-    out.shared.extend_from_slice(&pos0.to_le_bytes());
-    out.shared.extend_from_slice(&rlen.to_le_bytes());
-    out.shared.extend_from_slice(&qual_bits.to_le_bytes());
-    out.shared.extend_from_slice(&n_info_allele.to_le_bytes());
-    out.shared.extend_from_slice(&n_fmt_sample.to_le_bytes());
+    let mut fixed = [0u8; 24];
+    fixed[0..4].copy_from_slice(&chrom_id.to_le_bytes());
+    fixed[4..8].copy_from_slice(&pos0.to_le_bytes());
+    fixed[8..12].copy_from_slice(&rlen.to_le_bytes());
+    fixed[12..16].copy_from_slice(&qual_bits.to_le_bytes());
+    fixed[16..20].copy_from_slice(&n_info_allele.to_le_bytes());
+    fixed[20..24].copy_from_slice(&n_fmt_sample.to_le_bytes());
+    out.shared.extend_from_slice(&fixed);
 
     // ID
     if id == "." {
@@ -1194,6 +1306,10 @@ pub fn encode_vcf_fields_to_record_with_scratch(
     // FILTER
     if filter_raw == "." {
         out.shared.push(TYPE_MISSING);
+    } else if filter_raw == "PASS" {
+        // Fast path: "PASS" is always declared at string IDX 0 (1-element INT8 vector).
+        out.shared.push((1 << 4) | TYPE_INT8);
+        out.shared.push(0);
     } else {
         scratch.fids.clear();
         for tok in filter_raw.split(';') {
@@ -1220,13 +1336,33 @@ pub fn encode_vcf_fields_to_record_with_scratch(
     for &(k_range, v_range) in &scratch.info_ranges {
         let key = &info_raw[k_range.0..k_range.1];
         let opt_val = v_range.map(|(vs, ve)| &info_raw[vs..ve]);
-        let def = header
-            .info_def(key)
-            .ok_or_else(|| BcfError::UndeclaredTag {
-                record_index,
-                kind: "INFO",
-                tag: key.to_string(),
-            })?;
+        let def = match scratch.last_info_idx {
+            Some(cached) => match header.info_def_by_idx(cached) {
+                Some(d) if d.id == key => d,
+                _ => {
+                    let d = header
+                        .info_def(key)
+                        .ok_or_else(|| BcfError::UndeclaredTag {
+                            record_index,
+                            kind: "INFO",
+                            tag: key.to_string(),
+                        })?;
+                    scratch.last_info_idx = Some(d.idx);
+                    d
+                }
+            },
+            None => {
+                let d = header
+                    .info_def(key)
+                    .ok_or_else(|| BcfError::UndeclaredTag {
+                        record_index,
+                        kind: "INFO",
+                        tag: key.to_string(),
+                    })?;
+                scratch.last_info_idx = Some(d.idx);
+                d
+            }
+        };
         write_int_scalar(&mut out.shared, def.idx)?;
         match def.tag_type {
             TagType::Flag => {
@@ -1245,19 +1381,24 @@ pub fn encode_vcf_fields_to_record_with_scratch(
                     record_index,
                     detail: "INFO Integer field missing `=<value>`".to_string(),
                 })?;
-                scratch.ints.clear();
-                for tok in raw_val.split(',') {
-                    if tok == "." {
-                        scratch.ints.push(None);
-                    } else {
-                        let parsed: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
-                            record_index,
-                            detail: "invalid INFO Integer element".to_string(),
-                        })?;
-                        scratch.ints.push(Some(parsed));
+                if let Some(parsed) = parse_ascii_i32(raw_val) {
+                    write_single_int_record(&mut out.shared, parsed, record_index)?;
+                } else {
+                    scratch.ints.clear();
+                    for tok in raw_val.split(',') {
+                        if tok == "." {
+                            scratch.ints.push(None);
+                        } else {
+                            let parsed =
+                                parse_ascii_i32(tok).ok_or_else(|| BcfError::InvalidRecord {
+                                    record_index,
+                                    detail: "invalid INFO Integer element".to_string(),
+                                })?;
+                            scratch.ints.push(Some(parsed));
+                        }
                     }
+                    write_typed_int_vec(&mut out.shared, &scratch.ints, record_index)?;
                 }
-                write_typed_int_vec(&mut out.shared, &scratch.ints, record_index)?;
             }
             TagType::Float => {
                 let raw_val = opt_val.ok_or_else(|| BcfError::InvalidRecord {
@@ -1269,10 +1410,11 @@ pub fn encode_vcf_fields_to_record_with_scratch(
                     if tok == "." {
                         scratch.floats.push(FLOAT_MISSING_BITS);
                     } else {
-                        let v: f32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
-                            record_index,
-                            detail: "invalid INFO Float element".to_string(),
-                        })?;
+                        let v: f32 =
+                            parse_ascii_f32_fast(tok).ok_or_else(|| BcfError::InvalidRecord {
+                                record_index,
+                                detail: "invalid INFO Float element".to_string(),
+                            })?;
                         if !v.is_finite() {
                             return Err(BcfError::InvalidRecord {
                                 record_index,
@@ -1308,6 +1450,34 @@ fn encode_indiv_section(
     indiv: &mut Vec<u8>,
     scratch: &mut BcfCodecScratch,
 ) -> Result<usize, BcfError> {
+    let n_sample = samples_raw.len();
+
+    // Fast path for single-field `FORMAT=GT` with all-diploid genotypes (e.g. `0/0`, `0/1`, `1/1`, `./.`, `0|1`).
+    // Any non-matching sample (extra `:`, haploid/polyploid, multi-digit allele, malformed GT)
+    // rolls back `indiv` and falls through to the general encoder for exact byte/error parity.
+    if fmt_str == "GT" {
+        if let Some(gt_idx) = header.gt_format_idx() {
+            let indiv_start = indiv.len();
+            write_int_scalar(indiv, gt_idx)?;
+            indiv.push((2 << 4) | TYPE_INT8);
+            indiv.reserve(n_sample.saturating_mul(2));
+            let mut all_fast = true;
+            for &sample_str in samples_raw {
+                if let Some((a, b)) = encode_diploid_gt_fast(sample_str.as_bytes()) {
+                    indiv.push(a);
+                    indiv.push(b);
+                } else {
+                    all_fast = false;
+                    break;
+                }
+            }
+            if all_fast {
+                return Ok(1);
+            }
+            indiv.truncate(indiv_start);
+        }
+    }
+
     scratch.fmt_key_ranges.clear();
     {
         let bytes = fmt_str.as_bytes();
@@ -1333,7 +1503,6 @@ fn encode_indiv_section(
         scratch.fmt_key_ranges.push((start, bytes.len()));
     }
     let n_fmt = scratch.fmt_key_ranges.len();
-    let n_sample = samples_raw.len();
 
     scratch.sample_fields.clear();
     scratch.sample_fields.resize(n_sample * n_fmt, (0, 0));
@@ -1378,16 +1547,39 @@ fn encode_indiv_section(
     for fi in 0..n_fmt {
         let (ks, ke) = scratch.fmt_key_ranges[fi];
         let key = &fmt_str[ks..ke];
-        let def = header
-            .format_def(key)
-            .ok_or_else(|| BcfError::UndeclaredTag {
-                record_index,
-                kind: "FORMAT",
-                tag: key.to_string(),
-            })?;
-        write_int_scalar(indiv, def.idx)?;
 
         if key == "GT" {
+            let gt_idx = header
+                .gt_format_idx()
+                .ok_or_else(|| BcfError::UndeclaredTag {
+                    record_index,
+                    kind: "FORMAT",
+                    tag: "GT".to_string(),
+                })?;
+            write_int_scalar(indiv, gt_idx)?;
+
+            // Single-pass diploid INT8 fast path for GT inside multi-field FORMAT.
+            let gt_start = indiv.len();
+            indiv.push((2 << 4) | TYPE_INT8);
+            indiv.reserve(n_sample.saturating_mul(2));
+            let mut all_fast = true;
+            for (si, &sample_str) in samples_raw.iter().enumerate() {
+                if fi < scratch.sample_field_counts[si] {
+                    let (a, b) = scratch.sample_fields[si * n_fmt + fi];
+                    if let Some((b0, b1)) = encode_diploid_gt_fast(&sample_str.as_bytes()[a..b]) {
+                        indiv.push(b0);
+                        indiv.push(b1);
+                        continue;
+                    }
+                }
+                all_fast = false;
+                break;
+            }
+            if all_fast {
+                continue;
+            }
+            indiv.truncate(gt_start);
+
             scratch.flat_gt.clear();
             scratch.sample_ranges.clear();
             let mut max_ploidy = 1usize;
@@ -1443,6 +1635,35 @@ fn encode_indiv_section(
             continue;
         }
 
+        let def = match scratch.last_fmt_idx {
+            Some(cached) => match header.format_def_by_idx(cached) {
+                Some(d) if d.id == key => d,
+                _ => {
+                    let d = header
+                        .format_def(key)
+                        .ok_or_else(|| BcfError::UndeclaredTag {
+                            record_index,
+                            kind: "FORMAT",
+                            tag: key.to_string(),
+                        })?;
+                    scratch.last_fmt_idx = Some(d.idx);
+                    d
+                }
+            },
+            None => {
+                let d = header
+                    .format_def(key)
+                    .ok_or_else(|| BcfError::UndeclaredTag {
+                        record_index,
+                        kind: "FORMAT",
+                        tag: key.to_string(),
+                    })?;
+                scratch.last_fmt_idx = Some(d.idx);
+                d
+            }
+        };
+        write_int_scalar(indiv, def.idx)?;
+
         match def.tag_type {
             TagType::Integer => {
                 scratch.flat_int.clear();
@@ -1456,15 +1677,23 @@ fn encode_indiv_section(
                         "."
                     };
                     let off = scratch.flat_int.len();
-                    for tok in raw.split(',') {
-                        if tok == "." {
-                            scratch.flat_int.push(None);
-                        } else {
-                            let parsed: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
-                                record_index,
-                                detail: format!("invalid FORMAT Integer element in field #{fi}"),
-                            })?;
-                            scratch.flat_int.push(Some(parsed));
+                    if let Some(parsed) = parse_ascii_i32(raw) {
+                        scratch.flat_int.push(Some(parsed));
+                    } else {
+                        for tok in raw.split(',') {
+                            if tok == "." {
+                                scratch.flat_int.push(None);
+                            } else {
+                                let parsed = parse_ascii_i32(tok).ok_or_else(|| {
+                                    BcfError::InvalidRecord {
+                                        record_index,
+                                        detail: format!(
+                                            "invalid FORMAT Integer element in field #{fi}"
+                                        ),
+                                    }
+                                })?;
+                                scratch.flat_int.push(Some(parsed));
+                            }
                         }
                     }
                     let len = scratch.flat_int.len() - off;
@@ -1524,9 +1753,11 @@ fn encode_indiv_section(
                         if tok == "." {
                             scratch.flat_float.push(FLOAT_MISSING_BITS);
                         } else {
-                            let v: f32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
-                                record_index,
-                                detail: format!("invalid FORMAT Float element in field #{fi}"),
+                            let v: f32 = parse_ascii_f32_fast(tok).ok_or_else(|| {
+                                BcfError::InvalidRecord {
+                                    record_index,
+                                    detail: format!("invalid FORMAT Float element in field #{fi}"),
+                                }
                             })?;
                             if !v.is_finite() {
                                 return Err(BcfError::InvalidRecord {

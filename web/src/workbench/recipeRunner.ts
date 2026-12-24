@@ -2210,8 +2210,10 @@ export async function runRecipePipeline(
               port: string,
               source: StreamInputSource,
               extName?: string,
+              skipHash = false,
             ) => {
-              const hasher = new IncrementalSha256();
+              const shouldHash = !skipHash && Boolean(extName && !externalInputDigests.has(extName));
+              const hasher = shouldHash ? new IncrementalSha256() : undefined;
               const isBlob = !(source instanceof Uint8Array);
               const totalBytes = isBlob ? source.size : source.byteLength;
 
@@ -2254,7 +2256,7 @@ export async function runRecipePipeline(
                   const chunk = isBlob
                     ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
                     : source.subarray(offset, end);
-                  hasher.update(chunk);
+                  hasher?.update(chunk);
                   activeStepIndex = node.index;
                   session.push(port, chunk, (view) => emitFromStep(node.stepId, view));
                   await flushPendingLeafWrites();
@@ -2265,7 +2267,7 @@ export async function runRecipePipeline(
               session.endPort(port, (view) => emitFromStep(node.stepId, view));
               await flushPendingLeafWrites();
 
-              if (extName && !externalInputDigests.has(extName)) {
+              if (extName && hasher && !externalInputDigests.has(extName)) {
                 const digest: StreamDigest = {
                   bytes: hasher.totalBytes(),
                   sha256: hasher.digestHex(),
@@ -2286,7 +2288,14 @@ export async function runRecipePipeline(
                 if (port === probePort) break;
                 const binding = nodePorts.get(port);
                 if (binding) {
-                  await pumpSourceIntoPort(node, session, port, binding.source, binding.extName);
+                  await pumpSourceIntoPort(
+                    node,
+                    session,
+                    port,
+                    binding.source,
+                    binding.extName,
+                    !binding.extName,
+                  );
                 }
               }
             }
@@ -2301,6 +2310,7 @@ export async function runRecipePipeline(
               rootProbePort,
               rootBinding.source,
               rootBinding.extName,
+              !rootBinding.extName,
             );
             activeStepIndex = rootStep.index;
             rootSession.finish((view) => emitFromStep(rootStep.stepId, view));

@@ -30,27 +30,27 @@ pub const MAX_COMPRESSION_LEVEL: u32 = 9;
 /// Fixed BGZF header (18 bytes) + trailer (8 bytes) framing overhead per block.
 const BGZF_FRAMING_OVERHEAD: usize = 18 + 8;
 
-/// Deflate `chunk` into `scratch` using a reusable `flate2::Compress` instance.
-fn deflate_into_scratch(
-    chunk: &[u8],
-    compressor: &mut Compress,
-    scratch: &mut Vec<u8>,
-) -> io::Result<()> {
+/// Deterministic 18-byte SAMv1 §4.1 BGZF header template (`MTIME=0`, `XFL=0`, `OS=255`,
+/// `BC` subfield). Bytes `16..18` are patched with `BSIZE` (`total_block_len - 1`) after deflation.
+const BGZF_HEADER_TEMPLATE: [u8; 18] = [
+    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x06, 0x00, b'B', b'C', 0x02, 0x00,
+    0x00, 0x00,
+];
+
+/// Deflate `chunk` directly onto the end of `out` using a reusable `flate2::Compress` instance.
+fn deflate_append(chunk: &[u8], compressor: &mut Compress, out: &mut Vec<u8>) -> io::Result<()> {
     compressor.reset();
-    scratch.clear();
-    let initial_cap = chunk.len().saturating_add(128).max(256);
-    if scratch.capacity() < initial_cap {
-        scratch.reserve(initial_cap - scratch.capacity());
-    }
+    let initial_extra = chunk.len().saturating_add(128).max(256);
+    out.reserve(initial_extra);
     let mut consumed = 0usize;
     loop {
-        if scratch.len() == scratch.capacity() {
-            scratch.reserve(4096);
+        if out.len() == out.capacity() {
+            out.reserve(4096);
         }
         let before_in = compressor.total_in();
         let before_out = compressor.total_out();
         let status = compressor
-            .compress_vec(&chunk[consumed..], scratch, FlushCompress::Finish)
+            .compress_vec(&chunk[consumed..], out, FlushCompress::Finish)
             .map_err(|e| io::Error::other(format!("DEFLATE compression error: {e}")))?;
         let d_in = (compressor.total_in() - before_in) as usize;
         let d_out = (compressor.total_out() - before_out) as usize;
@@ -59,7 +59,7 @@ fn deflate_into_scratch(
             Status::StreamEnd => return Ok(()),
             Status::Ok | Status::BufError => {
                 if d_in == 0 && d_out == 0 {
-                    scratch.reserve(4096);
+                    out.reserve(4096);
                 }
             }
         }
@@ -67,57 +67,50 @@ fn deflate_into_scratch(
 }
 
 /// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
-/// appending exact deterministic bytes into `out` and strictly enforcing
+/// appending exact deterministic bytes directly into `out` and strictly enforcing
 /// `block_len <= 65,536` (`BSIZE <= 65,535`).
 fn compress_bgzf_chunk_into(
     chunk: &[u8],
     compressor: &mut Compress,
-    scratch: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) -> io::Result<()> {
     debug_assert!(!chunk.is_empty());
     debug_assert!(chunk.len() <= BGZF_MAX_ISIZE);
 
-    deflate_into_scratch(chunk, compressor, scratch)?;
+    let block_start = out.len();
+    out.reserve(
+        chunk
+            .len()
+            .saturating_add(128 + BGZF_FRAMING_OVERHEAD)
+            .max(256),
+    );
+    out.extend_from_slice(&BGZF_HEADER_TEMPLATE);
 
-    let total_block_len = BGZF_FRAMING_OVERHEAD + scratch.len();
+    let deflate_start = out.len();
+    deflate_append(chunk, compressor, out)?;
+    let deflated_len = out.len() - deflate_start;
+
+    let total_block_len = BGZF_FRAMING_OVERHEAD + deflated_len;
     if total_block_len > BGZF_MAX_BLOCK_SIZE {
-        // Incompressible data expanded past the 65,536-byte BGZF ceiling: split deterministically.
+        // Incompressible data expanded past the 65,536-byte BGZF ceiling: rollback and split deterministically.
+        out.truncate(block_start);
         debug_assert!(chunk.len() > 1);
         let mid = chunk.len() / 2;
-        compress_bgzf_chunk_into(&chunk[..mid], compressor, scratch, out)?;
-        compress_bgzf_chunk_into(&chunk[mid..], compressor, scratch, out)?;
+        compress_bgzf_chunk_into(&chunk[..mid], compressor, out)?;
+        compress_bgzf_chunk_into(&chunk[mid..], compressor, out)?;
         return Ok(());
     }
 
     let bsize = (total_block_len - 1) as u16;
     let bsize_le = bsize.to_le_bytes();
+    out[block_start + 16] = bsize_le[0];
+    out[block_start + 17] = bsize_le[1];
+
     let mut crc = Crc::new();
     crc.update(chunk);
     let crc32_le = crc.sum().to_le_bytes();
     let isize_le = (chunk.len() as u32).to_le_bytes();
 
-    // Deterministic 18-byte SAMv1 §4.1 BGZF header (MTIME=0, XFL=0, OS=255, BC subfield).
-    let header: [u8; 18] = [
-        0x1f,
-        0x8b,
-        0x08,
-        0x04,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0xff,
-        0x06,
-        0x00,
-        b'B',
-        b'C',
-        0x02,
-        0x00,
-        bsize_le[0],
-        bsize_le[1],
-    ];
     let trailer: [u8; 8] = [
         crc32_le[0],
         crc32_le[1],
@@ -128,10 +121,6 @@ fn compress_bgzf_chunk_into(
         isize_le[2],
         isize_le[3],
     ];
-
-    out.reserve(total_block_len);
-    out.extend_from_slice(&header);
-    out.extend_from_slice(scratch);
     out.extend_from_slice(&trailer);
     Ok(())
 }
@@ -141,12 +130,11 @@ fn compress_bgzf_chunk_into(
 fn write_bgzf_chunk<W: Write>(
     chunk: &[u8],
     compressor: &mut Compress,
-    scratch: &mut Vec<u8>,
     out_buf: &mut Vec<u8>,
     writer: &mut W,
 ) -> io::Result<()> {
     out_buf.clear();
-    compress_bgzf_chunk_into(chunk, compressor, scratch, out_buf)?;
+    compress_bgzf_chunk_into(chunk, compressor, out_buf)?;
     writer.write_all(out_buf)
 }
 
@@ -203,7 +191,6 @@ mod parallel_writer {
                 let tx = out_tx.clone();
                 handles.push(std::thread::spawn(move || {
                     let mut compressor = Compress::new(level, false);
-                    let mut scratch = Vec::with_capacity(BGZF_MAX_ISIZE + 128);
                     loop {
                         let job = {
                             let guard = rx.lock().expect("bamio bgzf deflate queue poisoned");
@@ -213,12 +200,8 @@ mod parallel_writer {
                             break;
                         };
                         job.out.clear();
-                        let res = compress_bgzf_chunk_into(
-                            &job.plain,
-                            &mut compressor,
-                            &mut scratch,
-                            &mut job.out,
-                        );
+                        let res =
+                            compress_bgzf_chunk_into(&job.plain, &mut compressor, &mut job.out);
                         let msg = DeflatedBlock {
                             block_id: job.block_id,
                             plain: job.plain,
@@ -313,7 +296,7 @@ mod parallel_writer {
             let out = self
                 .free_out_bufs
                 .pop()
-                .unwrap_or_else(|| Vec::with_capacity(BGZF_MAX_BLOCK_SIZE));
+                .unwrap_or_else(|| Vec::with_capacity(BGZF_MAX_BLOCK_SIZE + 128));
             let job = DeflateJob {
                 block_id: self.next_submit_id,
                 plain,
@@ -385,7 +368,6 @@ pub struct BgzfWriter<W: Write> {
     inner: W,
     compressor: Compress,
     buf: Vec<u8>,
-    scratch: Vec<u8>,
     out_buf: Vec<u8>,
     #[cfg(not(target_arch = "wasm32"))]
     parallel: Option<parallel_writer::ParallelBgzfDeflater>,
@@ -426,8 +408,7 @@ impl<W: Write> BgzfWriter<W> {
             inner,
             compressor: Compress::new(level, false),
             buf: Vec::with_capacity(BGZF_MAX_ISIZE),
-            scratch: Vec::with_capacity(BGZF_MAX_ISIZE + 128),
-            out_buf: Vec::with_capacity(BGZF_MAX_BLOCK_SIZE),
+            out_buf: Vec::with_capacity(BGZF_MAX_BLOCK_SIZE + 128),
             #[cfg(not(target_arch = "wasm32"))]
             parallel,
         })
@@ -452,7 +433,6 @@ impl<W: Write> BgzfWriter<W> {
         write_bgzf_chunk(
             &self.buf,
             &mut self.compressor,
-            &mut self.scratch,
             &mut self.out_buf,
             &mut self.inner,
         )?;
@@ -501,7 +481,6 @@ impl<W: Write> Write for BgzfWriter<W> {
                 write_bgzf_chunk(
                     &data[..BGZF_MAX_ISIZE],
                     &mut self.compressor,
-                    &mut self.scratch,
                     &mut self.out_buf,
                     &mut self.inner,
                 )?;

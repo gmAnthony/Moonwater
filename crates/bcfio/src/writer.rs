@@ -13,6 +13,7 @@ use crate::BCF_MAGIC_V2_2;
 /// (with `MTIME=0, XFL=0, OS=255` and the 28-byte SAMv1 §4.1.2 EOF block).
 pub struct BcfWriter<W: Write> {
     bgzf: BgzfWriter<W>,
+    record_buf: Vec<u8>,
 }
 
 impl<W: Write> BcfWriter<W> {
@@ -40,7 +41,10 @@ impl<W: Write> BcfWriter<W> {
         bgzf.write_all(header_text.as_bytes())?;
         bgzf.write_all(&[0u8])?;
 
-        Ok(Self { bgzf })
+        Ok(Self {
+            bgzf,
+            record_buf: Vec::with_capacity(512),
+        })
     }
 
     /// Construct a single-threaded BCFv2.2 writer.
@@ -56,10 +60,17 @@ impl<W: Write> BcfWriter<W> {
         let l_indiv = u32::try_from(rec.indiv.len()).map_err(|_| BcfError::LimitExceeded {
             detail: "BCF individual section length exceeds u32::MAX".to_string(),
         })?;
-        self.bgzf.write_all(&l_shared.to_le_bytes())?;
-        self.bgzf.write_all(&l_indiv.to_le_bytes())?;
-        self.bgzf.write_all(&rec.shared)?;
-        self.bgzf.write_all(&rec.indiv)?;
+        self.record_buf.clear();
+        self.record_buf.reserve(
+            8usize
+                .saturating_add(rec.shared.len())
+                .saturating_add(rec.indiv.len()),
+        );
+        self.record_buf.extend_from_slice(&l_shared.to_le_bytes());
+        self.record_buf.extend_from_slice(&l_indiv.to_le_bytes());
+        self.record_buf.extend_from_slice(&rec.shared);
+        self.record_buf.extend_from_slice(&rec.indiv);
+        self.bgzf.write_all(&self.record_buf)?;
         Ok(())
     }
 
