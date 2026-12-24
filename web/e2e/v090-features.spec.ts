@@ -241,6 +241,7 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@1.0.0');
   expect(body).toContain('moonwater.rna-chimeric-fusion-candidates@1.0.0');
   expect(body).toContain('moonwater.somatic-panel-tumor-normal-qc@1.0.0');
+  expect(body).toContain('moonwater.bam-cat-and-index@0.1.0');
 });
 
 test('runs moonwater.bam-redact, moonwater.bam-filter, moonwater.mod-pileup-merge, moonwater.bam-chimeric, and moonwater.allele-concordance live in Chrome WASM', async ({ page }) => {

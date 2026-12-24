@@ -543,7 +543,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 16)
+        self.assertEqual(len(recipe_files), 17)
 
         cases = [
             (

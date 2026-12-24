@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
-import type { Catalog, CatalogSnapshot, Documents, Recipe } from '../catalog/types.ts';
+import type { Artifact, Catalog, CatalogSnapshot, Documents, Recipe } from '../catalog/types.ts';
 import { WorkbenchError } from './errors.ts';
 import { sitePolicy } from './policy.ts';
 import { buildRecipeReceipt } from './receipt.ts';
@@ -14,6 +14,7 @@ import {
   formatDurationMs,
   planBrowserRecipeWaves,
   recipeInputPresets,
+  recipeInputPresetsForPort,
   resolveRecipePipeline,
   runRecipePipeline,
   tryFormatJson,
@@ -1514,6 +1515,101 @@ describe('OPFS StageCut checkpoints and streaming disk sinks', () => {
     expect(reassembledBundle).toEqual(bundleBaseline.finalOutputBytes);
     expect(bundleStreamed.finalOutputSha256).toBe(bundleBaseline.finalOutputSha256);
     expect(bundleStreamed.inputDigests).toEqual(bundleBaseline.inputDigests);
+  });
+
+  it('plans and streams moonwater.bam-cat-and-index variadic inputs and named binary outputs (alignments + index) with per-port disk sinks', async () => {
+    const publicCatalog = loadCatalog(publicCatalogDir);
+    const bamCatRecipe = publicCatalog.documents.recipes.find(
+      (r) => r.ref.id === 'moonwater.bam-cat-and-index',
+    );
+    expect(bamCatRecipe).toBeDefined();
+    if (!bamCatRecipe) return;
+
+    const plan = resolveRecipePipeline(publicCatalog, bamCatRecipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.hasExplicitInputs).toBe(true);
+    expect(plan.hasExplicitOutputs).toBe(true);
+    expect(plan.hasVariadicInputs).toBe(true);
+    expect(plan.recipeOutputs?.map((o) => o.name)).toEqual(['alignments', 'index']);
+
+    const presets = recipeInputPresetsForPort(publicCatalog, plan.steps[0], 'alignments');
+    expect(presets.length).toBeGreaterThanOrEqual(1);
+    expect(presets[0].assets?.length).toBe(2);
+
+    const loadModule = async (artifact: Artifact) =>
+      new Uint8Array(readFileSync(join(publicCatalogDir, artifact.asset.path)));
+    const executor = createAdapterStepExecutor();
+
+    const batch1 = new Uint8Array(
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/0.1.0/dorado_batch1.bam')),
+    );
+    const batch2 = new Uint8Array(
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/0.1.0/dorado_batch2.bam')),
+    );
+    const expectedBam = new Uint8Array(
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/0.1.0/dorado_expected.bam')),
+    );
+    const expectedBai = new Uint8Array(
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-index/0.1.0/dorado_unaligned.bam.bai')),
+    );
+
+    const inMem = await runRecipePipeline(
+      plan.steps,
+      { alignments: [new Blob([batch1]), new Blob([batch2])] },
+      {
+        loadModule,
+        executeStep: executor,
+        recipeRef: plan.recipeRef,
+        recipeOutputs: bamCatRecipe.outputs,
+        chunkBytes: 128,
+      },
+    );
+
+    expect(inMem.phase).toBe('completed');
+    expect(inMem.namedOutputs?.alignments?.bytes).toEqual(expectedBam);
+    expect(inMem.namedOutputs?.index?.bytes).toEqual(expectedBai);
+    expect(inMem.inputDigests?.alignments).toBeDefined();
+
+    // Multi-sink streaming mode: both outputs stream straight to per-port callbacks without buffering bytes in RAM.
+    const sinkChunks: Record<string, Uint8Array[]> = { alignments: [], index: [] };
+    const streamed = await runRecipePipeline(
+      plan.steps,
+      { alignments: [new Blob([batch1]), new Blob([batch2])] },
+      {
+        loadModule,
+        executeStep: executor,
+        recipeRef: plan.recipeRef,
+        recipeOutputs: bamCatRecipe.outputs,
+        outputSinkNames: ['alignments', 'index'],
+        chunkBytes: 64,
+        onNamedOutputChunk: async (port, chunk) => {
+          sinkChunks[port].push(chunk.slice());
+        },
+      },
+    );
+
+    const concat = (parts: Uint8Array[]) => {
+      const out = new Uint8Array(parts.reduce((s, c) => s + c.byteLength, 0));
+      let off = 0;
+      for (const c of parts) {
+        out.set(c, off);
+        off += c.byteLength;
+      }
+      return out;
+    };
+
+    expect(streamed.phase).toBe('completed');
+    expect(streamed.streamedToSink).toBe(true);
+    expect(streamed.namedOutputs?.alignments?.streamedToSink).toBe(true);
+    expect(streamed.namedOutputs?.index?.streamedToSink).toBe(true);
+    expect(streamed.namedOutputs?.alignments?.bytes).toBeUndefined();
+    expect(streamed.namedOutputs?.index?.bytes).toBeUndefined();
+    expect(concat(sinkChunks.alignments)).toEqual(expectedBam);
+    expect(concat(sinkChunks.index)).toEqual(expectedBai);
+    expect(streamed.namedOutputs?.alignments?.sha256).toBe(inMem.namedOutputs?.alignments?.sha256);
+    expect(streamed.namedOutputs?.index?.sha256).toBe(inMem.namedOutputs?.index?.sha256);
+    expect(streamed.inputDigests).toEqual(inMem.inputDigests);
   });
 });
 

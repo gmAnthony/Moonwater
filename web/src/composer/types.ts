@@ -1,4 +1,4 @@
-import type { Recipe, Ref } from '../catalog/types.ts';
+import type { Recipe, RecipeOutputBinding, Ref } from '../catalog/types.ts';
 
 export type FormatId =
   | 'fasta'
@@ -97,6 +97,7 @@ export type ComposerGraph = {
   inputs: ComposerInputNode[];
   steps: ComposerStepNode[];
   edges: ComposerEdge[];
+  outputs?: RecipeOutputBinding[];
 };
 
 export type ComposerSelection =

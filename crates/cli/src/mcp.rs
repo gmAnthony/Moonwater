@@ -93,6 +93,10 @@ struct EmbeddedRecipe {
 
 const EMBEDDED_RECIPES: &[EmbeddedRecipe] = &[
     EmbeddedRecipe {
+        slug: "bam-cat-and-index",
+        json: include_str!("../../../recipes/bam-cat-and-index.json"),
+    },
+    EmbeddedRecipe {
         slug: "bed-merge-and-stats",
         json: include_str!("../../../recipes/bed-merge-and-stats.json"),
     },
@@ -1237,7 +1241,7 @@ fn handle_resources_list() -> Result<String, (i64, String)> {
     resources.push(make_resource_entry(
         "moonwater://catalog/recipes",
         "Moonwater Curated Recipe Catalog",
-        "Canonical JSON summary of all 16 embedded curated Moonwater recipes.",
+        "Canonical JSON summary of all 17 embedded curated Moonwater recipes.",
         "application/json",
     ));
 

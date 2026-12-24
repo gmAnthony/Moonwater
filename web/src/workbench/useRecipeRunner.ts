@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
-import type { Artifact, Ref } from '../catalog/types.ts';
+import type { Artifact, RecipeOutputBinding, Ref } from '../catalog/types.ts';
 import type { StreamInputSource } from './adapter.ts';
 import { type BrowserExecutionProfileOptions } from './environment.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
@@ -9,9 +9,11 @@ import {
   RecipeTimeoutError,
   createIdleRecipeState,
   createInitialStepTraces,
+  inputValueByteLength,
   isStreamInputSource,
   sourceByteLength,
   type RecipeInitialInput,
+  type RecipeInitialInputValue,
   type RecipeRunState,
   type ResolvedRecipeStep,
 } from './recipeRunner.ts';
@@ -19,7 +21,7 @@ import type { OutputWritableSink } from './useWorkbench.ts';
 
 type WorkerRecipeResponse =
   | { type: 'recipe-state'; runId: number; state: RecipeRunState }
-  | { type: 'output-chunk'; runId: number; seq: number; chunk: ArrayBuffer }
+  | { type: 'output-chunk'; runId: number; seq: number; port?: string; chunk: ArrayBuffer }
   | { type: 'recipe-done'; runId: number; state: RecipeRunState }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
 
@@ -29,6 +31,9 @@ export type UseRecipeRunnerOptions = {
   executionProfileOptions?: BrowserExecutionProfileOptions;
   chunkBytes?: number;
   outputSink?: OutputWritableSink;
+  /** Per-port disk sinks for ADR-0026 named outputs (e.g. `{ alignments, index }`). */
+  outputSinks?: Record<string, OutputWritableSink>;
+  recipeOutputs?: readonly RecipeOutputBinding[];
   enableOpfsCheckpoints?: boolean;
   resumeFromCheckpoints?: boolean;
 };
@@ -40,7 +45,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
   const abortRef = useRef<AbortController | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const activeRunMsgIdRef = useRef<number | null>(null);
-  const activeSinkRef = useRef<OutputWritableSink | null>(null);
+  const activeSinksRef = useRef<OutputWritableSink[]>([]);
 
   const stopWorker = useCallback((terminateWorker = true) => {
     abortRef.current?.abort();
@@ -53,10 +58,12 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
       workerRef.current?.terminate();
       workerRef.current = null;
     }
-    const sink = activeSinkRef.current;
-    if (sink) {
-      activeSinkRef.current = null;
-      void sink.abort().catch(() => {});
+    const sinks = activeSinksRef.current;
+    if (sinks.length > 0) {
+      activeSinksRef.current = [];
+      for (const sink of sinks) {
+        void sink.abort().catch(() => {});
+      }
     }
   }, []);
 
@@ -95,20 +102,25 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
       abortRef.current = abort;
 
       const outputSink = options?.outputSink;
-      activeSinkRef.current = outputSink ?? null;
-      let sinkHandled = false;
-      const abortThisSink = async (reason?: unknown) => {
-        if (!outputSink || sinkHandled) return;
-        sinkHandled = true;
-        if (activeSinkRef.current === outputSink) {
-          activeSinkRef.current = null;
+      const outputSinks = options?.outputSinks;
+      const allSinks: OutputWritableSink[] = [
+        ...(outputSink ? [outputSink] : []),
+        ...(outputSinks ? Object.values(outputSinks) : []),
+      ];
+      activeSinksRef.current = allSinks;
+      let sinksHandled = false;
+      const abortAllSinks = async (reason?: unknown) => {
+        if (allSinks.length === 0 || sinksHandled) return;
+        sinksHandled = true;
+        if (activeSinksRef.current === allSinks) {
+          activeSinksRef.current = [];
         }
-        await outputSink.abort(reason).catch(() => {});
+        await Promise.all(allSinks.map((sink) => sink.abort(reason).catch(() => {})));
       };
 
       const traces = createInitialStepTraces(steps);
       if (steps.length === 0) {
-        await abortThisSink(new Error('Recipe defines no steps.'));
+        await abortAllSinks(new Error('Recipe defines no steps.'));
         setState({
           phase: 'failed',
           summary: 'Recipe defines no steps. Execution was not started.',
@@ -121,7 +133,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
 
       const isMulti = !isStreamInputSource(input);
       const totalInitialBytes = isMulti
-        ? Object.values(input).reduce((sum, src) => sum + sourceByteLength(src), 0)
+        ? Object.values(input).reduce((sum, src) => sum + inputValueByteLength(src), 0)
         : sourceByteLength(input);
 
       const uniqueArtifacts = new Map<string, Artifact>();
@@ -132,10 +144,11 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
         uniqueArtifacts.set(step.artifact.id, step.artifact);
       }
 
+      const sinkLabels = allSinks.map((sink) => sink.filename).join(', ');
       setState({
         phase: 'preparing',
-        summary: outputSink
-          ? `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'} to stream to ${outputSink.filename}.`
+        summary: allSinks.length > 0
+          ? `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'} to stream to ${sinkLabels}.`
           : `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'}.`,
         steps: traces,
         streamingStepIds: [],
@@ -150,7 +163,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
           }),
         );
         if (runSeq.current !== runId || abort.signal.aborted) {
-          await abortThisSink(new Error('Canceled.'));
+          await abortAllSinks(new Error('Canceled.'));
           return;
         }
 
@@ -169,32 +182,35 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
           transfers.push(owned.buffer);
         }
 
+        const cloneSource = (src: StreamInputSource): StreamInputSource => {
+          if (src instanceof Uint8Array) {
+            const owned = src.slice();
+            transfers.push(owned.buffer);
+            return owned;
+          }
+          return src;
+        };
+
         let initialInputPayload: RecipeInitialInput;
         if (isMulti) {
-          const clonedMap: Record<string, StreamInputSource> = {};
+          const clonedMap: Record<string, RecipeInitialInputValue> = {};
           for (const [portName, src] of Object.entries(input)) {
-            if (src instanceof Uint8Array) {
-              const owned = src.slice();
-              clonedMap[portName] = owned;
-              transfers.push(owned.buffer);
+            if (Array.isArray(src)) {
+              clonedMap[portName] = src.map((item) => cloneSource(item));
             } else {
-              clonedMap[portName] = src;
+              clonedMap[portName] = cloneSource(src as StreamInputSource);
             }
           }
           initialInputPayload = clonedMap;
-        } else if (input instanceof Uint8Array) {
-          const owned = input.slice();
-          initialInputPayload = owned;
-          transfers.push(owned.buffer);
         } else {
-          initialInputPayload = input;
+          initialInputPayload = cloneSource(input);
         }
 
         const msgId = ++msgSeq.current;
         activeRunMsgIdRef.current = msgId;
         const timeoutMs = capTimeout(options?.timeoutMs);
 
-        let writeChain = Promise.resolve();
+        const writeChains = new Map<string, Promise<void>>();
         let sinkWriteError: Error | null = null;
 
         const finalState = await new Promise<RecipeRunState>((resolve, reject) => {
@@ -229,12 +245,15 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
             const msg = event.data;
             if (msg.runId !== msgId) return;
             if (msg.type === 'output-chunk') {
-              if (!outputSink) return;
+              const targetSink = msg.port ? outputSinks?.[msg.port] : outputSink;
+              if (!targetSink) return;
+              const chainKey = msg.port ?? '__default__';
               const chunkCopy = new Uint8Array(msg.chunk);
-              writeChain = writeChain.then(async () => {
-                if (sinkWriteError || sinkHandled || runSeq.current !== runId) return;
+              const prevChain = writeChains.get(chainKey) ?? Promise.resolve();
+              const nextChain = prevChain.then(async () => {
+                if (sinkWriteError || sinksHandled || runSeq.current !== runId) return;
                 try {
-                  await outputSink.write(chunkCopy);
+                  await targetSink.write(chunkCopy);
                   armTimeout();
                   if (runSeq.current === runId) {
                     worker.postMessage({ type: 'output-chunk-ack', runId: msgId, seq: msg.seq });
@@ -247,11 +266,12 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
                       type: 'output-chunk-error',
                       runId: msgId,
                       seq: msg.seq,
-                      message: `Failed to write streamed output to "${outputSink.filename}": ${errorObj.message}`,
+                      message: `Failed to write streamed output to "${targetSink.filename}": ${errorObj.message}`,
                     });
                   }
                 }
               });
+              writeChains.set(chainKey, nextChain);
               return;
             }
             if (msg.type === 'recipe-state') {
@@ -290,11 +310,13 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
           worker.addEventListener('message', onMessage);
           worker.addEventListener('error', onError);
 
+          const outputSinkNames = outputSinks ? Object.keys(outputSinks) : undefined;
           worker.postMessage(
             {
               type: 'run-recipe',
               runId: msgId,
               steps,
+              ...(options?.recipeOutputs ? { recipeOutputs: options.recipeOutputs } : {}),
               initialInput: initialInputPayload,
               modulesByArtifactId,
               recipeRef,
@@ -303,6 +325,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
               executionProfileOptions: options?.executionProfileOptions,
               chunkBytes: options?.chunkBytes,
               ...(outputSink ? { streamToSink: true } : {}),
+              ...(outputSinkNames && outputSinkNames.length > 0 ? { outputSinkNames } : {}),
               ...(options?.enableOpfsCheckpoints ? { enableOpfsCheckpoints: true } : {}),
               ...(options?.resumeFromCheckpoints !== undefined
                 ? { resumeFromCheckpoints: options.resumeFromCheckpoints }
@@ -312,27 +335,29 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
           );
         });
 
-        await writeChain;
+        await Promise.all(writeChains.values());
         if (sinkWriteError) {
           throw sinkWriteError;
         }
-        if (outputSink) {
+        if (allSinks.length > 0) {
           if (finalState.phase === 'completed') {
             try {
-              await outputSink.close();
-              sinkHandled = true;
-              if (activeSinkRef.current === outputSink) {
-                activeSinkRef.current = null;
+              for (const sink of allSinks) {
+                await sink.close();
+              }
+              sinksHandled = true;
+              if (activeSinksRef.current === allSinks) {
+                activeSinksRef.current = [];
               }
             } catch (closeErr) {
-              await abortThisSink(closeErr);
+              await abortAllSinks(closeErr);
               throw new WorkbenchError(
                 'preparation',
-                `Failed to finalize streamed output "${outputSink.filename}": ${closeErr instanceof Error ? closeErr.message : String(closeErr)}`,
+                `Failed to finalize streamed output (${sinkLabels}): ${closeErr instanceof Error ? closeErr.message : String(closeErr)}`,
               );
             }
           } else {
-            await abortThisSink(new Error(finalState.summary));
+            await abortAllSinks(new Error(finalState.summary));
           }
         }
 
@@ -340,7 +365,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
           setState(finalState);
         }
       } catch (error) {
-        await abortThisSink(error);
+        await abortAllSinks(error);
         if (runSeq.current !== runId) return;
         if (error instanceof DOMException && error.name === 'AbortError') {
           setState((previous) => ({
