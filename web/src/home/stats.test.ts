@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Catalog } from '../catalog/types.ts';
-import { domainLabel, formatKiB, homeStats } from './stats.ts';
+import { domainLabel, formatKiB, groupByDomain, homeStats } from './stats.ts';
 
 /** Only the fields homeStats reads; the rest of the catalog shape is irrelevant here. */
 function fixture(): Catalog {
@@ -50,8 +50,8 @@ describe('homeStats', () => {
       minBytes: 52_000,
       maxBytes: 300_000,
       sizes: [
-        { id: 'a', bytes: 52_000 },
-        { id: 'b', bytes: 300_000 },
+        { id: 'a', domain: 'alignments', bytes: 52_000 },
+        { id: 'b', domain: 'io', bytes: 300_000 },
       ],
     });
   });
@@ -82,5 +82,19 @@ describe('formatting helpers', () => {
   it('formats binary kibibytes', () => {
     expect(formatKiB(48_080)).toBe('47 KiB');
     expect(formatKiB(384_379)).toBe('375 KiB');
+  });
+});
+
+describe('groupByDomain', () => {
+  it('groups tools by domain, ordered by median size', () => {
+    const groups = groupByDomain([
+      { id: 'big', domain: 'alignments', bytes: 300 * 1024 },
+      { id: 'small', domain: 'sequence', bytes: 50 * 1024 },
+      { id: 'mid', domain: 'alignments', bytes: 100 * 1024 },
+    ]);
+    expect(groups.map((group) => [group.label, group.tools.length, group.medianKiB])).toEqual([
+      ['Sequence', 1, 50],
+      ['Alignments', 2, 200],
+    ]);
   });
 });

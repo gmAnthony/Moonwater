@@ -29,7 +29,7 @@ import {
   type EvidenceLink,
   type Timing,
 } from '../home/content.ts';
-import { homeStats, type HomeStats } from '../home/stats.ts';
+import { groupByDomain, homeStats, type HomeStats } from '../home/stats.ts';
 import { WaterBackground } from '../home/water.tsx';
 import { GITHUB_RELEASES_URL, NPM_WASM_URL, PYPI_MOONWATER_URL, WORKFLOW_MODULES_URL, githubBlobUrl } from '../lib/links.ts';
 import { cn } from '../lib/utils.ts';
@@ -233,22 +233,27 @@ function MeasuredSection({ stats }: { stats: HomeStats }) {
           </div>
           <figcaption className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t pt-3 text-xs leading-5 text-muted-foreground">
             <span>
-              <span className="font-medium text-foreground">Fig. 1</span> Size of each of the {modules.count} browser modules in snapshot {stats.snapshotId}, one per tool, sorted. Every module is
-              checked against its published SHA-256 before it runs.
+              <span className="font-medium text-foreground">Fig. 1</span> Browser module size per tool in snapshot {stats.snapshotId}, one tick per tool, grouped by domain.
+              Tools for binary formats (BAM, BCF) sit to the right of text-format tools. Every module is checked against its published SHA-256 before it runs.
             </span>
             <Collapsible>
               <CollapsibleTrigger className="group inline-flex items-center gap-1 text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground">
                 Data <ChevronDown aria-hidden="true" className="size-3 transition-transform group-data-[state=open]:rotate-180" />
               </CollapsibleTrigger>
               <CollapsibleContent className="mt-3 w-full">
-                <ul className="mw-num grid grid-cols-2 gap-x-6 gap-y-0.5 text-[0.6875rem] sm:grid-cols-3">
-                  {modules.sizes.map((size) => (
-                    <li key={size.id} className="flex justify-between gap-2">
-                      <span>{size.id}</span>
-                      <span className="text-foreground">{Math.round(size.bytes / 1024)}</span>
-                    </li>
+                <dl className="mw-num grid gap-x-8 gap-y-3 text-[0.6875rem] sm:grid-cols-2 lg:grid-cols-3">
+                  {groupByDomain(modules.sizes).map((group) => (
+                    <div key={group.domain}>
+                      <dt className="font-sans text-xs font-medium text-foreground">{group.label}</dt>
+                      {group.tools.map((tool) => (
+                        <dd key={tool.id} className="flex justify-between gap-2">
+                          <span>{tool.id}</span>
+                          <span className="text-foreground">{Math.round(tool.bytes / 1024)} KiB</span>
+                        </dd>
+                      ))}
+                    </div>
                   ))}
-                </ul>
+                </dl>
               </CollapsibleContent>
             </Collapsible>
           </figcaption>

@@ -1,7 +1,7 @@
 import type { Catalog } from '../catalog/types.ts';
 
 /** One browser module per tool: the largest artifact if a tool ships several versions. */
-export type ModuleSize = { id: string; bytes: number };
+export type ModuleSize = { id: string; domain: string; bytes: number };
 
 export type HomeStats = {
   snapshotId: string;
@@ -37,12 +37,14 @@ export function homeStats(catalog: Catalog): HomeStats {
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 
   const browser = catalog.snapshot.artifacts.filter((artifact) => artifact.target === 'wasm32-browser');
-  const perTool = new Map<string, number>();
+  const toolDomain = new Map(catalog.snapshot.tools.map((tool) => [tool.ref.id, tool.domain]));
+  const perTool = new Map<string, ModuleSize>();
   for (const artifact of browser) {
     const id = artifact.subject.id.replace(/^moonwater\./, '');
-    perTool.set(id, Math.max(perTool.get(id) ?? 0, artifact.asset.bytes));
+    const bytes = Math.max(perTool.get(id)?.bytes ?? 0, artifact.asset.bytes);
+    perTool.set(id, { id, domain: toolDomain.get(artifact.subject.id) ?? 'other', bytes });
   }
-  const moduleSizes = [...perTool.entries()].map(([id, bytes]) => ({ id, bytes })).sort((a, b) => a.bytes - b.bytes || a.id.localeCompare(b.id));
+  const moduleSizes = [...perTool.values()].sort((a, b) => a.bytes - b.bytes || a.id.localeCompare(b.id));
   const browserModules = browser.length
     ? { count: perTool.size, minBytes: moduleSizes[0].bytes, maxBytes: moduleSizes[moduleSizes.length - 1].bytes, sizes: moduleSizes }
     : undefined;
@@ -63,4 +65,21 @@ export function homeStats(catalog: Catalog): HomeStats {
 /** Binary kibibytes, rounded to whole KiB, matching how artifact sizes are shown elsewhere. */
 export function formatKiB(bytes: number): string {
   return `${Math.round(bytes / 1024).toLocaleString('en-US')} KiB`;
+}
+
+export type DomainGroup = { domain: string; label: string; tools: ModuleSize[]; medianKiB: number };
+
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** Tools grouped by domain, domains ordered by their median module size. */
+export function groupByDomain(sizes: ModuleSize[]): DomainGroup[] {
+  const groups = new Map<string, ModuleSize[]>();
+  for (const size of sizes) groups.set(size.domain, [...(groups.get(size.domain) ?? []), size]);
+  return [...groups.entries()]
+    .map(([domain, tools]) => ({ domain, label: domainLabel(domain), tools, medianKiB: median(tools.map((tool) => tool.bytes / 1024)) }))
+    .sort((a, b) => a.medianKiB - b.medianKiB || a.label.localeCompare(b.label));
 }

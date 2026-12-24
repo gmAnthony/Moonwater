@@ -1,77 +1,93 @@
 import { useId, useState } from 'react';
-import type { ModuleSize } from './stats.ts';
+import { groupByDomain, median, type ModuleSize } from './stats.ts';
 
 const W = 720;
-const H = 196;
-const LEFT = 58;
-const RIGHT = 4;
-const TOP = 26;
-const BOTTOM = 20;
+const LABEL_W = 92;
+const SUMMARY_W = 132;
+const ROW_H = 26;
+const TOP = 30;
+const AXIS_H = 22;
+const TICK_H = 12;
 
-/** Column chart of every browser module's size, smallest first, straight from the sealed snapshot. */
+const kibOf = (bytes: number) => bytes / 1024;
+
+/**
+ * Strip plot: one row per domain, one tick per tool on a shared KiB axis. It
+ * shows the spread and where each family sits; hovering a tick names the tool.
+ */
 export function ModuleSizeChart({ sizes }: { sizes: ModuleSize[] }) {
   const id = useId();
-  const [hover, setHover] = useState<number | null>(null);
-  const kib = sizes.map((size) => size.bytes / 1024);
-  const max = Math.max(100, Math.ceil(Math.max(...kib) / 100) * 100);
+  const [hover, setHover] = useState<string | null>(null);
+  const groups = groupByDomain(sizes);
+  const all = sizes.map((size) => kibOf(size.bytes));
+  const max = Math.max(100, Math.ceil(Math.max(...all) / 100) * 100);
+  const overall = median(all);
+  const plotL = LABEL_W;
+  const plotR = W - SUMMARY_W;
+  const x = (kib: number) => plotL + (kib / max) * (plotR - plotL);
+  const plotBottom = TOP + groups.length * ROW_H;
+  const H = plotBottom + AXIS_H;
   const ticks = Array.from({ length: max / 100 + 1 }, (_, i) => i * 100);
-  const plotW = W - LEFT - RIGHT;
-  const plotH = H - TOP - BOTTOM;
-  const band = plotW / sizes.length;
-  const barW = Math.max(2, Math.min(12, band - 4));
-  const y = (value: number) => TOP + plotH - (value / max) * plotH;
+  const hovered = hover ? sizes.find((size) => size.id === hover) : undefined;
+  const hoveredX = hovered ? x(kibOf(hovered.bytes)) : 0;
 
   return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      role="img"
-      aria-labelledby={`${id}-t`}
-      className="mw-chart mw-svg h-auto w-full"
-      data-hover={hover === null ? 'false' : 'true'}
-      onMouseLeave={() => setHover(null)}
-    >
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-labelledby={`${id}-t`} className="mw-chart mw-svg h-auto w-full" onMouseLeave={() => setHover(null)}>
       <title id={`${id}-t`}>
-        {`Browser module size for each of ${sizes.length} tools, from ${Math.round(kib[0])} KiB (${sizes[0].id}) to ${Math.round(kib[kib.length - 1])} KiB (${sizes[sizes.length - 1].id}).`}
+        {`Browser module size of ${sizes.length} tools grouped by domain. Median ${Math.round(overall)} KiB, range ${Math.round(Math.min(...all))} to ${Math.round(Math.max(...all))} KiB.`}
       </title>
+
       {ticks.map((tick) => (
         <g key={tick}>
-          <line x1={LEFT} x2={W - RIGHT} y1={y(tick)} y2={y(tick)} className={tick === 0 ? 'mw-axis' : 'mw-grid'} />
-          <text x={LEFT - 8} y={y(tick) + 3.5} textAnchor="end">
+          <line x1={x(tick)} x2={x(tick)} y1={TOP - 4} y2={plotBottom} className="mw-grid" />
+          <text x={x(tick)} y={plotBottom + 15} textAnchor="middle">
             {tick === max ? `${tick} KiB` : tick}
           </text>
         </g>
       ))}
-      {sizes.map((size, i) => {
-        const cx = LEFT + band * i + band / 2;
-        const top = y(kib[i]);
+
+      <line x1={x(overall)} x2={x(overall)} y1={TOP - 8} y2={plotBottom} className="mw-median" />
+      <text x={x(overall)} y={TOP - 13} textAnchor="middle">{`median ${Math.round(overall)}`}</text>
+      <text x={plotR + 16} y={TOP - 13} className="mw-chart-head">tools · range (KiB)</text>
+
+      {groups.map((group, row) => {
+        const cy = TOP + row * ROW_H + ROW_H / 2;
+        const kibs = group.tools.map((tool) => kibOf(tool.bytes));
+        const lo = Math.min(...kibs);
+        const hi = Math.max(...kibs);
         return (
-          <g key={size.id}>
-            <rect x={cx - barW / 2} y={top} width={barW} height={y(0) - top} rx={1} className={i === hover ? 'mw-bar mw-bar-hover' : 'mw-bar'} />
-            <rect
-              x={LEFT + band * i}
-              y={TOP}
-              width={band}
-              height={plotH}
-              fill="transparent"
-              onMouseEnter={() => setHover(i)}
-              aria-hidden="true"
-            />
+          <g key={group.domain}>
+            <line x1={0} x2={W} y1={cy + ROW_H / 2} y2={cy + ROW_H / 2} className="mw-row-rule" />
+            <text x={0} y={cy + 3.5} className="mw-chart-value">{group.label}</text>
+            {group.tools.length > 1 ? <line x1={x(lo)} x2={x(hi)} y1={cy} y2={cy} className="mw-span" /> : null}
+            {group.tools.map((tool) => {
+              const tx = x(kibOf(tool.bytes));
+              return (
+                <g key={tool.id} onMouseEnter={() => setHover(tool.id)}>
+                  <rect x={tx - 4} y={cy - ROW_H / 2} width={8} height={ROW_H} fill="transparent" />
+                  <line x1={tx} x2={tx} y1={cy - TICK_H / 2} y2={cy + TICK_H / 2} className={hover === tool.id ? 'mw-tick mw-tick-hover' : 'mw-tick'} />
+                </g>
+              );
+            })}
+            <text x={plotR + 16} y={cy + 3.5}>
+              <tspan className="mw-chart-value">{group.tools.length}</tspan>
+              {`  ${Math.round(lo)}${group.tools.length > 1 ? `–${Math.round(hi)}` : ''}`}
+            </text>
           </g>
         );
       })}
-      {hover === null ? (
-        <text x={W - RIGHT} y={y(kib[kib.length - 1]) - 8} textAnchor="end" className="mw-chart-value" pointerEvents="none">
-          {`${Math.round(kib[kib.length - 1])} KiB`}
+
+      {hovered ? (
+        <text
+          x={hoveredX}
+          y={TOP + groups.findIndex((group) => group.domain === hovered.domain) * ROW_H + 1}
+          textAnchor={hoveredX > plotR - 70 ? 'end' : hoveredX < plotL + 70 ? 'start' : 'middle'}
+          className="mw-chart-value mw-halo"
+          pointerEvents="none"
+        >
+          {`${hovered.id} · ${Math.round(kibOf(hovered.bytes))} KiB`}
         </text>
-      ) : (
-        <text x={LEFT} y={10} className="mw-chart-value" pointerEvents="none">
-          {`${sizes[hover].id} · ${Math.round(kib[hover])} KiB`}
-        </text>
-      )}
-      <text x={LEFT} y={H - 4}>{`${sizes[0].id} · ${Math.round(kib[0])} KiB`}</text>
-      <text x={W - RIGHT} y={H - 4} textAnchor="end">
-        {sizes[sizes.length - 1].id}
-      </text>
+      ) : null}
     </svg>
   );
 }
