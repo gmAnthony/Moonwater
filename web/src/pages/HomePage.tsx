@@ -33,6 +33,7 @@ import {
   type Timing,
 } from '../home/content.ts';
 import { groupByDomain, homeStats, type HomeStats } from '../home/stats.ts';
+import { Reveal } from '../home/reveal.tsx';
 import { WaterBackground } from '../home/water.tsx';
 import { GITHUB_RELEASES_URL, NPM_WASM_URL, PYPI_MOONWATER_URL, WORKFLOW_MODULES_URL, githubBlobUrl } from '../lib/links.ts';
 import { cn } from '../lib/utils.ts';
@@ -178,14 +179,16 @@ function WhyChapter({ perf, stats }: { perf: PerfStats | undefined; stats: HomeS
       lede="Most pipelines are built for clusters: tens of gigabytes of memory, a scheduler, and somewhere to send the data. Many clinics, hospitals and research groups have none of that, and sending patient data off-site is often not an option. Moonwater is a library of building blocks for pipelines that need none of it, which is why speed and memory are requirements, not features."
       bridge={{ text: 'How does a genomics tool get by on a few megabytes?', to: 'how' }}
     >
-      <dl className="grid gap-8 sm:grid-cols-3 sm:gap-10">
-        {figures.map((figure) => (
-          <div key={figure.label} className="flex flex-col-reverse justify-end gap-2 border-t pt-4">
-            <dt className="max-w-[16rem] text-sm leading-6 text-muted-foreground">{figure.label}</dt>
-            <dd className="mw-num text-4xl font-medium tracking-tight sm:text-5xl">{figure.value}</dd>
-          </div>
-        ))}
-      </dl>
+      <Reveal>
+        <dl className="mw-stagger grid gap-8 sm:grid-cols-3 sm:gap-10">
+          {figures.map((figure) => (
+            <div key={figure.label} className="flex flex-col-reverse justify-end gap-2 border-t pt-4">
+              <dt className="max-w-[16rem] text-sm leading-6 text-muted-foreground">{figure.label}</dt>
+              <dd className="mw-num text-4xl font-medium tracking-tight sm:text-5xl">{figure.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Reveal>
     </Chapter>
   );
 }
@@ -220,7 +223,9 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
         <figure className="space-y-4">
           <div className="overflow-x-auto">
             <div className="min-w-[36rem]">
-              <MemoryScatter points={perf.memory} />
+              <Reveal>
+                <MemoryScatter points={perf.memory} />
+              </Reveal>
             </div>
           </div>
           <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
@@ -248,26 +253,28 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
 function DesignTable() {
   return (
     <div className="space-y-3">
-      <Table className="mw-table min-w-[44rem]">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Technique</TableHead>
-            <TableHead>Effect</TableHead>
-            <TableHead>Budget</TableHead>
-            <TableHead className="text-right">Decision</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {DESIGN_ROWS.map((row) => (
-            <TableRow key={row.name}>
-              <TableCell className="font-medium whitespace-nowrap">{row.name}</TableCell>
-              <TableCell className="whitespace-normal text-muted-foreground">{row.effect}</TableCell>
-              <TableCell className="mw-num text-xs whitespace-normal">{row.budget}</TableCell>
-              <TableCell className="text-right whitespace-nowrap"><TextLink link={row.evidence} className="mw-num text-xs" /></TableCell>
+      <Reveal>
+        <Table className="mw-table min-w-[44rem]">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Technique</TableHead>
+              <TableHead>Effect</TableHead>
+              <TableHead>Budget</TableHead>
+              <TableHead className="text-right">Decision</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {DESIGN_ROWS.map((row) => (
+              <TableRow key={row.name}>
+                <TableCell className="font-medium whitespace-nowrap">{row.name}</TableCell>
+                <TableCell className="whitespace-normal text-muted-foreground">{row.effect}</TableCell>
+                <TableCell className="mw-num text-xs whitespace-normal">{row.budget}</TableCell>
+                <TableCell className="text-right whitespace-nowrap"><TextLink link={row.evidence} className="mw-num text-xs" /></TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Reveal>
       <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
         Budgets are design constants from the decision records, not measurements. Sorting and whole-file comparisons must hold data; those tools declare it
         and stop with a structured error at a declared limit instead of degrading quietly.
@@ -290,7 +297,9 @@ function WhereChapter({ stats, perf }: { stats: HomeStats; perf: PerfStats | und
         <figure className="space-y-4">
           <div className="overflow-x-auto">
             <div className="min-w-[36rem]">
-              <SpeedStrip ratios={perf.speed} medianRatio={perf.medianRatio} />
+              <Reveal>
+                <SpeedStrip ratios={perf.speed} medianRatio={perf.medianRatio} />
+              </Reveal>
             </div>
           </div>
           <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
@@ -305,7 +314,9 @@ function WhereChapter({ stats, perf }: { stats: HomeStats; perf: PerfStats | und
         <figure className="space-y-4">
           <div className="overflow-x-auto">
             <div className="min-w-[36rem]">
-              <ModuleSizeChart sizes={modules.sizes} />
+              <Reveal>
+                <ModuleSizeChart sizes={modules.sizes} />
+              </Reveal>
             </div>
           </div>
           <figcaption className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 text-xs leading-5 text-muted-foreground">
@@ -370,33 +381,35 @@ function FinePrint() {
           Median wall time in ms, ± IQR; lower is better and the faster of each pair is bold. samtools and bcftools win single-threaded.
           Moonwater’s ordered parallelism wins VCF↔BCF at four threads.
         </p>
-        <Table className="mw-table min-w-[30rem]">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Task</TableHead>
-              <TableHead className="text-right">Moonwater<br />1 thread</TableHead>
-              <TableHead className="text-right">htslib<br />1 thread</TableHead>
-              <TableHead className="text-right">Moonwater<br />4 threads</TableHead>
-              <TableHead className="text-right">htslib<br />4 threads</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {COMPARISON_ROWS.map((row: ComparisonRow) => (
-              <TableRow key={row.task}>
-                <TableCell>
-                  <span className="font-medium">{row.task}</span>
-                  <span className="block text-[0.6875rem] text-muted-foreground">
-                    {row.reference} · {row.inputMB} MB
-                  </span>
-                </TableCell>
-                <TimingCell timing={row.moonwater1} faster={ms(row.moonwater1) < ms(row.reference1)} />
-                <TimingCell timing={row.reference1} faster={ms(row.reference1) <= ms(row.moonwater1)} />
-                <TimingCell timing={row.moonwater4} faster={ms(row.moonwater4) < ms(row.reference4)} />
-                <TimingCell timing={row.reference4} faster={ms(row.reference4) <= ms(row.moonwater4)} />
+        <Reveal>
+          <Table className="mw-table min-w-[30rem]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Task</TableHead>
+                <TableHead className="text-right">Moonwater<br />1 thread</TableHead>
+                <TableHead className="text-right">htslib<br />1 thread</TableHead>
+                <TableHead className="text-right">Moonwater<br />4 threads</TableHead>
+                <TableHead className="text-right">htslib<br />4 threads</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {COMPARISON_ROWS.map((row: ComparisonRow) => (
+                <TableRow key={row.task}>
+                  <TableCell>
+                    <span className="font-medium">{row.task}</span>
+                    <span className="block text-[0.6875rem] text-muted-foreground">
+                      {row.reference} · {row.inputMB} MB
+                    </span>
+                  </TableCell>
+                  <TimingCell timing={row.moonwater1} faster={ms(row.moonwater1) < ms(row.reference1)} />
+                  <TimingCell timing={row.reference1} faster={ms(row.reference1) <= ms(row.moonwater1)} />
+                  <TimingCell timing={row.moonwater4} faster={ms(row.moonwater4) < ms(row.reference4)} />
+                  <TimingCell timing={row.reference4} faster={ms(row.reference4) <= ms(row.moonwater4)} />
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Reveal>
         <p className="text-xs leading-5 text-muted-foreground">
           {BENCHMARK_IS_PROVISIONAL ? (
             <>
@@ -416,36 +429,38 @@ function FinePrint() {
           <InlineCode>fastq-qc-bundle</InlineCode> on a {COMPILED_INPUT_MB} MB FASTQ. All three runs produced output with the same SHA-256 (
           <span className="mw-num">{COMPILED_OUTPUT_SHA}…</span>).
         </p>
-        <Table className="mw-table">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Program</TableHead>
-              <TableHead className="w-[40%]">Size</TableHead>
-              <TableHead className="text-right">Run, ms</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {COMPILED_ROWS.map((row) => {
-              const kib = Number(row.artifactKiB);
-              return (
-                <TableRow key={row.mode}>
-                  <TableCell>
-                    <span className="font-medium">{row.mode}</span>
-                    <span className="mw-num block text-[0.6875rem] text-muted-foreground">{row.note}</span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="mw-num block text-xs">{Math.round(kib).toLocaleString('en-US')} KiB</span>
-                    <span aria-hidden="true" className="mw-hbar mt-1.5 block" style={{ width: `${Math.max(1.5, (kib / fullCliKiB) * 100)}%` }} />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <span className="mw-num">{row.medianMs}</span>
-                    <span className="mw-num block text-[0.6875rem] text-muted-foreground">±{row.iqrMs}</span>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+        <Reveal>
+          <Table className="mw-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Program</TableHead>
+                <TableHead className="w-[40%]">Size</TableHead>
+                <TableHead className="text-right">Run, ms</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {COMPILED_ROWS.map((row) => {
+                const kib = Number(row.artifactKiB);
+                return (
+                  <TableRow key={row.mode}>
+                    <TableCell>
+                      <span className="font-medium">{row.mode}</span>
+                      <span className="mw-num block text-[0.6875rem] text-muted-foreground">{row.note}</span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="mw-num block text-xs">{Math.round(kib).toLocaleString('en-US')} KiB</span>
+                      <span aria-hidden="true" className="mw-hbar mt-1.5 block" style={{ width: `${Math.max(1.5, (kib / fullCliKiB) * 100)}%` }} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <span className="mw-num">{row.medianMs}</span>
+                      <span className="mw-num block text-[0.6875rem] text-muted-foreground">±{row.iqrMs}</span>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Reveal>
         <p className="text-xs leading-5 text-muted-foreground">
           Compiling is not automatically faster: on the {QUICK_COMPILED.inputMB} MB <TextLink link={{ label: 'quick preset', href: githubBlobUrl(QUICK_BENCHMARK_RECORD_PATH) }} /> the
           native program took {QUICK_COMPILED.native.medianMs} ms against {QUICK_COMPILED.unfused.medianMs} ms. Compile time is excluded.
@@ -501,26 +516,28 @@ function TrustChapter({ stats }: { stats: HomeStats }) {
       lede="Threads, chunk sizes and runtimes are execution settings, kept apart from scientific ones. None of them may change the output, and each of these is checked."
       bridge={{ text: 'Ready to build with it?', to: 'start' }}
     >
-      <Table className="mw-table min-w-[38rem]">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Run with</TableHead>
-            <TableHead>Compared with</TableHead>
-            <TableHead>Result</TableHead>
-            <TableHead className="text-right">Record</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {INVARIANCE_ROWS.map((row) => (
-            <TableRow key={row.variation}>
-              <TableCell className="font-medium whitespace-normal">{row.variation}</TableCell>
-              <TableCell className="whitespace-normal text-muted-foreground"><Prose text={row.baseline} /></TableCell>
-              <TableCell className="whitespace-normal">{row.result}</TableCell>
-              <TableCell className="text-right whitespace-nowrap"><TextLink link={row.evidence} className="mw-num text-xs" /></TableCell>
+      <Reveal>
+        <Table className="mw-table min-w-[38rem]">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Run with</TableHead>
+              <TableHead>Compared with</TableHead>
+              <TableHead>Result</TableHead>
+              <TableHead className="text-right">Record</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {INVARIANCE_ROWS.map((row) => (
+              <TableRow key={row.variation}>
+                <TableCell className="font-medium whitespace-normal">{row.variation}</TableCell>
+                <TableCell className="whitespace-normal text-muted-foreground"><Prose text={row.baseline} /></TableCell>
+                <TableCell className="whitespace-normal">{row.result}</TableCell>
+                <TableCell className="text-right whitespace-nowrap"><TextLink link={row.evidence} className="mw-num text-xs" /></TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Reveal>
 
       <div className="grid gap-12 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-14">
         <dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2">

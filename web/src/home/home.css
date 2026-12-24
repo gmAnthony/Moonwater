@@ -339,3 +339,98 @@
     transition: none;
   }
 }
+
+/*
+ * Scroll-in. A <Reveal> wrapper gets .mw-in once it is in view; marks inside
+ * carry their own delay in --mw-d, ordered left to right. Short, eased, and
+ * only opacity and transform. Reduced motion shows everything at once.
+ */
+.mw-reveal .mw-pop,
+.mw-reveal .mw-grow,
+.mw-reveal .mw-rise,
+.mw-reveal .mw-fade {
+  transform-box: fill-box;
+  transition:
+    opacity 380ms ease-out var(--mw-d, 0ms),
+    transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--mw-d, 0ms),
+    fill 120ms ease-out,
+    stroke 120ms ease-out;
+}
+
+.mw-reveal .mw-pop {
+  transform-origin: center;
+}
+
+.mw-reveal .mw-grow {
+  transform-origin: center;
+}
+
+.mw-reveal .mw-rise {
+  transform-origin: bottom;
+}
+
+.mw-reveal:not(.mw-in) .mw-pop {
+  opacity: 0;
+  transform: scale(0.2);
+}
+
+.mw-reveal:not(.mw-in) .mw-grow {
+  opacity: 0;
+  transform: scaleY(0);
+}
+
+.mw-reveal:not(.mw-in) .mw-rise {
+  transform: scaleY(0);
+}
+
+.mw-reveal:not(.mw-in) .mw-fade {
+  opacity: 0;
+}
+
+/* Lines draw from left to right. */
+.mw-reveal .mw-draw {
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 900ms cubic-bezier(0.4, 0, 0.2, 1) var(--mw-d, 0ms);
+}
+
+.mw-reveal:not(.mw-in) .mw-draw {
+  clip-path: inset(0 100% 0 0);
+}
+
+/* Table rows and figure rows settle in one after another. */
+.mw-reveal :is(tbody > tr, .mw-stagger > *) {
+  transition:
+    opacity 360ms ease-out,
+    transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.mw-reveal:not(.mw-in) :is(tbody > tr, .mw-stagger > *) {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(2) { transition-delay: 50ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(3) { transition-delay: 100ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(4) { transition-delay: 150ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(5) { transition-delay: 200ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(6) { transition-delay: 250ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(7) { transition-delay: 300ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(8) { transition-delay: 350ms; }
+.mw-reveal :is(tbody > tr, .mw-stagger > *):nth-child(n + 9) { transition-delay: 400ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-reveal *,
+  .mw-reveal *::before,
+  .mw-reveal *::after {
+    transition: none !important;
+  }
+
+  .mw-reveal:not(.mw-in) :is(.mw-pop, .mw-grow, .mw-rise, .mw-fade, tbody > tr, .mw-stagger > *) {
+    opacity: 1;
+    transform: none;
+  }
+
+  .mw-reveal:not(.mw-in) .mw-draw {
+    clip-path: none;
+  }
+}

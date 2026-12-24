@@ -100,6 +100,26 @@ test('the hero water is decorative, still under reduced motion, and ripples on c
   await context.close();
 });
 
+test('charts animate in once scrolled to, and are fully drawn from the start under reduced motion', async ({ browser }) => {
+  const reduced = await browser.newContext({ reducedMotion: 'reduce' });
+  const still = await reduced.newPage();
+  await still.goto('/');
+  await expect(still.getByTestId('home-page')).toBeVisible();
+  const total = await still.locator('.mw-reveal').count();
+  expect(total).toBeGreaterThan(3);
+  await expect(still.locator('.mw-reveal.mw-in')).toHaveCount(total);
+  await reduced.close();
+
+  const context = await browser.newContext({ reducedMotion: 'no-preference' });
+  const page = await context.newPage();
+  await page.goto('/');
+  const scatter = page.locator('.mw-reveal:has(svg[role="img"])').first();
+  await expect(scatter).not.toHaveClass(/mw-in/);
+  await scatter.scrollIntoViewIfNeeded();
+  await expect(scatter).toHaveClass(/mw-in/);
+  await context.close();
+});
+
 test('the logo returns to the home page', async ({ page }) => {
   await page.goto('/tools');
   await page.getByRole('link', { name: 'Moonwater home' }).click();

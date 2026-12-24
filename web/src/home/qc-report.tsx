@@ -6,6 +6,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { githubBlobUrl } from '../lib/links.ts';
 import { cn } from '../lib/utils.ts';
 import type { QcReport } from './qc-report-data.ts';
+import { stagger } from './motion-context.ts';
+import { Reveal } from './reveal.tsx';
 import { COMPARED, REAL_RECORD_PATH, REAL_REPRODUCE, REAL_SAMPLE, REAL_SCRIPT_PATH, SEQKIT_STATS } from './real-data.ts';
 
 const fmt = (value: number) => value.toLocaleString('en-US');
@@ -44,7 +46,9 @@ export function QcReportView({ report }: { report: QcReport }) {
           <figcaption className="text-sm font-medium">
             Base quality <span className="font-normal text-muted-foreground">· share of bases at each Phred score{report.medianQ !== null ? `, median Q${report.medianQ}` : ''}</span>
           </figcaption>
-          <QualityHistogram bins={report.qHistogram} />
+          <Reveal>
+            <QualityHistogram bins={report.qHistogram} />
+          </Reveal>
         </figure>
 
         <div className="space-y-8">
@@ -107,7 +111,8 @@ function QualityHistogram({ bins }: { bins: QcReport['qHistogram'] }) {
               width={Math.max(1, slot - 2)}
               height={Math.max(0.5, H - B - top)}
               rx={1}
-              className={cn('mw-col', bin.q < 30 && 'mw-col-low', hover === bin.q && 'mw-col-hover')}
+              className={cn('mw-col mw-rise', bin.q < 30 && 'mw-col-low', hover === bin.q && 'mw-col-hover')}
+              style={stagger(bin.q / maxQ, 500, 60)}
             />
           </g>
         );
@@ -188,28 +193,30 @@ export function SeqkitCheck({ report, outputSha256 }: { report: QcReport; output
           left column was computed just now, in this tab.
         </p>
       </div>
-      <Table className="mw-table max-w-2xl">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Metric</TableHead>
-            <TableHead className="text-right">Moonwater, this tab</TableHead>
-            <TableHead className="text-right">seqkit stats</TableHead>
-            <TableHead className="w-10 text-right"><span className="sr-only">Agree</span></TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.key}>
-              <TableCell>{row.label}</TableCell>
-              <TableCell className="mw-num text-right">{row.ours === null ? '–' : shown(row.ours)}</TableCell>
-              <TableCell className="mw-num text-right text-muted-foreground">{shown(row.theirs)}</TableCell>
-              <TableCell className="text-right">
-                {row.same ? <Check aria-label="agrees" className="ml-auto size-4 text-success" /> : <X aria-label="differs" className="ml-auto size-4 text-destructive" />}
-              </TableCell>
+      <Reveal>
+        <Table className="mw-table max-w-2xl">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Metric</TableHead>
+              <TableHead className="text-right">Moonwater, this tab</TableHead>
+              <TableHead className="text-right">seqkit stats</TableHead>
+              <TableHead className="w-10 text-right"><span className="sr-only">Agree</span></TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={row.key}>
+                <TableCell>{row.label}</TableCell>
+                <TableCell className="mw-num text-right">{row.ours === null ? '–' : shown(row.ours)}</TableCell>
+                <TableCell className="mw-num text-right text-muted-foreground">{shown(row.theirs)}</TableCell>
+                <TableCell className="text-right">
+                  {row.same ? <Check aria-label="agrees" className="ml-auto size-4 text-success" /> : <X aria-label="differs" className="ml-auto size-4 text-destructive" />}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Reveal>
       <div className="max-w-3xl space-y-2 text-xs leading-5 text-muted-foreground">
         {sameBytes ? (
           <p>
