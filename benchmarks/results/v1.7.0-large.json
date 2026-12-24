@@ -1,0 +1,936 @@
+{
+  "schemaVersion": "1",
+  "suite": "v1.7.0-cohort-and-compiled",
+  "preset": "large",
+  "seed": 20261220,
+  "warmup": 1,
+  "reps": 3,
+  "provenance": {
+    "recordedAt": "2026-12-24T22:00:08Z",
+    "gitCommit": "029fc72f96c0",
+    "os": "Linux 6.18.65 (x86_64)",
+    "arch": "x86_64",
+    "cpuModel": "Intel(R) Xeon(R) CPU @ 2.30GHz",
+    "logicalCpus": 4,
+    "ramGiB": 15.6,
+    "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "node": "v22.23.5",
+    "python": "Python 3.12.16",
+    "samtools": "samtools 1.19.2",
+    "bcftools": "bcftools 1.19",
+    "seqkit": "absent",
+    "gzip": "gzip 1.12",
+    "liftOver": "absent",
+    "nativeDir": "target/release",
+    "wasmDir": "target/wasm32-unknown-unknown/release",
+    "peakRssMethod": "posix_spawn via clean python3 -I -S spawner + Linux wait4(ru_maxrss)",
+    "compileRecipeCompiler": {
+      "cargo": "cargo 1.97.0 (c980f4866 2026-06-30)",
+      "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)"
+    }
+  },
+  "cohortBenchmarks": [
+    {
+      "label": "vcf-to-bcf (1T, 4-sample VCFv4.2 -> BCFv2.2)",
+      "actor": "moonwater-vcf-to-bcf",
+      "inputBytes": 112383627,
+      "binaryBytes": 930896,
+      "wasmBytes": 287022,
+      "samplesMs": [
+        4736.8,
+        4763.1316,
+        5765.1546
+      ],
+      "medianMs": 4763.1316,
+      "iqrMs": 1028.3546,
+      "minMs": 4736.8,
+      "maxMs": 5765.1546,
+      "throughputMBs": 22.5,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-to-bcf (auto/4T, 4-sample VCFv4.2 -> BCFv2.2)",
+      "actor": "moonwater-vcf-to-bcf",
+      "inputBytes": 112383627,
+      "binaryBytes": 930896,
+      "wasmBytes": 287022,
+      "samplesMs": [
+        1327.6821,
+        1314.1909,
+        1388.3877
+      ],
+      "medianMs": 1327.6821,
+      "iqrMs": 74.1968,
+      "minMs": 1314.1909,
+      "maxMs": 1388.3877,
+      "throughputMBs": 80.73,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-to-bcf baseline (1T, `bcftools view -O b`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 112383627,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        3892.8204,
+        3928.4237,
+        3893.8269
+      ],
+      "medianMs": 3893.8269,
+      "iqrMs": 35.6033,
+      "minMs": 3892.8204,
+      "maxMs": 3928.4237,
+      "throughputMBs": 27.52,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-to-bcf baseline (4T, `bcftools view -O b --threads 3`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 112383627,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1582.6901,
+        1667.431,
+        1698.826
+      ],
+      "medianMs": 1667.431,
+      "iqrMs": 116.1359,
+      "minMs": 1582.6901,
+      "maxMs": 1698.826,
+      "throughputMBs": 64.28,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bcf-to-vcf (1T, BCFv2.2 -> VCFv4.2)",
+      "actor": "moonwater-bcf-to-vcf",
+      "inputBytes": 14153869,
+      "binaryBytes": 898280,
+      "wasmBytes": 293199,
+      "samplesMs": [
+        1678.4814,
+        1667.64,
+        1703.0491
+      ],
+      "medianMs": 1678.4814,
+      "iqrMs": 35.4091,
+      "minMs": 1667.64,
+      "maxMs": 1703.0491,
+      "throughputMBs": 8.04,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bcf-to-vcf (auto/4T, BCFv2.2 -> VCFv4.2)",
+      "actor": "moonwater-bcf-to-vcf",
+      "inputBytes": 14153869,
+      "binaryBytes": 898280,
+      "wasmBytes": 293199,
+      "samplesMs": [
+        586.029,
+        580.4994,
+        576.4799
+      ],
+      "medianMs": 580.4994,
+      "iqrMs": 9.5491,
+      "minMs": 576.4799,
+      "maxMs": 586.029,
+      "throughputMBs": 23.25,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bcf-to-vcf baseline (1T, `bcftools view -O v`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 14153869,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1196.4752,
+        1166.672,
+        1242.0656
+      ],
+      "medianMs": 1196.4752,
+      "iqrMs": 75.3936,
+      "minMs": 1166.672,
+      "maxMs": 1242.0656,
+      "throughputMBs": 11.28,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bcf-to-vcf baseline (4T, `bcftools view -O v --threads 3`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 14153869,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1155.1932,
+        1346.6037,
+        1153.931
+      ],
+      "medianMs": 1155.1932,
+      "iqrMs": 192.6727,
+      "minMs": 1153.931,
+      "maxMs": 1346.6037,
+      "throughputMBs": 11.68,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-stats (1T, 4-sample VCFv4.2)",
+      "actor": "moonwater-vcf-stats",
+      "inputBytes": 112383627,
+      "binaryBytes": 653384,
+      "wasmBytes": 158382,
+      "samplesMs": [
+        540.5018,
+        532.6563,
+        520.7156
+      ],
+      "medianMs": 532.6563,
+      "iqrMs": 19.7862,
+      "minMs": 520.7156,
+      "maxMs": 540.5018,
+      "throughputMBs": 201.21,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-stats (auto/4T, 4-sample VCFv4.2)",
+      "actor": "moonwater-vcf-stats",
+      "inputBytes": 112383627,
+      "binaryBytes": 653384,
+      "wasmBytes": 158382,
+      "samplesMs": [
+        446.2161,
+        436.8527,
+        437.4426
+      ],
+      "medianMs": 437.4426,
+      "iqrMs": 9.3634,
+      "minMs": 436.8527,
+      "maxMs": 446.2161,
+      "throughputMBs": 245.01,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-stats baseline (1T, `bcftools stats`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 112383627,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1134.9807,
+        1211.339,
+        1126.195
+      ],
+      "medianMs": 1134.9807,
+      "iqrMs": 85.144,
+      "minMs": 1126.195,
+      "maxMs": 1211.339,
+      "throughputMBs": 94.43,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-stats baseline (4T, `bcftools stats --threads 3`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 112383627,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1132.401,
+        1189.2112,
+        1133.4808
+      ],
+      "medianMs": 1133.4808,
+      "iqrMs": 56.8102,
+      "minMs": 1132.401,
+      "maxMs": 1189.2112,
+      "throughputMBs": 94.56,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-stats (1T, read-only BAM QC)",
+      "actor": "moonwater-bam-stats",
+      "inputBytes": 109181931,
+      "binaryBytes": 724760,
+      "wasmBytes": 214695,
+      "samplesMs": [
+        1774.3957,
+        1757.454,
+        1772.7679
+      ],
+      "medianMs": 1772.7679,
+      "iqrMs": 16.9417,
+      "minMs": 1757.454,
+      "maxMs": 1774.3957,
+      "throughputMBs": 58.74,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-stats (auto/4T, read-only BAM QC)",
+      "actor": "moonwater-bam-stats",
+      "inputBytes": 109181931,
+      "binaryBytes": 724760,
+      "wasmBytes": 214695,
+      "samplesMs": [
+        549.2273,
+        506.3387,
+        518.7999
+      ],
+      "medianMs": 518.7999,
+      "iqrMs": 42.8886,
+      "minMs": 506.3387,
+      "maxMs": 549.2273,
+      "throughputMBs": 200.7,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "BAM scan-floor ref (1T, `samtools view -c`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 109181931,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        798.8091,
+        822.2893,
+        801.8564
+      ],
+      "medianMs": 801.8564,
+      "iqrMs": 23.4802,
+      "minMs": 798.8091,
+      "maxMs": 822.2893,
+      "throughputMBs": 129.85,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "BAM scan-floor ref (4T, `samtools view -c -@ 3`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 109181931,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        304.5977,
+        287.8888,
+        286.2747
+      ],
+      "medianMs": 287.8888,
+      "iqrMs": 18.323,
+      "minMs": 286.2747,
+      "maxMs": 304.5977,
+      "throughputMBs": 361.68,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "BAM QC baseline (1T, `samtools flagstat`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 109181931,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        795.4412,
+        792.3928,
+        797.3364
+      ],
+      "medianMs": 795.4412,
+      "iqrMs": 4.9436,
+      "minMs": 792.3928,
+      "maxMs": 797.3364,
+      "throughputMBs": 130.9,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "BAM QC baseline (4T, `samtools flagstat -@ 3`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 109181931,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        291.1418,
+        313.697,
+        315.4636
+      ],
+      "medianMs": 313.697,
+      "iqrMs": 24.3218,
+      "minMs": 291.1418,
+      "maxMs": 315.4636,
+      "throughputMBs": 331.93,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-filter (1T, MAPQ>=20, primary)",
+      "actor": "moonwater-bam-filter",
+      "inputBytes": 109181931,
+      "binaryBytes": 904056,
+      "wasmBytes": 293486,
+      "samplesMs": [
+        11133.1752,
+        11101.9895,
+        12469.5932
+      ],
+      "medianMs": 11133.1752,
+      "iqrMs": 1367.6037,
+      "minMs": 11101.9895,
+      "maxMs": 12469.5932,
+      "throughputMBs": 9.35,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-filter (auto/4T, MAPQ>=20, primary)",
+      "actor": "moonwater-bam-filter",
+      "inputBytes": 109181931,
+      "binaryBytes": 904056,
+      "wasmBytes": 293486,
+      "samplesMs": [
+        2963.3235,
+        2864.319,
+        2927.2844
+      ],
+      "medianMs": 2927.2844,
+      "iqrMs": 99.0045,
+      "minMs": 2864.319,
+      "maxMs": 2963.3235,
+      "throughputMBs": 35.57,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-filter baseline (1T, `samtools view -b -q 20 -F 2308`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 109181931,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        4395.3174,
+        4465.5224,
+        4358.8659
+      ],
+      "medianMs": 4395.3174,
+      "iqrMs": 106.6565,
+      "minMs": 4358.8659,
+      "maxMs": 4465.5224,
+      "throughputMBs": 23.69,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-filter baseline (4T, `samtools view -b -@ 3 -q 20 -F 2308`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 109181931,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1498.5552,
+        1516.84,
+        1504.8224
+      ],
+      "medianMs": 1504.8224,
+      "iqrMs": 18.2848,
+      "minMs": 1498.5552,
+      "maxMs": 1516.84,
+      "throughputMBs": 69.19,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-redact (1T, SplitMix64 headers+qname+seq)",
+      "actor": "moonwater-bam-redact",
+      "inputBytes": 109181931,
+      "binaryBytes": 977704,
+      "wasmBytes": 263913,
+      "samplesMs": [
+        14057.5888,
+        14318.1748,
+        14479.8314
+      ],
+      "medianMs": 14318.1748,
+      "iqrMs": 422.2426,
+      "minMs": 14057.5888,
+      "maxMs": 14479.8314,
+      "throughputMBs": 7.27,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-redact (auto/4T, SplitMix64 headers+qname+seq)",
+      "actor": "moonwater-bam-redact",
+      "inputBytes": 109181931,
+      "binaryBytes": 977704,
+      "wasmBytes": 263913,
+      "samplesMs": [
+        3654.5465,
+        3592.2445,
+        3635.9617
+      ],
+      "medianMs": 3635.9617,
+      "iqrMs": 62.302,
+      "minMs": 3592.2445,
+      "maxMs": 3654.5465,
+      "throughputMBs": 28.64,
+      "medianPeakRssBytes": 12644352,
+      "maxPeakRssBytes": 12689408,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-umi-stats (1T, RX tag family QC)",
+      "actor": "moonwater-bam-umi-stats",
+      "inputBytes": 109181931,
+      "binaryBytes": 744056,
+      "wasmBytes": 239607,
+      "samplesMs": [
+        1978.1148,
+        1997.4381,
+        2076.9881
+      ],
+      "medianMs": 1997.4381,
+      "iqrMs": 98.8733,
+      "minMs": 1978.1148,
+      "maxMs": 2076.9881,
+      "throughputMBs": 52.13,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-umi-stats (auto/4T, RX tag family QC)",
+      "actor": "moonwater-bam-umi-stats",
+      "inputBytes": 109181931,
+      "binaryBytes": 744056,
+      "wasmBytes": 239607,
+      "samplesMs": [
+        646.344,
+        607.967,
+        630.301
+      ],
+      "medianMs": 630.301,
+      "iqrMs": 38.377,
+      "minMs": 607.967,
+      "maxMs": 646.344,
+      "throughputMBs": 165.2,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-chimeric (1T, SA x 400 BED6 genes)",
+      "actor": "moonwater-bam-chimeric",
+      "inputBytes": 109195033,
+      "binaryBytes": 878312,
+      "wasmBytes": 356695,
+      "samplesMs": [
+        2173.7124,
+        1701.8721,
+        1793.2675
+      ],
+      "medianMs": 1793.2675,
+      "iqrMs": 471.8403,
+      "minMs": 1701.8721,
+      "maxMs": 2173.7124,
+      "throughputMBs": 58.07,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-chimeric (auto/4T, SA x 400 BED6 genes)",
+      "actor": "moonwater-bam-chimeric",
+      "inputBytes": 109195033,
+      "binaryBytes": 878312,
+      "wasmBytes": 356695,
+      "samplesMs": [
+        505.6615,
+        527.1921,
+        512.071
+      ],
+      "medianMs": 512.071,
+      "iqrMs": 21.5306,
+      "minMs": 505.6615,
+      "maxMs": 527.1921,
+      "throughputMBs": 203.36,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-stats FASTQ (1T)",
+      "actor": "moonwater-seq-stats",
+      "inputBytes": 111300000,
+      "binaryBytes": 694640,
+      "wasmBytes": 117080,
+      "samplesMs": [
+        113.5263,
+        111.0378,
+        111.3326
+      ],
+      "medianMs": 111.3326,
+      "iqrMs": 2.4885,
+      "minMs": 111.0378,
+      "maxMs": 113.5263,
+      "throughputMBs": 953.4,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-stats FASTQ (auto/4T)",
+      "actor": "moonwater-seq-stats",
+      "inputBytes": 111300000,
+      "binaryBytes": 694640,
+      "wasmBytes": 117080,
+      "samplesMs": [
+        109.3633,
+        110.7337,
+        112.1053
+      ],
+      "medianMs": 110.7337,
+      "iqrMs": 2.742,
+      "minMs": 109.3633,
+      "maxMs": 112.1053,
+      "throughputMBs": 958.55,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "FASTQ scan-floor ref (1T, `wc -l`)",
+      "actor": "wc -l",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        26.8551,
+        27.0654,
+        27.5339
+      ],
+      "medianMs": 27.0654,
+      "iqrMs": 0.6788,
+      "minMs": 26.8551,
+      "maxMs": 27.5339,
+      "throughputMBs": 3921.76,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-qual FASTQ (1T, phred33)",
+      "actor": "moonwater-seq-qual",
+      "inputBytes": 111300000,
+      "binaryBytes": 614280,
+      "wasmBytes": 104887,
+      "samplesMs": [
+        112.3886,
+        114.4748,
+        114.5228
+      ],
+      "medianMs": 114.4748,
+      "iqrMs": 2.1342,
+      "minMs": 112.3886,
+      "maxMs": 114.5228,
+      "throughputMBs": 927.23,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-qual FASTQ (auto/4T, phred33)",
+      "actor": "moonwater-seq-qual",
+      "inputBytes": 111300000,
+      "binaryBytes": 614280,
+      "wasmBytes": 104887,
+      "samplesMs": [
+        113.636,
+        112.4957,
+        107.712
+      ],
+      "medianMs": 112.4957,
+      "iqrMs": 5.924,
+      "minMs": 107.712,
+      "maxMs": 113.636,
+      "throughputMBs": 943.54,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-filter FASTQ (1T, len>=120, N<=2)",
+      "actor": "moonwater-seq-filter",
+      "inputBytes": 111300000,
+      "binaryBytes": 642952,
+      "wasmBytes": 114997,
+      "samplesMs": [
+        120.6895,
+        116.0157,
+        113.0671
+      ],
+      "medianMs": 116.0157,
+      "iqrMs": 7.6224,
+      "minMs": 113.0671,
+      "maxMs": 120.6895,
+      "throughputMBs": 914.91,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-filter FASTQ (auto/4T, len>=120, N<=2)",
+      "actor": "moonwater-seq-filter",
+      "inputBytes": 111300000,
+      "binaryBytes": 642952,
+      "wasmBytes": 114997,
+      "samplesMs": [
+        100.9679,
+        105.2974,
+        100.9357
+      ],
+      "medianMs": 100.9679,
+      "iqrMs": 4.3617,
+      "minMs": 100.9357,
+      "maxMs": 105.2974,
+      "throughputMBs": 1051.26,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "gzip-decompress FASTQ.gz (1T, multi-member BGZF)",
+      "actor": "moonwater-gzip-decompress",
+      "inputBytes": 118878472,
+      "binaryBytes": 479816,
+      "wasmBytes": 151165,
+      "samplesMs": [
+        1719.8008,
+        1744.3181,
+        1740.8979
+      ],
+      "medianMs": 1740.8979,
+      "iqrMs": 24.5173,
+      "minMs": 1719.8008,
+      "maxMs": 1744.3181,
+      "throughputMBs": 65.12,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "gzip-decompress baseline (1T, `gzip -dc`)",
+      "actor": "gzip 1.12",
+      "inputBytes": 118878472,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        2675.2309,
+        2693.4239,
+        2655.9397
+      ],
+      "medianMs": 2675.2309,
+      "iqrMs": 37.4842,
+      "minMs": 2655.9397,
+      "maxMs": 2693.4239,
+      "throughputMBs": 42.38,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-stats FASTQ.gz (auto/4T, `--decompress gzip`)",
+      "actor": "moonwater seq-stats",
+      "inputBytes": 118878472,
+      "binaryBytes": 27516360,
+      "wasmBytes": null,
+      "samplesMs": [
+        2169.5271,
+        2258.0537,
+        2137.3085
+      ],
+      "medianMs": 2169.5271,
+      "iqrMs": 120.7452,
+      "minMs": 2137.3085,
+      "maxMs": 2258.0537,
+      "throughputMBs": 52.26,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-liftover (UCSC chain, liftOver absent)",
+      "actor": "moonwater-bed-liftover",
+      "inputBytes": 3228979,
+      "binaryBytes": 520080,
+      "wasmBytes": 166592,
+      "samplesMs": [
+        68.0599,
+        67.0847,
+        67.1889
+      ],
+      "medianMs": 67.1889,
+      "iqrMs": 0.9752,
+      "minMs": 67.0847,
+      "maxMs": 68.0599,
+      "throughputMBs": 45.83,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "mod-pileup-merge (paired 8-col CpG pileups)",
+      "actor": "moonwater-mod-pileup-merge",
+      "inputBytes": 7211152,
+      "binaryBytes": 518400,
+      "wasmBytes": 170030,
+      "samplesMs": [
+        443.8435,
+        436.3856,
+        433.0033
+      ],
+      "medianMs": 436.3856,
+      "iqrMs": 10.8402,
+      "minMs": 433.0033,
+      "maxMs": 443.8435,
+      "throughputMBs": 15.76,
+      "medianPeakRssBytes": 29433856,
+      "maxPeakRssBytes": 29458432,
+      "stdoutSha256": null
+    },
+    {
+      "label": "allele-concordance (SNP Tumor-Normal pair)",
+      "actor": "moonwater-allele-concordance",
+      "inputBytes": 1131234,
+      "binaryBytes": 475256,
+      "wasmBytes": 154091,
+      "samplesMs": [
+        25.2411,
+        23.4894,
+        24.0111
+      ],
+      "medianMs": 24.0111,
+      "iqrMs": 1.7517,
+      "minMs": 23.4894,
+      "maxMs": 25.2411,
+      "throughputMBs": 44.93,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "mlp-infer (F32 128->64->8, GELU+LayerNorm, TSV)",
+      "actor": "moonwater-mlp-infer",
+      "inputBytes": 4865490,
+      "binaryBytes": 655424,
+      "wasmBytes": 253395,
+      "samplesMs": [
+        199.0685,
+        197.6017,
+        203.5106
+      ],
+      "medianMs": 199.0685,
+      "iqrMs": 5.9089,
+      "minMs": 197.6017,
+      "maxMs": 203.5106,
+      "throughputMBs": 23.31,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    }
+  ],
+  "compiledRecipeBenchmarks": [
+    {
+      "mode": "unfused run-recipe",
+      "compileSeconds": null,
+      "artifactBytes": 27516360,
+      "inputBytes": 111300000,
+      "parityMatch": true,
+      "samplesMs": [
+        704.1224,
+        539.6113,
+        525.6751
+      ],
+      "medianMs": 539.6113,
+      "iqrMs": 178.4473,
+      "minMs": 525.6751,
+      "maxMs": 704.1224,
+      "throughputMBs": 196.7,
+      "medianPeakRssBytes": 11460608,
+      "maxPeakRssBytes": 11534336,
+      "stdoutSha256": "38ca1eb820aca02b25380b5bf16b39379336aa50f725ffd85031a0343426213c"
+    },
+    {
+      "mode": "compile-recipe (native)",
+      "compileSeconds": 42.158,
+      "artifactBytes": 1483688,
+      "inputBytes": 111300000,
+      "parityMatch": true,
+      "samplesMs": [
+        238.5598,
+        196.3114,
+        199.2179
+      ],
+      "medianMs": 199.2179,
+      "iqrMs": 42.2484,
+      "minMs": 196.3114,
+      "maxMs": 238.5598,
+      "throughputMBs": 532.8,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": "38ca1eb820aca02b25380b5bf16b39379336aa50f725ffd85031a0343426213c"
+    },
+    {
+      "mode": "compile-recipe (wasm32-wasip1)",
+      "compileSeconds": 10.285,
+      "artifactBytes": 461392,
+      "inputBytes": 111300000,
+      "parityMatch": true,
+      "samplesMs": [
+        1042.3147,
+        1030.1352,
+        1047.3806
+      ],
+      "medianMs": 1042.3147,
+      "iqrMs": 17.2454,
+      "minMs": 1030.1352,
+      "maxMs": 1047.3806,
+      "throughputMBs": 101.83,
+      "medianPeakRssBytes": 38367232,
+      "maxPeakRssBytes": 38637568,
+      "stdoutSha256": "38ca1eb820aca02b25380b5bf16b39379336aa50f725ffd85031a0343426213c"
+    }
+  ]
+}
