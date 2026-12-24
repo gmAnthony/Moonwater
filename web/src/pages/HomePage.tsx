@@ -11,7 +11,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.
 import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
 import { perfStats, type PerfStats } from '../home/perf.ts';
 import { RecipeDemo } from '../home/recipe-demo.tsx';
-import { CompilerPipeline, FusionTable } from '../home/compiler.tsx';
+import { FusionTable } from '../home/compiler.tsx';
+import { FusionScene } from '../home/fusion-scene.tsx';
 import { FUSION_ADR, FUSION_PROVENANCE, FUSION_RECORD_PATH, fusionSummary } from '../home/fusion.ts';
 import {
   ADR,
@@ -261,23 +262,40 @@ function CompilerChapter() {
       id="compile"
       label="The compiler"
       title="A chain of tools, compiled into one pass."
-      lede="Moonwater has its own intermediate representation between a recipe and machine code. It finds steps that read the same data and merges them, so each record is parsed once."
+      lede="Moonwater’s own intermediate representation sits between a recipe and machine code. It merges steps that read the same data, so each record is parsed once."
       bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
     >
-      <CompilerPipeline />
-
       <figure className="space-y-4">
-        <div className="overflow-x-auto">
-          <FusionTable />
-        </div>
+        <p className="mw-num text-xs text-muted-foreground">
+          recipe → <span className="font-medium text-foreground">Moonwater IR</span> → Rust → native or WebAssembly
+        </p>
+        <FusionScene />
         <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
-          <span className="font-medium text-foreground">Fused against unfused.</span> Same recipe, same input, byte-identical output. On one thread the fused
-          program used {pct(summary.minCpuSaved)}–{pct(summary.maxCpuSaved)}% less CPU but was slower on {summary.slowerAt1} of {summary.count} recipes.{' '}
-          <span className="font-medium text-foreground">Provisional:</span> synthetic inputs over 100 MB on a {FUSION_PROVENANCE.machine}; the record names
-          commit <span className="mw-num">{FUSION_PROVENANCE.gitLine}</span>, but the code it measured was committed after it.{' '}
-          <TextLink link={{ label: 'Record', href: githubBlobUrl(FUSION_RECORD_PATH) }} /> · <TextLink link={FUSION_ADR} className="mw-num" />
+          <span className="font-medium text-foreground">What the compiled program does with the data.</span> <InlineCode>fastq-qc-bundle</InlineCode> on 106 MB of
+          reads, 4 threads, paced by the measured times. Gray blocks are text; ink blocks are parsed records.
         </figcaption>
       </figure>
+
+      <Collapsible>
+        <CollapsibleTrigger className="group inline-flex items-center gap-1 text-left text-sm underline decoration-border underline-offset-4 hover:decoration-foreground">
+          All five recipes, fused against unfused <ChevronDown aria-hidden="true" className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-6 space-y-4">
+          <div className="overflow-x-auto">
+            <FusionTable />
+          </div>
+          <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
+            Same input, byte-identical output. On one thread the fused program used {pct(summary.minCpuSaved)}–{pct(summary.maxCpuSaved)}% less CPU but was
+            slower on {summary.slowerAt1} of {summary.count} recipes.
+          </p>
+        </CollapsibleContent>
+      </Collapsible>
+
+      <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
+        <span className="font-medium text-foreground">Provisional:</span> synthetic inputs on a {FUSION_PROVENANCE.machine}; the code measured was committed
+        after the commit the record names (<span className="mw-num">{FUSION_PROVENANCE.gitLine}</span>).{' '}
+        <TextLink link={{ label: 'Record', href: githubBlobUrl(FUSION_RECORD_PATH) }} /> · <TextLink link={FUSION_ADR} className="mw-num" />
+      </p>
     </Chapter>
   );
 }
