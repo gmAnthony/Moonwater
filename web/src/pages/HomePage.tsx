@@ -7,7 +7,8 @@ import { Button } from '../components/ui/button.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.tsx';
-import { ModuleSizeChart } from '../home/charts.tsx';
+import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
+import { perfStats, type PerfStats } from '../home/perf.ts';
 import {
   BENCHMARK_IS_PROVISIONAL,
   BENCHMARK_PROVENANCE,
@@ -74,15 +75,17 @@ export function HomePage() {
   const state = useCatalog();
   const catalog = state.status === 'ready' ? state.catalog : undefined;
   const stats = useMemo(() => (catalog ? homeStats(catalog) : undefined), [catalog]);
+  const perf = useMemo(() => (catalog ? perfStats(catalog.documents.benchmarks, catalog.documents.documentation) : undefined), [catalog]);
   if (!stats) return null;
 
   return (
     <div className="mw-home space-y-20 pb-8 lg:space-y-24" data-testid="home-page">
-      <Hero stats={stats} />
-      <PrinciplesSection />
-      <InvarianceSection />
-      <MeasuredSection stats={stats} />
+      <Hero stats={stats} perf={perf} />
+      <PerformanceSection perf={perf} />
       <DesignSection />
+      <MeasuredSection stats={stats} />
+      <InvarianceSection />
+      <PrinciplesSection />
       <EvidenceSection stats={stats} />
       <StartSection />
     </div>
@@ -91,19 +94,18 @@ export function HomePage() {
 
 // ---------------------------------------------------------------------------
 
-function Hero({ stats }: { stats: HomeStats }) {
+function Hero({ stats, perf }: { stats: HomeStats; perf: PerfStats | undefined }) {
   const modules = stats.browserModules;
-  const facts: Array<{ value: string; label: string }> = [
-    { value: String(stats.toolCount), label: `single-purpose tools in ${stats.domains.length} domains, plus ${stats.recipeCount} recipes` },
-    { value: String(FORMAL_THEOREM_COUNT), label: 'specification theorems machine-checked in Lean 4' },
-    { value: '1–8', label: 'threads, with byte-identical output checked in CI' },
-  ];
-  if (modules) {
+  const facts: Array<{ value: string; label: string }> = [];
+  if (perf) {
     facts.push(
-      { value: '0', label: `imports across ${modules.count} browser modules: no network, file or clock access` },
-      { value: `${Math.round(modules.minBytes / 1024)}–${Math.round(modules.maxBytes / 1024)}`, label: 'KiB per browser module' },
+      { value: `${(perf.medianPeakBytes / MIB).toFixed(1)} MiB`, label: `median peak memory across ${perf.memory.length} measured workloads on a laptop` },
+      { value: `${Math.round(perf.medianRatio * 100)}%`, label: 'of native speed, median, when the same code runs in a browser engine' },
     );
   }
+  facts.push({ value: String(stats.toolCount), label: `single-purpose tools in ${stats.domains.length} domains, plus ${stats.recipeCount} recipes` });
+  if (modules) facts.push({ value: '0', label: `imports across ${modules.count} browser modules: no network, file or clock access` });
+  facts.push({ value: String(FORMAL_THEOREM_COUNT), label: 'specification theorems machine-checked in Lean 4' });
 
   return (
     <section aria-labelledby="home-title" className="space-y-12">
@@ -114,13 +116,13 @@ function Hero({ stats }: { stats: HomeStats }) {
             Moonwater · snapshot <span className="text-foreground">{stats.snapshotId}</span> · MIT OR Apache-2.0
           </p>
           <h1 id="home-title" className="max-w-4xl text-[2.5rem] leading-[1.04] font-medium tracking-[-0.035em] text-balance sm:text-6xl">
-            Verifiable building blocks for sequencing pipelines.
+            Genomics tools that run on the computer you already have.
           </h1>
         </div>
         <div className="max-w-xl space-y-7">
           <p className="text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
-            Small Rust tools for FASTQ, BAM, VCF, BED and GFF. Each is written once, published with a contract, and compiled for the command
-            line, Python, workflow engines and the browser, with the same bytes out on every target.
+            Small, verifiable Rust tools for FASTQ, BAM, VCF, BED and GFF. They stream data instead of loading it, so most run in a few
+            megabytes of memory, and the same code runs at close to native speed in the browser’s WebAssembly engine, with nothing uploaded.
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <Button asChild size="lg">
@@ -146,9 +148,65 @@ function Hero({ stats }: { stats: HomeStats }) {
   );
 }
 
+const MIB = 1024 * 1024;
+
+function PerformanceSection({ perf }: { perf: PerfStats | undefined }) {
+  return (
+    <Section
+      id="performance"
+      number="01"
+      label="Performance"
+      title="Bioinformatics shouldn’t need a server room."
+      lede="Most pipelines are built for clusters: tens of gigabytes of memory, a scheduler, and somewhere to send the data. Many clinics, hospitals and research groups have none of that, and sending patient data off-site is often not an option. Moonwater aims to run everyday analyses on an ordinary laptop, offline or in a browser tab. Speed and memory are what make that possible, so they are requirements, not features."
+    >
+      {perf ? (
+        <div className="space-y-12">
+          <figure className="space-y-4">
+            <div className="overflow-x-auto">
+              <div className="min-w-[36rem]">
+                <MemoryScatter points={perf.memory} />
+              </div>
+            </div>
+            <figcaption className="border-t pt-3 text-xs leading-5 text-muted-foreground">
+              <span className="font-medium text-foreground">Fig. 1</span> Peak memory against input size for {perf.memory.length} workloads, native, single-threaded,
+              on {perf.machine}. {perf.under2MiB} of them peaked under 2 MiB. Streaming tools stay far below the line whatever the input size; tools that
+              must hold data, such as k-mer counting and VCF concordance, sit higher. Inputs go up to {Math.round(Math.max(...perf.memory.map((p) => p.inputBytes)) / MIB)} MiB:
+              multi-gigabyte runs have not been benchmarked yet.
+            </figcaption>
+          </figure>
+          {perf.speed.length ? (
+            <figure className="space-y-4">
+              <div className="overflow-x-auto">
+                <div className="min-w-[36rem]">
+                  <SpeedStrip ratios={perf.speed} medianRatio={perf.medianRatio} />
+                </div>
+              </div>
+              <figcaption className="border-t pt-3 text-xs leading-5 text-muted-foreground">
+                <span className="font-medium text-foreground">Fig. 2</span> Throughput of the same code compiled to WebAssembly and run in V8, the engine in Chrome,
+                as a share of native, for the {perf.speed.length} workloads measured both ways. Browser runs used smaller inputs and exclude process start-up,
+                which native timings include, so values near or above 100% mostly reflect that overhead.
+              </figcaption>
+            </figure>
+          ) : null}
+          <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
+            From the benchmark records in the sealed catalog; each tool’s Benchmarks tab has the method and variability.
+            {perf.gitLine?.endsWith('-dirty') ? (
+              <>
+                {' '}
+                <span className="font-medium text-foreground">Provisional:</span> recorded{perf.recordedOn ? ` on ${perf.recordedOn}` : ''} from a working tree with
+                uncommitted changes (<span className="mw-num">{perf.gitLine}</span>).
+              </>
+            ) : null}
+          </p>
+        </div>
+      ) : null}
+    </Section>
+  );
+}
+
 function PrinciplesSection() {
   return (
-    <Section id="principles" number="01" label="Principles" title="Built the way a methods section should read: explicit, checkable, repeatable.">
+    <Section id="principles" number="05" label="Principles" title="Built the way a methods section should read: explicit, checkable, repeatable.">
       <ol className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
         {PRINCIPLES.map((principle, index) => (
           <li key={principle.title} className="space-y-2 border-t pt-4">
@@ -171,7 +229,7 @@ function InvarianceSection() {
   return (
     <Section
       id="invariance"
-      number="02"
+      number="04"
       label="Determinism"
       title="Change how it runs, not what it computes."
       lede="Execution settings are kept apart from scientific ones. These are the variations held to identical output, and the record that says so."
@@ -220,7 +278,7 @@ function MeasuredSection({ stats }: { stats: HomeStats }) {
     <Section
       id="measured"
       number="03"
-      label="Measured"
+      label="Footprint"
       title="Small enough to ship to a browser tab."
       lede="Each tool compiles to its own WebAssembly module. The numbers below are read from the sealed catalog and from committed benchmark records."
     >
@@ -233,7 +291,7 @@ function MeasuredSection({ stats }: { stats: HomeStats }) {
           </div>
           <figcaption className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t pt-3 text-xs leading-5 text-muted-foreground">
             <span>
-              <span className="font-medium text-foreground">Fig. 1</span> Browser module size per tool in snapshot {stats.snapshotId}, one tick per tool, grouped by domain.
+              <span className="font-medium text-foreground">Fig. 3</span> Browser module size per tool in snapshot {stats.snapshotId}, one tick per tool, grouped by domain.
               Tools for binary formats (BAM, BCF) sit to the right of text-format tools. Every module is checked against its published SHA-256 before it runs.
             </span>
             <Collapsible>
@@ -357,7 +415,7 @@ function DesignSection() {
   return (
     <Section
       id="design"
-      number="04"
+      number="02"
       label="Design"
       title="Fast because it avoids work, not because it cuts corners."
       lede="Stream rather than load, read once rather than twice, and never let parallelism change the answer. Budgets are design constants from the decision records, not measurements."
@@ -415,7 +473,7 @@ function EvidenceSection({ stats }: { stats: HomeStats }) {
   ];
 
   return (
-    <Section id="evidence" number="05" label="Evidence" title="Every claim links to the evidence, including what it does not show.">
+    <Section id="evidence" number="06" label="Evidence" title="Every claim links to the evidence, including what it does not show.">
       <div className="grid gap-12 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-14">
         <dl className="divide-y border-y">
           {evidence.map((item) => (
@@ -481,7 +539,7 @@ const START_OPTIONS: Array<{ id: string; label: string; body: string; command?: 
 
 function StartSection() {
   return (
-    <Section id="start" number="06" label="Install" title="Use it from wherever you already work.">
+    <Section id="start" number="07" label="Install" title="Use it from wherever you already work.">
       <Tabs defaultValue="cli" className="max-w-3xl gap-4">
         <TabsList aria-label="Ways to install" className="justify-start">
           {START_OPTIONS.map((option) => (

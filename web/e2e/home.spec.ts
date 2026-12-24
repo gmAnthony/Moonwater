@@ -8,8 +8,8 @@ test('the home page explains the project, links into the catalog and never fetch
   await page.goto('/');
   await expect(page).toHaveURL(/\/$/);
   const home = page.getByTestId('home-page');
-  await expect(home.getByRole('heading', { level: 1 })).toContainText('Verifiable building blocks for sequencing pipelines');
-  for (const name of ['Change how it runs, not what it computes.', 'Small enough to ship to a browser tab.']) {
+  await expect(home.getByRole('heading', { level: 1 })).toContainText('Genomics tools that run on the computer you already have');
+  for (const name of ['Bioinformatics shouldn’t need a server room.', 'Change how it runs, not what it computes.', 'Small enough to ship to a browser tab.']) {
     await expect(home.getByRole('heading', { level: 2, name })).toBeVisible();
   }
   // Counts come from the served snapshot, not hard-coded copy.

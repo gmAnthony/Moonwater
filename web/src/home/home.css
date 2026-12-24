@@ -108,6 +108,28 @@
   stroke: var(--mw-grey);
 }
 
+.mw-chart .mw-dot {
+  fill: var(--mw-ink);
+  stroke: var(--background);
+  stroke-width: 1.5;
+}
+
+.mw-chart .mw-dot-bounded {
+  fill: var(--background);
+  stroke: var(--mw-ink);
+  stroke-width: 1.25;
+}
+
+.mw-chart .mw-dot-full {
+  fill: var(--mw-grey);
+}
+
+.mw-chart .mw-ring {
+  fill: none;
+  stroke: var(--mw-ink);
+  stroke-width: 1;
+}
+
 .mw-chart .mw-halo {
   paint-order: stroke;
   stroke: var(--background);
