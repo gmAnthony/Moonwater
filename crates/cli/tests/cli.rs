@@ -1987,3 +1987,89 @@ fn fastq_pair_check_multi_input_cli_report_and_reject() {
         Some("length_mismatch")
     );
 }
+
+#[test]
+fn bam_allele_counts_shortcut_threads_parity_and_validation() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let fx = root.join("crates/bam-allele-counts/fixtures");
+    let bam_path = fx.join("sample.bam");
+    let sites_path = fx.join("sites.vcf");
+    let expected = std::fs::read(fx.join("expected-default.json")).unwrap();
+
+    // 1. Help text advertises --threads <N|auto>
+    let help = moonwater_bin()
+        .args(["bam-allele-counts", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let help_text = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help_text.contains("--threads <N|auto>"),
+        "expected --threads in bam-allele-counts --help:\n{help_text}"
+    );
+
+    // 2. Default (omitted), --threads auto, --threads 1, and --threads 4 produce identical output
+    let run_with_threads = |mode: Option<&str>| {
+        let mut cmd = moonwater_bin();
+        cmd.args([
+            "bam-allele-counts",
+            "--alignments",
+            bam_path.to_str().unwrap(),
+            "--sites",
+            sites_path.to_str().unwrap(),
+        ]);
+        if let Some(m) = mode {
+            cmd.args(["--threads", m]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "bam-allele-counts mode={mode:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let out_default = run_with_threads(None);
+    let out_auto = run_with_threads(Some("auto"));
+    let out_t1 = run_with_threads(Some("1"));
+    let out_t4 = run_with_threads(Some("4"));
+    assert_eq!(out_default, expected);
+    assert_eq!(out_auto, out_t1);
+    assert_eq!(out_t4, out_t1);
+    assert_eq!(out_default, out_t1);
+
+    // 3. Reject --threads 0 and invalid --threads values with exit code 3 (`invalid_config`)
+    for bad in ["0", "bogus", "AUTO"] {
+        let res = moonwater_bin()
+            .args([
+                "bam-allele-counts",
+                "--alignments",
+                bam_path.to_str().unwrap(),
+                "--sites",
+                sites_path.to_str().unwrap(),
+                "--threads",
+                bad,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            res.status.code(),
+            Some(3),
+            "bam-allele-counts --threads {bad} should exit 3, stderr: {}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let err = parse_json(std::str::from_utf8(&res.stderr).unwrap()).unwrap();
+        assert_eq!(
+            err.as_object()
+                .unwrap()
+                .get("kind")
+                .and_then(JsonValue::as_str),
+            Some("invalid_config")
+        );
+    }
+}

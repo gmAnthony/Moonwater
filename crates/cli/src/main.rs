@@ -2383,6 +2383,7 @@ Scientific configuration:
 
 Execution & I/O options:
   -o, --output <FILE>                Output file path (default: stdout, or `-`)
+  --threads <N|auto>                 Intra-tool worker threads >= 1 or `auto` (default: auto on native, 128 KiB small-file bypass; 1 on wasm32)
   --receipt <FILE>                   Write SHA-256 provenance receipt JSON on success
   --max-decompressed-bytes <BYTES>   Maximum decompressed BAM bytes (default: 4294967296)
   --max-line-bytes <BYTES>           Maximum bytes per VCF line (default: 1048576)
@@ -2398,6 +2399,7 @@ fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
     let mut output_path: Option<String> = None;
     let mut receipt_path: Option<String> = None;
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -2486,6 +2488,15 @@ fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
                         .clone(),
                 );
             }
+            "--threads" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--threads requires a positive integer >= 1 or `auto`")
+                        .with_tool(tool.id)
+                })?;
+                threads_spec = parse_threads_spec(raw)
+                    .map_err(|msg| CliError::config(msg).with_tool(tool.id))?;
+            }
             "--receipt" => {
                 i += 1;
                 let path = args
@@ -2565,6 +2576,9 @@ fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
     let mut input_ports = BTreeMap::new();
     input_ports.insert("alignments".to_string(), alignments_path);
     input_ports.insert("sites".to_string(), sites_path);
+
+    let port_paths: Vec<&str> = input_ports.values().map(String::as_str).collect();
+    limits.threads = resolve_threads(threads_spec, &port_paths);
 
     let want_receipt = receipt_path.is_some();
     let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();

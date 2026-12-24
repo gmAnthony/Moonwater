@@ -7,7 +7,7 @@
 //! - Explicit `IDX=<n>` attributes in a BCF header are honored verbatim; when
 //!   omitted, sequential unused integer IDs are assigned in declaration order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::error::BcfError;
 
@@ -53,19 +53,29 @@ pub struct BcfHeader {
     /// Contig dictionary indexed by BCF `chrom` ID (`0..`).
     contigs_by_idx: Vec<Option<String>>,
     /// Reverse contig map: contig name -> BCF `chrom` ID.
-    contig_to_idx: BTreeMap<String, i32>,
+    contig_to_idx: HashMap<String, i32>,
     /// Unified string dictionary (`##FILTER`, `##INFO`, `##FORMAT`), with `0 => "PASS"`.
     strings_by_idx: Vec<Option<String>>,
     /// Reverse string map: tag ID -> BCF string dictionary ID.
-    string_to_idx: BTreeMap<String, i32>,
+    string_to_idx: HashMap<String, i32>,
     /// Declared `##INFO` definitions keyed by tag ID.
-    info_defs: BTreeMap<String, HeaderTagDef>,
+    info_defs: HashMap<String, HeaderTagDef>,
     /// Declared `##FORMAT` definitions keyed by tag ID.
-    format_defs: BTreeMap<String, HeaderTagDef>,
+    format_defs: HashMap<String, HeaderTagDef>,
     /// Declared `##FILTER` IDs (always includes `"PASS"`).
-    filter_ids: BTreeSet<String>,
+    filter_ids: HashSet<String>,
     /// Precomputed `O(1)` lookup: string dictionary IDX -> `true` if `##INFO` has `Type=Flag`.
     info_is_flag_by_idx: Vec<bool>,
+    /// Dense table of declared `##INFO` definitions for `O(1)` MRU verification by string IDX.
+    info_defs_list: Vec<HeaderTagDef>,
+    /// Maps string dictionary IDX -> index in `info_defs_list` (`u32::MAX` if absent).
+    info_slot_by_idx: Vec<u32>,
+    /// Dense table of declared `##FORMAT` definitions for `O(1)` MRU verification by string IDX.
+    format_defs_list: Vec<HeaderTagDef>,
+    /// Maps string dictionary IDX -> index in `format_defs_list` (`u32::MAX` if absent).
+    format_slot_by_idx: Vec<u32>,
+    /// Precomputed string dictionary IDX for `##FORMAT=<ID=GT,...>` when declared.
+    gt_format_idx: Option<i32>,
     /// Whether the source header already included an explicit `##FILTER=<ID=PASS,...>` line.
     has_explicit_pass_filter: bool,
 }
@@ -80,18 +90,18 @@ impl BcfHeader {
         let mut saw_chrom_header = false;
 
         let mut contigs_by_idx: Vec<Option<String>> = Vec::new();
-        let mut contig_to_idx: BTreeMap<String, i32> = BTreeMap::new();
+        let mut contig_to_idx: HashMap<String, i32> = HashMap::new();
         let mut next_contig_idx: usize = 0;
 
         // Per BCFv2.2 §6.2.1, string IDX=0 is ALWAYS implicitly "PASS".
         let mut strings_by_idx: Vec<Option<String>> = vec![Some("PASS".to_string())];
-        let mut string_to_idx: BTreeMap<String, i32> = BTreeMap::new();
+        let mut string_to_idx: HashMap<String, i32> = HashMap::new();
         string_to_idx.insert("PASS".to_string(), 0);
         let mut next_string_idx: usize = 1;
 
-        let mut info_defs: BTreeMap<String, HeaderTagDef> = BTreeMap::new();
-        let mut format_defs: BTreeMap<String, HeaderTagDef> = BTreeMap::new();
-        let mut filter_ids: BTreeSet<String> = BTreeSet::new();
+        let mut info_defs: HashMap<String, HeaderTagDef> = HashMap::new();
+        let mut format_defs: HashMap<String, HeaderTagDef> = HashMap::new();
+        let mut filter_ids: HashSet<String> = HashSet::new();
         filter_ids.insert("PASS".to_string());
         let mut has_explicit_pass_filter = false;
 
@@ -311,15 +321,35 @@ impl BcfHeader {
         }
 
         let mut info_is_flag_by_idx = vec![false; strings_by_idx.len()];
-        for def in info_defs.values() {
-            if def.tag_type == TagType::Flag {
-                if let Ok(u) = usize::try_from(def.idx) {
-                    if u < info_is_flag_by_idx.len() {
+        let mut info_defs_list: Vec<HeaderTagDef> = info_defs.values().cloned().collect();
+        info_defs_list.sort_by_key(|d| d.idx);
+        let mut info_slot_by_idx = vec![u32::MAX; strings_by_idx.len()];
+        for (slot, def) in info_defs_list.iter().enumerate() {
+            if let Ok(u) = usize::try_from(def.idx) {
+                if u < info_is_flag_by_idx.len() {
+                    if def.tag_type == TagType::Flag {
                         info_is_flag_by_idx[u] = true;
+                    }
+                    if let Ok(slot_u32) = u32::try_from(slot) {
+                        info_slot_by_idx[u] = slot_u32;
                     }
                 }
             }
         }
+
+        let mut format_defs_list: Vec<HeaderTagDef> = format_defs.values().cloned().collect();
+        format_defs_list.sort_by_key(|d| d.idx);
+        let mut format_slot_by_idx = vec![u32::MAX; strings_by_idx.len()];
+        for (slot, def) in format_defs_list.iter().enumerate() {
+            if let Ok(u) = usize::try_from(def.idx) {
+                if u < format_slot_by_idx.len() {
+                    if let Ok(slot_u32) = u32::try_from(slot) {
+                        format_slot_by_idx[u] = slot_u32;
+                    }
+                }
+            }
+        }
+        let gt_format_idx = format_defs.get("GT").map(|d| d.idx);
 
         Ok(Self {
             raw_lines,
@@ -332,6 +362,11 @@ impl BcfHeader {
             format_defs,
             filter_ids,
             info_is_flag_by_idx,
+            info_defs_list,
+            info_slot_by_idx,
+            format_defs_list,
+            format_slot_by_idx,
+            gt_format_idx,
             has_explicit_pass_filter,
         })
     }
@@ -364,6 +399,9 @@ impl BcfHeader {
     /// Look up BCF string dictionary ID for a FILTER/INFO/FORMAT tag name.
     #[inline]
     pub fn string_idx(&self, name: &str) -> Option<i32> {
+        if name == "PASS" {
+            return Some(0);
+        }
         self.string_to_idx.get(name).copied()
     }
 
@@ -371,6 +409,18 @@ impl BcfHeader {
     #[inline]
     pub fn info_def(&self, id: &str) -> Option<&HeaderTagDef> {
         self.info_defs.get(id)
+    }
+
+    /// `O(1)` lookup of a declared `##INFO` definition by string dictionary IDX.
+    #[inline]
+    pub(crate) fn info_def_by_idx(&self, idx: i32) -> Option<&HeaderTagDef> {
+        let u = usize::try_from(idx).ok()?;
+        let slot = *self.info_slot_by_idx.get(u)?;
+        if slot == u32::MAX {
+            None
+        } else {
+            self.info_defs_list.get(slot as usize)
+        }
     }
 
     /// `O(1)` lookup: true if string dictionary `idx` is a declared `##INFO` with `Type=Flag`.
@@ -388,10 +438,28 @@ impl BcfHeader {
         self.format_defs.get(id)
     }
 
+    /// `O(1)` lookup of a declared `##FORMAT` definition by string dictionary IDX.
+    #[inline]
+    pub(crate) fn format_def_by_idx(&self, idx: i32) -> Option<&HeaderTagDef> {
+        let u = usize::try_from(idx).ok()?;
+        let slot = *self.format_slot_by_idx.get(u)?;
+        if slot == u32::MAX {
+            None
+        } else {
+            self.format_defs_list.get(slot as usize)
+        }
+    }
+
+    /// Precomputed string dictionary IDX for declared `##FORMAT=<ID=GT,...>`.
+    #[inline]
+    pub(crate) fn gt_format_idx(&self) -> Option<i32> {
+        self.gt_format_idx
+    }
+
     /// True if `id` is a declared `##FILTER` ID (always true for `"PASS"`).
     #[inline]
     pub fn is_declared_filter(&self, id: &str) -> bool {
-        self.filter_ids.contains(id)
+        id == "PASS" || self.filter_ids.contains(id)
     }
 
     /// Render the VCF header text for `bcf-to-vcf`, optionally stripping `,IDX=<n>` attributes.
@@ -520,7 +588,7 @@ fn intern_string(
     id: &str,
     explicit_idx: Option<usize>,
     strings_by_idx: &mut Vec<Option<String>>,
-    string_to_idx: &mut BTreeMap<String, i32>,
+    string_to_idx: &mut HashMap<String, i32>,
     next_string_idx: &mut usize,
 ) -> Result<i32, BcfError> {
     if let Some(&existing) = string_to_idx.get(id) {

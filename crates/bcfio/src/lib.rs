@@ -179,4 +179,157 @@ mod tests {
         assert!(!reader.next_record(&mut out_rec).unwrap());
         assert!(reader.finish(true).unwrap());
     }
+
+    #[test]
+    fn diploid_gt_fast_path_and_fallbacks_roundtrip_identically() {
+        let hdr = BcfHeader::parse(SAMPLE_HEADER).unwrap();
+        let mut scratch = BcfCodecScratch::new();
+        let mut rec = BcfRecordBuf::default();
+        let mut line = String::new();
+
+        // Standard diploid GT-only and multi-field FORMAT cases
+        let cases: &[(&str, [&str; 2], &str)] = &[
+            ("GT", ["0/0", "0/1"], "GT\t0/0\t0/1"),
+            ("GT", ["1/0", "1/1"], "GT\t1/0\t1/1"),
+            ("GT", ["./.", ".|."], "GT\t./.\t.|."),
+            ("GT", ["0|0", "0|1"], "GT\t0|0\t0|1"),
+            ("GT", ["1|0", "1|1"], "GT\t1|0\t1|1"),
+            ("GT", ["./1", "0|."], "GT\t./1\t0|."),
+            ("GT", ["0/2", "9|9"], "GT\t0/2\t9|9"),
+            // Fallback cases (haploid, missing, polyploid, multi-digit)
+            ("GT", ["0/1", "."], "GT\t0/1\t."),
+            ("GT", ["0/1/2", "1|0"], "GT\t0/1/2\t1|0"),
+            ("GT", ["0/10", "1/1"], "GT\t0/10\t1/1"),
+            ("GT", ["1", "0"], "GT\t1\t0"),
+            // Multi-field FORMAT
+            ("GT:DP", ["0/1:30", "1|1:42"], "GT:DP\t0/1:30\t1|1:42"),
+            ("GT:DP", ["0/1:30", ".:42"], "GT:DP\t0/1:30\t.:42"),
+            ("GT:DP", ["0/1", "1|0:5"], "GT:DP\t0/1:.\t1|0:5"),
+        ];
+
+        for (i, &(fmt, samples, expected_tail)) in cases.iter().enumerate() {
+            encode_vcf_fields_to_record_with_scratch(
+                &hdr,
+                (i + 1) as u64,
+                "chr1",
+                100 + i as u64,
+                ".",
+                "A",
+                "G",
+                "60",
+                "PASS",
+                "DP=50",
+                Some(fmt),
+                &samples,
+                &mut rec,
+                &mut scratch,
+            )
+            .unwrap();
+            line.clear();
+            decode_record_to_vcf_line_with_scratch(
+                &hdr,
+                &rec,
+                (i + 1) as u64,
+                &mut line,
+                &mut scratch,
+            )
+            .unwrap();
+            let expected = format!(
+                "chr1\t{}\t.\tA\tG\t60\tPASS\tDP=50\t{expected_tail}\n",
+                100 + i
+            );
+            assert_eq!(
+                line, expected,
+                "mismatch on case {i}: fmt={fmt} samples={samples:?}"
+            );
+        }
+
+        // Malformed extra colon in GT-only FORMAT must still error via fallback
+        let err = encode_vcf_fields_to_record_with_scratch(
+            &hdr,
+            99,
+            "chr1",
+            200,
+            ".",
+            "A",
+            "G",
+            ".",
+            "PASS",
+            ".",
+            Some("GT"),
+            &["0/1", "0/1:30"],
+            &mut rec,
+            &mut scratch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, BcfError::InvalidRecord { .. }));
+    }
+
+    #[test]
+    fn scratch_mru_caches_remain_sound_across_different_headers() {
+        let hdr_a = BcfHeader::parse(SAMPLE_HEADER).unwrap();
+        let hdr_b_text = "\
+##fileformat=VCFv4.2
+##contig=<ID=chr2,length=100000>
+##contig=<ID=chr1,length=100000>
+##INFO=<ID=AC,Number=A,Type=Integer,Description=\"AC\">
+##INFO=<ID=AF,Number=A,Type=Float,Description=\"AF\">
+##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Sample depth\">
+##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2
+";
+        let hdr_b = BcfHeader::parse(hdr_b_text).unwrap();
+        assert_ne!(hdr_a.contig_idx("chr1"), hdr_b.contig_idx("chr1"));
+        assert_ne!(
+            hdr_a.info_def("DP").unwrap().idx,
+            hdr_b.info_def("DP").unwrap().idx
+        );
+
+        let mut scratch = BcfCodecScratch::new();
+        let mut rec_a = BcfRecordBuf::default();
+        let mut rec_b = BcfRecordBuf::default();
+        let mut line = String::new();
+
+        encode_vcf_fields_to_record_with_scratch(
+            &hdr_a,
+            1,
+            "chr1",
+            10,
+            ".",
+            "A",
+            "G",
+            "50",
+            "PASS",
+            "DP=20",
+            Some("GT:DP"),
+            &["0/1:10", "1/1:10"],
+            &mut rec_a,
+            &mut scratch,
+        )
+        .unwrap();
+        encode_vcf_fields_to_record_with_scratch(
+            &hdr_b,
+            1,
+            "chr1",
+            10,
+            ".",
+            "A",
+            "G",
+            "50",
+            "PASS",
+            "DP=20",
+            Some("GT:DP"),
+            &["0/1:10", "1/1:10"],
+            &mut rec_b,
+            &mut scratch,
+        )
+        .unwrap();
+
+        decode_record_to_vcf_line(&hdr_b, &rec_b, 1, &mut line).unwrap();
+        assert_eq!(
+            line,
+            "chr1\t10\t.\tA\tG\t50\tPASS\tDP=20\tGT:DP\t0/1:10\t1/1:10\n"
+        );
+    }
 }

@@ -269,10 +269,8 @@ pub fn compress_bgzf_bytes_into(
         return Ok(());
     }
     let mut compressor = Compress::new(Compression::new(compression_level), false);
-    let mut scratch = Vec::with_capacity(plain.len().min(BGZF_MAX_ISIZE) + 128);
     for chunk in plain.chunks(BGZF_MAX_ISIZE) {
-        compress_bgzf_chunk_into(chunk, &mut compressor, &mut scratch, out)
-            .map_err(BamError::Io)?;
+        compress_bgzf_chunk_into(chunk, &mut compressor, out).map_err(BamError::Io)?;
     }
     Ok(())
 }
