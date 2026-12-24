@@ -97,22 +97,32 @@ report(count, bases, mn, mx, gc, lengths)
 '''
 
 
+# A tiny separate spawner keeps this script's own memory out of the child's
+# ru_maxrss (a forked child counts the parent's pages until it execs).
+SPAWNER = r"""
+import json, os, sys, time
+out = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+t0 = time.perf_counter()
+pid = os.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
+    os.execvp(sys.argv[2], sys.argv[2:])
+_, status, usage = os.wait4(pid, 0)
+wall = (time.perf_counter() - t0) * 1000
+print(json.dumps({"wall": wall, "maxrss": usage.ru_maxrss, "code": os.waitstatus_to_exitcode(status)}))
+"""
+
+
 def run_once(cmd: list[str]) -> tuple[float, float, str]:
-    """Wall ms, peak RSS MiB, stdout. posix_spawn, so the child's peak RSS excludes this script."""
-    with tempfile.TemporaryFile() as out:
-        actions = [
-            (os.POSIX_SPAWN_DUP2, out.fileno(), 1),
-            (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
-        ]
-        t0 = time.perf_counter()
-        pid = os.posix_spawnp(cmd[0], cmd, os.environ, file_actions=actions)
-        _, status, usage = os.wait4(pid, 0)
-        wall = (time.perf_counter() - t0) * 1000
-        if os.waitstatus_to_exitcode(status) != 0:
+    """Wall ms, peak RSS MiB, stdout."""
+    with tempfile.NamedTemporaryFile() as out:
+        spawned = subprocess.run([sys.executable, "-I", "-S", "-c", SPAWNER, out.name, *cmd], capture_output=True, text=True, check=True)
+        r = json.loads(spawned.stdout)
+        if r["code"] != 0:
             raise SystemExit(f"command failed: {cmd}")
-        rss = usage.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
-        out.seek(0)
-        return wall, rss, out.read().decode()
+        rss = r["maxrss"] / (1024 * 1024 if sys.platform == "darwin" else 1024)
+        return r["wall"], rss, Path(out.name).read_text()
 
 
 def measure(name: str, cmd: list[str], reps: int) -> dict:
@@ -238,7 +248,7 @@ def main() -> int:
                 "python": python_version,
                 "biopython": bio_version,
                 "seqkit": seqkit_version,
-                "method": "median wall time on a warm page cache after one warm-up; peak RSS from wait4 ru_maxrss",
+                "method": "median wall time on a warm page cache after one warm-up; peak RSS from wait4 ru_maxrss via a minimal python3 -I -S fork spawner (a few MiB floor)",
             },
             "results": [{k: v for k, v in r.items() if k != "stdout"} for r in results],
         }
