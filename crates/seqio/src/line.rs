@@ -82,7 +82,7 @@ pub(crate) fn read_line<R: BufRead>(
             break;
         }
         any = true;
-        let newline = buf.iter().position(|&b| b == b'\n');
+        let newline = find_newline(buf);
         let take = newline.unwrap_or(buf.len());
         let new_len = out.len().checked_add(take).ok_or(LineError::TooLong)?;
         if new_len > cap {
@@ -116,5 +116,97 @@ pub(crate) fn looks_compressed(prefix: &[u8]) -> bool {
 
 /// Index of the first byte outside `0x21..=0x7E`, if any.
 pub(crate) fn first_non_graphic(bytes: &[u8]) -> Option<usize> {
-    bytes.iter().position(|&b| !(0x21..=0x7e).contains(&b))
+    first_match(bytes, |b| !(0x21..=0x7e).contains(&b))
+}
+
+/// Index of the first `\n`, if any.
+pub(crate) fn find_newline(bytes: &[u8]) -> Option<usize> {
+    first_match(bytes, |b| b == b'\n')
+}
+
+/// Bytes tested per block in [`first_match`].
+const BLOCK: usize = 32;
+
+/// Index of the first byte for which `hit` is true.
+///
+/// Returns exactly what `bytes.iter().position(|&b| hit(b))` returns. Each
+/// 32-byte block is first tested with no early exit, which the compiler turns
+/// into vector instructions; only a block that contains a hit is rescanned byte
+/// by byte. A plain early-exit `position` loop cannot be vectorized, and on
+/// FASTQ input it was about 85% of parse time (newline search plus the
+/// printable-byte check).
+#[inline(always)]
+fn first_match(bytes: &[u8], hit: impl Fn(u8) -> bool) -> Option<usize> {
+    let mut chunks = bytes.chunks_exact(BLOCK);
+    let mut base = 0;
+    for chunk in &mut chunks {
+        if chunk.iter().fold(false, |any, &b| any | hit(b)) {
+            return chunk.iter().position(|&b| hit(b)).map(|i| base + i);
+        }
+        base += BLOCK;
+    }
+    chunks
+        .remainder()
+        .iter()
+        .position(|&b| hit(b))
+        .map(|i| base + i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn naive_graphic(bytes: &[u8]) -> Option<usize> {
+        bytes.iter().position(|&b| !(0x21..=0x7e).contains(&b))
+    }
+
+    fn naive_newline(bytes: &[u8]) -> Option<usize> {
+        bytes.iter().position(|&b| b == b'\n')
+    }
+
+    #[test]
+    fn block_scans_match_naive_at_every_position_and_length() {
+        // Lengths around one, two and three blocks; a single hit at every index.
+        for len in 0..=3 * BLOCK + 1 {
+            let clean = vec![b'A'; len];
+            assert_eq!(first_non_graphic(&clean), None, "len {len}");
+            assert_eq!(find_newline(&clean), None, "len {len}");
+            for at in 0..len {
+                for bad in [b'\n', b' ', 0x00, 0x20, 0x7f, 0x80, 0xff] {
+                    let mut v = clean.clone();
+                    v[at] = bad;
+                    assert_eq!(
+                        first_non_graphic(&v),
+                        naive_graphic(&v),
+                        "len {len} at {at} byte {bad:#x}"
+                    );
+                    assert_eq!(
+                        find_newline(&v),
+                        naive_newline(&v),
+                        "len {len} at {at} byte {bad:#x}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn first_of_several_hits_wins() {
+        let mut v = vec![b'C'; 3 * BLOCK];
+        for at in [BLOCK - 1, BLOCK, 2 * BLOCK + 5] {
+            v[at] = b'\n';
+        }
+        assert_eq!(find_newline(&v), Some(BLOCK - 1));
+        assert_eq!(first_non_graphic(&v), Some(BLOCK - 1));
+    }
+
+    #[test]
+    fn every_byte_value_is_classified_like_naive() {
+        for b in 0..=255u8 {
+            let mut v = vec![b'G'; 2 * BLOCK + 3];
+            v[BLOCK + 2] = b;
+            assert_eq!(first_non_graphic(&v), naive_graphic(&v), "byte {b:#x}");
+            assert_eq!(find_newline(&v), naive_newline(&v), "byte {b:#x}");
+        }
+    }
 }

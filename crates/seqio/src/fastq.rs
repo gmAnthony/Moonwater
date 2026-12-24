@@ -174,7 +174,7 @@ impl<R: BufRead> FastqReader<R> {
                 let mut cur = pos;
                 let mut ok4 = true;
                 for _ in 0..4 {
-                    if let Some(rel) = buf[cur..].iter().position(|&b| b == b'\n') {
+                    if let Some(rel) = line::find_newline(&buf[cur..]) {
                         cur += rel + 1;
                     } else {
                         ok4 = false;
