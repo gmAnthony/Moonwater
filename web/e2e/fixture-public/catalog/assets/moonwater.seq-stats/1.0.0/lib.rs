@@ -380,7 +380,6 @@ impl Accumulator {
         Ok(())
     }
 
-    #[cfg(any(not(target_arch = "wasm32"), test))]
     fn merge_from(&mut self, other: Accumulator) -> Result<(), Error> {
         let new_record_count = self
             .record_count
@@ -876,6 +875,11 @@ impl SeqStatsRecordSink {
     /// Observe one decoded sequence slice from a shared fused FASTA/FASTQ reader.
     pub fn observe_seq(&mut self, seq: &[u8]) -> Result<(), Error> {
         self.acc.push(seq)
+    }
+
+    /// Merge another [`SeqStatsRecordSink`] into `self` associatively (deterministic across thread counts).
+    pub fn merge(&mut self, other: Self) -> Result<(), Error> {
+        self.acc.merge_from(other.acc)
     }
 
     /// Finalize exact [`Stats`].

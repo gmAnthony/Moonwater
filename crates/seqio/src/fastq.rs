@@ -60,6 +60,188 @@ impl<R: BufRead> FastqReader<R> {
         }
     }
 
+    /// Construct a reader starting at explicit `initial_line` (0-based lines already consumed)
+    /// and `initial_records` (0-based records already consumed), for deterministic chunk-parallel
+    /// workers sharing exact line/record error attribution with sequential [`Self::read_record`].
+    pub fn with_offsets(
+        inner: R,
+        limits: ReaderLimits,
+        initial_line: u64,
+        initial_records: u64,
+    ) -> Self {
+        FastqReader {
+            inner,
+            limits,
+            line: initial_line,
+            records: initial_records,
+            started: true,
+            failed: false,
+            scratch: Vec::new(),
+        }
+    }
+
+    /// Read a batch of complete 4-line FASTQ records into `out` (up to approximately
+    /// `target_bytes`), returning `Ok(Some((initial_line, first_rec_idx, record_count)))`
+    /// where `initial_line` and `first_rec_idx` can be passed straight to [`Self::with_offsets`].
+    pub fn read_raw_chunk(
+        &mut self,
+        target_bytes: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<Option<(u64, u64, u64)>, Error> {
+        if self.failed {
+            return Err(Error::new(ErrorKind::AfterError, None, None));
+        }
+        out.clear();
+        let max = self.limits.max_record_bytes;
+        let target = target_bytes.max(1);
+
+        // Skip leading / inter-record blank lines with exact compressed-input detection.
+        loop {
+            let next = match line::peek(&mut self.inner) {
+                Ok(n) => n,
+                Err(e) => {
+                    self.failed = true;
+                    return Err(self.io_err(e, false));
+                }
+            };
+            match next {
+                None => return Ok(None),
+                Some(b'@') => break,
+                Some(_) => {}
+            }
+            if !self.started && !matches!(next, Some(b'\n' | b'\r')) {
+                self.line = 1;
+                let (prefix, n) = match line::read_prefix::<R, 6>(&mut self.inner) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.failed = true;
+                        return Err(self.io_err(e, false));
+                    }
+                };
+                self.failed = true;
+                if line::looks_compressed(&prefix[..n]) {
+                    return Err(Error::new(ErrorKind::CompressedInput, Some(1), None));
+                }
+                return Err(self.err(ErrorKind::MissingHeader, false));
+            }
+            self.line += 1;
+            self.scratch.clear();
+            match line::read_line(&mut self.inner, &mut self.scratch, max) {
+                Ok(_) => {}
+                Err(LineError::Io(e)) => {
+                    self.failed = true;
+                    return Err(self.io_err(e, false));
+                }
+                Err(LineError::TooLong) => {
+                    self.failed = true;
+                    return Err(self.err(ErrorKind::MissingHeader, false));
+                }
+            }
+            self.started = true;
+            if !self.scratch.is_empty() {
+                self.failed = true;
+                return Err(self.err(ErrorKind::MissingHeader, false));
+            }
+        }
+        self.started = true;
+
+        let initial_line = self.line;
+        let first_rec_idx = self.records;
+        let mut count: u64 = 0;
+
+        // Fast path: scan complete 4-line records directly inside `fill_buf()`.
+        while out.len() < target {
+            let buf = match fill_fastq(&mut self.inner) {
+                Ok(b) => b,
+                Err(e) => {
+                    if count > 0 {
+                        return Ok(Some((initial_line, first_rec_idx, count)));
+                    }
+                    self.failed = true;
+                    return Err(self.io_err(e, false));
+                }
+            };
+            if buf.is_empty() {
+                break;
+            }
+            let mut pos = 0usize;
+            let mut took_any = false;
+            while pos < buf.len() && out.len() + pos < target {
+                if buf[pos] != b'@' {
+                    break;
+                }
+                // Find 4 newlines inside `buf[pos..]`.
+                let mut cur = pos;
+                let mut ok4 = true;
+                for _ in 0..4 {
+                    if let Some(rel) = buf[cur..].iter().position(|&b| b == b'\n') {
+                        cur += rel + 1;
+                    } else {
+                        ok4 = false;
+                        break;
+                    }
+                }
+                if !ok4 {
+                    break;
+                }
+                pos = cur;
+                self.line += 4;
+                self.records += 1;
+                count += 1;
+                took_any = true;
+            }
+            if took_any {
+                out.extend_from_slice(&buf[..pos]);
+                self.inner.consume(pos);
+                continue;
+            }
+            if count > 0 {
+                // Next record spans buffer refill or starts with a blank/malformed line;
+                // flush accumulated chunk now so next call handles it cleanly.
+                break;
+            }
+
+            // Slow path (`count == 0`): copy 1 full 4-line record across buffer refills.
+            let line_cap = max.saturating_add(4);
+            let mut lines_copied = 0u64;
+            for _ in 0..4 {
+                self.scratch.clear();
+                match line::read_line(&mut self.inner, &mut self.scratch, line_cap) {
+                    Ok(Line::Read) => {
+                        out.extend_from_slice(&self.scratch);
+                        out.push(b'\n');
+                        lines_copied += 1;
+                    }
+                    Ok(Line::Eof) => break,
+                    Err(LineError::Io(e)) => {
+                        self.failed = true;
+                        return Err(self.io_err(e, true));
+                    }
+                    Err(LineError::TooLong) => {
+                        // Emit enough bytes so the worker reports exact `RecordTooLarge`
+                        // (or `SeparatorMismatch` on line 3) at the exact line & record.
+                        out.extend_from_slice(&self.scratch);
+                        out.push(b'A');
+                        out.push(b'\n');
+                        self.failed = true;
+                        lines_copied += 1;
+                        break;
+                    }
+                }
+            }
+            self.line += lines_copied;
+            self.records += 1;
+            count += 1;
+            break;
+        }
+
+        if count == 0 {
+            Ok(None)
+        } else {
+            Ok(Some((initial_line, first_rec_idx, count)))
+        }
+    }
+
     /// Read the next record into `record`, reusing its buffers.
     ///
     /// Returns `Ok(true)` when a record was read and `Ok(false)` at end of input.
@@ -261,4 +443,18 @@ impl<R: BufRead> Iterator for FastqReader<R> {
             Err(e) => Some(Err(e)),
         }
     }
+}
+
+fn fill_fastq<R: BufRead>(r: &mut R) -> std::io::Result<&[u8]> {
+    let len = loop {
+        match r.fill_buf() {
+            Ok(buf) => break buf.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    if len == 0 {
+        return Ok(&[]);
+    }
+    r.fill_buf()
 }

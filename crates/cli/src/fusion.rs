@@ -1608,21 +1608,338 @@ fn emit_seq_filter_fanout_kernel(out: &mut String, k: &SeqFilterFanoutKernel) {
     let _ = writeln!(
         out,
         r#"    let reader_limits = moonwater_seqio::ReaderLimits::new(limits.max_record_bytes);
-    let mut reader = moonwater_seqio::{reader_ty}::with_limits(seq_reader, reader_limits);
-    let mut rec = moonwater_seqio::{record_ty}::default();
-    while reader.read_record(&mut rec).map_err(|seq_err| {{
-        map_seqio_err(
-            &format!("{{:?}}", seq_err.kind()),
-            seq_err.to_string(),
-            seq_err.line(),
-            seq_err.record_index(),
-        )
-        .with_step({fstep_lit})
-        .with_tool("moonwater.seq-filter")
-    }})? {{
-        if !moonwater_seq_filter::keep_sequence(&rec.seq, &filter_cfg) {{
-            continue;
-        }}"#
+    let mut reader = moonwater_seqio::{reader_ty}::with_limits(seq_reader, reader_limits);"#
+    );
+
+    if matches!(k.format, SeqFormat::Fastq) {
+        let mut par_cond = "limits.threads > 1".to_string();
+        for (ci, c) in k.consumers.iter().enumerate() {
+            match c.kind {
+                SeqConsumerKind::SeqQual => {
+                    let _ = write!(par_cond, " && !sink_{ci}.rejects_low_quality()");
+                }
+                SeqConsumerKind::SeqKmer => {
+                    let _ = write!(par_cond, " && !sink_{ci}.rejects_ambiguous()");
+                }
+                SeqConsumerKind::SeqStats => {}
+            }
+        }
+        let _ = writeln!(out, "    let mut ran_parallel = false;");
+        let _ = writeln!(out, "    #[cfg(not(target_arch = \"wasm32\"))]");
+        let _ = writeln!(out, "    if {par_cond} {{");
+        let _ = writeln!(
+            out,
+            r#"        ran_parallel = true;
+        let n_threads = limits.threads;
+        let chan_cap = n_threads.saturating_mul(2).max(2);
+        let (work_tx, work_rx) = std::sync::mpsc::sync_channel::<(Vec<u8>, u64, u64)>(chan_cap);
+        let work_rx = Arc::new(std::sync::Mutex::new(work_rx));
+        let (recycle_tx, recycle_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(chan_cap + n_threads);
+        let earliest_err_rec = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+        let (reader_err, worker_outputs) = std::thread::scope(|scope| {{
+            let filter_cfg_ref = &filter_cfg;"#
+        );
+        for (ci, c) in k.consumers.iter().enumerate() {
+            match c.kind {
+                SeqConsumerKind::SeqStats => {
+                    let _ = writeln!(
+                        out,
+                        "            let worker_lim_{ci} = moonwater_seq_stats::Limits::new(limits.max_record_bytes, usize::MAX);"
+                    );
+                }
+                SeqConsumerKind::SeqQual => {
+                    let _ = writeln!(out, "            let cfg_{ci}_ref = &cfg_{ci};");
+                }
+                SeqConsumerKind::SeqKmer => {
+                    let _ = writeln!(out, "            let cfg_{ci}_ref = &cfg_{ci};");
+                    let _ = writeln!(out, "            let lim_{ci}_ref = &lim_{ci};");
+                }
+            }
+        }
+        let _ = writeln!(
+            out,
+            r#"            let mut handles = Vec::with_capacity(n_threads);
+            for _ in 0..n_threads {{
+                let rx = Arc::clone(&work_rx);
+                let rec_tx = recycle_tx.clone();
+                let err_fence = Arc::clone(&earliest_err_rec);
+                handles.push(scope.spawn(move || {{"#
+        );
+        for (ci, c) in k.consumers.iter().enumerate() {
+            match c.kind {
+                SeqConsumerKind::SeqStats => {
+                    let _ = writeln!(
+                        out,
+                        "                    let mut local_{ci} = moonwater_seq_stats::SeqStatsRecordSink::new(&worker_lim_{ci});"
+                    );
+                }
+                SeqConsumerKind::SeqQual => {
+                    let _ = writeln!(
+                        out,
+                        "                    let mut local_{ci} = moonwater_seq_qual::SeqQualRecordSink::new(cfg_{ci}_ref);"
+                    );
+                }
+                SeqConsumerKind::SeqKmer => {
+                    let _ = writeln!(
+                        out,
+                        "                    let mut local_{ci} = moonwater_seq_kmer::SeqKmerRecordSink::new(cfg_{ci}_ref, lim_{ci}_ref).expect(\"validated seq-kmer config\");"
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            out,
+            r#"                    let mut rec = moonwater_seqio::FastqRecord::default();
+                    let mut first_err: Option<(u64, RunnerError)> = None;
+                    loop {{
+                        let msg = {{
+                            let guard = rx.lock().expect("fused fastq worker queue poisoned");
+                            guard.recv()
+                        }};
+                        let Ok((chunk, init_line, first_rec_idx)) = msg else {{
+                            break;
+                        }};
+                        if first_rec_idx >= err_fence.load(std::sync::atomic::Ordering::Acquire) {{
+                            let _ = rec_tx.try_send(chunk);
+                            break;
+                        }}
+                        let mut cr = moonwater_seqio::FastqReader::with_offsets(&chunk[..], reader_limits, init_line, first_rec_idx);
+                        let mut hit_err = false;
+                        loop {{
+                            let rec_idx = cr.records_read();
+                            if rec_idx >= err_fence.load(std::sync::atomic::Ordering::Acquire) {{
+                                hit_err = true;
+                                break;
+                            }}
+                            match cr.read_record(&mut rec) {{
+                                Ok(false) => break,
+                                Ok(true) => {{}}
+                                Err(seq_err) => {{
+                                    let mapped = map_seqio_err(
+                                        &format!("{{:?}}", seq_err.kind()),
+                                        seq_err.to_string(),
+                                        seq_err.line(),
+                                        seq_err.record_index(),
+                                    )
+                                    .with_step({fstep_lit})
+                                    .with_tool("moonwater.seq-filter");
+                                    err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
+                                    first_err = Some((rec_idx, mapped));
+                                    hit_err = true;
+                                    break;
+                                }}
+                            }}
+                            if !moonwater_seq_filter::keep_sequence(&rec.seq, filter_cfg_ref) {{
+                                continue;
+                            }}"#
+        );
+        for (ci, c) in k.consumers.iter().enumerate() {
+            let step_id_lit = rust_str(&c.step_id);
+            let tool_id_lit = rust_str(&c.tool_id);
+            match c.kind {
+                SeqConsumerKind::SeqStats => {
+                    let _ = writeln!(
+                        out,
+                        r#"                            if let Err(err) = local_{ci}.observe_seq(&rec.seq) {{
+                                let mapped = match err {{
+                                    moonwater_seq_stats::Error::TooManyRecords {{ .. }} => RunnerError::limit("too_many_records", err.to_string()),
+                                    moonwater_seq_stats::Error::LengthOverflow => RunnerError::limit("length_overflow", err.to_string()),
+                                    other => RunnerError::input("seq_stats_error", other.to_string(), None, None),
+                                }}.with_step({step_id_lit}).with_tool({tool_id_lit});
+                                err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
+                                first_err = Some((rec_idx, mapped));
+                                hit_err = true;
+                                break;
+                            }}"#
+                    );
+                }
+                SeqConsumerKind::SeqQual => {
+                    let _ = writeln!(
+                        out,
+                        r#"                            if let Err(err) = local_{ci}.observe_qual(&rec.qual) {{
+                                let mapped = match err {{
+                                    moonwater_seq_qual::Error::InvalidQualityScore {{ record, .. }} => RunnerError::input("invalid_quality_score", err.to_string(), None, Some(record)),
+                                    moonwater_seq_qual::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+                                    other => RunnerError::input("seq_qual_error", other.to_string(), None, None),
+                                }}.with_step({step_id_lit}).with_tool({tool_id_lit});
+                                err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
+                                first_err = Some((rec_idx, mapped));
+                                hit_err = true;
+                                break;
+                            }}"#
+                    );
+                }
+                SeqConsumerKind::SeqKmer => {
+                    let _ = writeln!(
+                        out,
+                        r#"                            if let Err(err) = local_{ci}.observe_seq(&rec.seq) {{
+                                let mapped = match err {{
+                                    moonwater_seq_kmer::Error::InvalidBase {{ record, .. }} => RunnerError::input("invalid_base", err.to_string(), None, Some(record)),
+                                    moonwater_seq_kmer::Error::TooManyDistinctKmers {{ .. }} => RunnerError::limit("too_many_distinct_kmers", err.to_string()),
+                                    moonwater_seq_kmer::Error::CountOverflow => RunnerError::limit("count_overflow", err.to_string()),
+                                    other => RunnerError::input("seq_kmer_error", other.to_string(), None, None),
+                                }}.with_step({step_id_lit}).with_tool({tool_id_lit});
+                                err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
+                                first_err = Some((rec_idx, mapped));
+                                hit_err = true;
+                                break;
+                            }}"#
+                    );
+                }
+            }
+        }
+        let local_tuple: Vec<String> = (0..k.consumers.len())
+            .map(|ci| format!("local_{ci}"))
+            .collect();
+        let _ = writeln!(
+            out,
+            r#"                        }}
+                        let _ = rec_tx.try_send(chunk);
+                        if hit_err {{
+                            break;
+                        }}
+                    }}
+                    (({},), first_err)
+                }}));
+            }}
+            drop(work_rx);
+            drop(recycle_tx);
+            let mut reader_err: Option<(u64, RunnerError)> = None;
+            loop {{
+                if earliest_err_rec.load(std::sync::atomic::Ordering::Acquire) != u64::MAX {{
+                    break;
+                }}
+                let mut buf = recycle_rx.try_recv().unwrap_or_else(|_| Vec::with_capacity(256 * 1024));
+                match reader.read_raw_chunk(256 * 1024, &mut buf) {{
+                    Ok(Some((il, fr, _))) => {{
+                        if work_tx.send((buf, il, fr)).is_err() {{
+                            break;
+                        }}
+                    }}
+                    Ok(None) => break,
+                    Err(seq_err) => {{
+                        let err_rec = reader.records_read();
+                        let mapped = map_seqio_err(
+                            &format!("{{:?}}", seq_err.kind()),
+                            seq_err.to_string(),
+                            seq_err.line(),
+                            seq_err.record_index(),
+                        )
+                        .with_step({fstep_lit})
+                        .with_tool("moonwater.seq-filter");
+                        earliest_err_rec.fetch_min(err_rec, std::sync::atomic::Ordering::AcqRel);
+                        reader_err = Some((err_rec, mapped));
+                        break;
+                    }}
+                }}
+            }}
+            drop(work_tx);
+            let mut outputs = Vec::with_capacity(handles.len());
+            for h in handles {{
+                outputs.push(h.join().expect("fused fastq worker panicked"));
+            }}
+            (reader_err, outputs)
+        }});
+        let mut best_err = reader_err;"#,
+            local_tuple.join(", ")
+        );
+        let pat_tuple: Vec<String> = k
+            .consumers
+            .iter()
+            .enumerate()
+            .map(|(ci, c)| {
+                if matches!(c.kind, SeqConsumerKind::SeqKmer) {
+                    format!("mut w_{ci}")
+                } else {
+                    format!("w_{ci}")
+                }
+            })
+            .collect();
+        let _ = writeln!(
+            out,
+            "        for (({},), w_err) in worker_outputs {{",
+            pat_tuple.join(", ")
+        );
+        let _ = writeln!(
+            out,
+            r#"            if let Some((r, e)) = w_err {{
+                if best_err.as_ref().is_none_or(|(br, _)| r < *br) {{
+                    best_err = Some((r, e));
+                }}
+            }}
+            if best_err.is_none() {{"#
+        );
+        for (ci, c) in k.consumers.iter().enumerate() {
+            let step_id_lit = rust_str(&c.step_id);
+            let tool_id_lit = rust_str(&c.tool_id);
+            match c.kind {
+                SeqConsumerKind::SeqStats => {
+                    let _ = writeln!(
+                        out,
+                        r#"                sink_{ci}.merge(w_{ci}).map_err(|err| match err {{
+                    moonwater_seq_stats::Error::TooManyRecords {{ .. }} => RunnerError::limit("too_many_records", err.to_string()),
+                    moonwater_seq_stats::Error::LengthOverflow => RunnerError::limit("length_overflow", err.to_string()),
+                    other => RunnerError::input("seq_stats_error", other.to_string(), None, None),
+                }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                    );
+                }
+                SeqConsumerKind::SeqQual => {
+                    let _ = writeln!(
+                        out,
+                        r#"                sink_{ci}.merge(w_{ci}).map_err(|err| match err {{
+                    moonwater_seq_qual::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+                    other => RunnerError::input("seq_qual_error", other.to_string(), None, None),
+                }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                    );
+                }
+                SeqConsumerKind::SeqKmer => {
+                    let _ = writeln!(
+                        out,
+                        r#"                if w_{ci}.distinct_len() > sink_{ci}.distinct_len() {{
+                    std::mem::swap(&mut sink_{ci}, &mut w_{ci});
+                }}
+                sink_{ci}.merge(w_{ci}).map_err(|err| match err {{
+                    moonwater_seq_kmer::Error::TooManyDistinctKmers {{ .. }} => RunnerError::limit("too_many_distinct_kmers", err.to_string()),
+                    moonwater_seq_kmer::Error::CountOverflow => RunnerError::limit("count_overflow", err.to_string()),
+                    other => RunnerError::input("seq_kmer_error", other.to_string(), None, None),
+                }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            out,
+            r#"            }}
+        }}
+        if let Some((_, mapped)) = best_err {{
+            return Err(mapped);
+        }}
+    }}
+    if !ran_parallel {{"#
+        );
+    }
+
+    let ind = if matches!(k.format, SeqFormat::Fastq) {
+        "        "
+    } else {
+        "    "
+    };
+    let _ = writeln!(
+        out,
+        r#"{ind}let mut rec = moonwater_seqio::{record_ty}::default();
+{ind}while reader.read_record(&mut rec).map_err(|seq_err| {{
+{ind}    map_seqio_err(
+{ind}        &format!("{{:?}}", seq_err.kind()),
+{ind}        seq_err.to_string(),
+{ind}        seq_err.line(),
+{ind}        seq_err.record_index(),
+{ind}    )
+{ind}    .with_step({fstep_lit})
+{ind}    .with_tool("moonwater.seq-filter")
+{ind}}})? {{
+{ind}    if !moonwater_seq_filter::keep_sequence(&rec.seq, &filter_cfg) {{
+{ind}        continue;
+{ind}    }}"#
     );
 
     for (ci, c) in k.consumers.iter().enumerate() {
@@ -1632,38 +1949,41 @@ fn emit_seq_filter_fanout_kernel(out: &mut String, k: &SeqFilterFanoutKernel) {
             SeqConsumerKind::SeqStats => {
                 let _ = writeln!(
                     out,
-                    r#"        sink_{ci}.observe_seq(&rec.seq).map_err(|err| match err {{
-            moonwater_seq_stats::Error::TooManyRecords {{ .. }} => RunnerError::limit("too_many_records", err.to_string()),
-            moonwater_seq_stats::Error::LengthOverflow => RunnerError::limit("length_overflow", err.to_string()),
-            other => RunnerError::input("seq_stats_error", other.to_string(), None, None),
-        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                    r#"{ind}    sink_{ci}.observe_seq(&rec.seq).map_err(|err| match err {{
+{ind}        moonwater_seq_stats::Error::TooManyRecords {{ .. }} => RunnerError::limit("too_many_records", err.to_string()),
+{ind}        moonwater_seq_stats::Error::LengthOverflow => RunnerError::limit("length_overflow", err.to_string()),
+{ind}        other => RunnerError::input("seq_stats_error", other.to_string(), None, None),
+{ind}    }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
                 );
             }
             SeqConsumerKind::SeqQual => {
                 let _ = writeln!(
                     out,
-                    r#"        sink_{ci}.observe_qual(&rec.qual).map_err(|err| match err {{
-            moonwater_seq_qual::Error::InvalidQualityScore {{ record, .. }} => RunnerError::input("invalid_quality_score", err.to_string(), None, Some(record)),
-            moonwater_seq_qual::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
-            other => RunnerError::input("seq_qual_error", other.to_string(), None, None),
-        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                    r#"{ind}    sink_{ci}.observe_qual(&rec.qual).map_err(|err| match err {{
+{ind}        moonwater_seq_qual::Error::InvalidQualityScore {{ record, .. }} => RunnerError::input("invalid_quality_score", err.to_string(), None, Some(record)),
+{ind}        moonwater_seq_qual::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+{ind}        other => RunnerError::input("seq_qual_error", other.to_string(), None, None),
+{ind}    }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
                 );
             }
             SeqConsumerKind::SeqKmer => {
                 let _ = writeln!(
                     out,
-                    r#"        sink_{ci}.observe_seq(&rec.seq).map_err(|err| match err {{
-            moonwater_seq_kmer::Error::InvalidBase {{ record, .. }} => RunnerError::input("invalid_base", err.to_string(), None, Some(record)),
-            moonwater_seq_kmer::Error::TooManyDistinctKmers {{ .. }} => RunnerError::limit("too_many_distinct_kmers", err.to_string()),
-            moonwater_seq_kmer::Error::CountOverflow => RunnerError::limit("count_overflow", err.to_string()),
-            other => RunnerError::input("seq_kmer_error", other.to_string(), None, None),
-        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                    r#"{ind}    sink_{ci}.observe_seq(&rec.seq).map_err(|err| match err {{
+{ind}        moonwater_seq_kmer::Error::InvalidBase {{ record, .. }} => RunnerError::input("invalid_base", err.to_string(), None, Some(record)),
+{ind}        moonwater_seq_kmer::Error::TooManyDistinctKmers {{ .. }} => RunnerError::limit("too_many_distinct_kmers", err.to_string()),
+{ind}        moonwater_seq_kmer::Error::CountOverflow => RunnerError::limit("count_overflow", err.to_string()),
+{ind}        other => RunnerError::input("seq_kmer_error", other.to_string(), None, None),
+{ind}    }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
                 );
             }
         }
     }
 
-    out.push_str("    }\n");
+    let _ = writeln!(out, "{ind}}}");
+    if matches!(k.format, SeqFormat::Fastq) {
+        out.push_str("    }\n");
+    }
 
     for (ci, c) in k.consumers.iter().enumerate() {
         let sidx = c.step_idx;

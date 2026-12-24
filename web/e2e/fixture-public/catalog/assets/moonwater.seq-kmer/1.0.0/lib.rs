@@ -723,7 +723,6 @@ impl KmerAccumulator {
         Ok(())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn merge_from(&mut self, other: KmerAccumulator) -> Result<(), Error> {
         self.record_count = self
             .record_count
@@ -1157,6 +1156,21 @@ impl SeqKmerRecordSink {
     /// Observe one decoded sequence slice from a shared fused FASTA/FASTQ reader.
     pub fn observe_seq(&mut self, seq: &[u8]) -> Result<(), Error> {
         self.acc.push_record(seq)
+    }
+
+    /// Returns `true` when `ambiguousBasePolicy == "reject"` can fail on non-alphabet bytes.
+    pub const fn rejects_ambiguous(&self) -> bool {
+        matches!(self.acc.policy, AmbiguousBasePolicy::Reject)
+    }
+
+    /// Number of distinct k-mers currently accumulated (useful for largest-first merging).
+    pub fn distinct_len(&self) -> usize {
+        self.acc.counts.len()
+    }
+
+    /// Merge another [`SeqKmerRecordSink`] into `self` associatively (deterministic across thread counts).
+    pub fn merge(&mut self, other: Self) -> Result<(), Error> {
+        self.acc.merge_from(other.acc)
     }
 
     /// Finalize exact [`KmerCounts`].

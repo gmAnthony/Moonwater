@@ -1035,6 +1035,24 @@ fn mcp_compile_recipe_emit_only() {
         .and_then(JsonValue::as_str)
         .is_some_and(|s| s.len() == 64));
     assert!(root.path().join("compiled/Cargo.toml").is_file());
+
+    // Opt-in `fuse: true` emits fusionPlan metadata in the returned manifest.
+    let (err_f, res_f) = run_one_tool(
+        "moonwater_compile_recipe",
+        &format!(
+            r#"{{"emit_only":true,"fuse":true,"out_dir":"compiled-fused","recipe":{recipe_str}}}"#
+        ),
+        &opts,
+    );
+    assert!(!err_f, "compile_recipe fuse=true failed: {:?}", res_f);
+    let fp = res_f
+        .get("manifest")
+        .and_then(JsonValue::as_object)
+        .and_then(|m| m.get("fusionPlan"))
+        .and_then(JsonValue::as_object)
+        .expect("manifest.fusionPlan must be present when fuse=true");
+    assert_eq!(fp.get("fusedKernelCount"), Some(&JsonValue::Int(1)));
+    assert!(root.path().join("compiled-fused/Cargo.toml").is_file());
 }
 
 #[cfg(not(target_arch = "wasm32"))]
