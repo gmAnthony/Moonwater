@@ -8,8 +8,8 @@
     "summary": "reads=200000 bases=49661760 min=46 max=250 gc=20178050 n50=250"
   },
   "provenance": {
-    "recordedAt": "2026-12-24T12:44:07Z",
-    "gitCommit": "30ecba20b6c6",
+    "recordedAt": "2026-12-24T18:21:35Z",
+    "gitCommit": "b5c59eea6eea",
     "machine": "Intel(R) Xeon(R) Processor @ 2.10GHz (4 logical CPUs), Linux 6.18.44-fc-v5705 (x86_64)",
     "python": "Python 3.13.18",
     "biopython": "1.89",
@@ -25,23 +25,26 @@
         "fastq",
         "--threads",
         "1",
-        "/tmp/tmpg5zh9oqp/hg002-r1-repeated.fastq"
+        "/tmp/tmp8mht7eit/hg002-r1-repeated.fastq"
       ],
-      "reps": 9,
+      "reps": 11,
       "samplesMs": [
-        116.05,
-        131.42,
-        144.32,
-        150.38,
-        154.28,
-        155.85,
-        165.0,
-        173.45,
-        193.44
+        61.29,
+        71.3,
+        82.83,
+        84.73,
+        86.08,
+        87.6,
+        98.94,
+        99.33,
+        99.59,
+        99.86,
+        106.69
       ],
-      "medianMs": 154.3,
-      "iqrMs": 31.4,
-      "medianPeakRssMiB": 6.6,
+      "medianMs": 87.6,
+      "iqrMs": 16.8,
+      "medianPeakRssMiB": 6.7,
+      "emptyInputPeakRssMiB": 6.6,
       "summary": "reads=200000 bases=49661760 min=46 max=250 gc=20178050 n50=250"
     },
     {
@@ -49,19 +52,21 @@
       "command": [
         "/tmp/cmp/venv/bin/python",
         "-I",
-        "/tmp/tmpg5zh9oqp/plain_python.py",
-        "/tmp/tmpg5zh9oqp/hg002-r1-repeated.fastq"
+        "/tmp/tmp8mht7eit/plain_python.py",
+        "/tmp/tmp8mht7eit/hg002-r1-repeated.fastq"
       ],
-      "reps": 4,
+      "reps": 5,
       "samplesMs": [
-        370.09,
-        386.28,
-        485.2,
-        526.9
+        517.28,
+        533.69,
+        577.79,
+        660.31,
+        661.41
       ],
-      "medianMs": 435.7,
-      "iqrMs": 142.3,
-      "medianPeakRssMiB": 14.3,
+      "medianMs": 577.8,
+      "iqrMs": 135.4,
+      "medianPeakRssMiB": 14.2,
+      "emptyInputPeakRssMiB": 11.0,
       "summary": "reads=200000 bases=49661760 min=46 max=250 gc=20178050 n50=250"
     },
     {
@@ -69,19 +74,21 @@
       "command": [
         "/tmp/cmp/venv/bin/python",
         "-I",
-        "/tmp/tmpg5zh9oqp/biopython_seqio.py",
-        "/tmp/tmpg5zh9oqp/hg002-r1-repeated.fastq"
+        "/tmp/tmp8mht7eit/biopython_seqio.py",
+        "/tmp/tmp8mht7eit/hg002-r1-repeated.fastq"
       ],
-      "reps": 4,
+      "reps": 5,
       "samplesMs": [
-        1370.06,
-        1448.75,
-        1835.69,
-        1895.77
+        1376.56,
+        1507.8,
+        1709.62,
+        1721.23,
+        1743.77
       ],
-      "medianMs": 1642.2,
-      "iqrMs": 491.0,
+      "medianMs": 1709.6,
+      "iqrMs": 290.3,
       "medianPeakRssMiB": 41.7,
+      "emptyInputPeakRssMiB": 38.4,
       "summary": "reads=200000 bases=49661760 min=46 max=250 gc=20178050 n50=250"
     },
     {
@@ -93,29 +100,32 @@
         "-T",
         "-j",
         "1",
-        "/tmp/tmpg5zh9oqp/hg002-r1-repeated.fastq"
+        "/tmp/tmp8mht7eit/hg002-r1-repeated.fastq"
       ],
-      "reps": 9,
+      "reps": 11,
       "samplesMs": [
-        255.56,
-        291.78,
-        301.75,
-        322.88,
-        325.19,
-        332.35,
-        382.13,
-        391.13,
-        403.15
+        265.24,
+        270.22,
+        277.59,
+        279.61,
+        302.24,
+        310.95,
+        329.83,
+        381.29,
+        388.59,
+        390.77,
+        419.39
       ],
-      "medianMs": 325.2,
-      "iqrMs": 89.9,
-      "medianPeakRssMiB": 25.8,
+      "medianMs": 311.0,
+      "iqrMs": 111.0,
+      "medianPeakRssMiB": 27.6,
+      "emptyInputPeakRssMiB": 27.3,
       "summary": "reads=200000 bases=49661760 min=46 max=250 n50=250"
     }
   ],
   "sizesBytes": {
-    "moonwaterNativeBinary": 614448,
-    "moonwaterWasmModule": 110990,
+    "moonwaterNativeBinary": 694640,
+    "moonwaterWasmModule": 117080,
     "pythonInterpreterAndStdlib": 56348157,
     "plainPythonScript": 955,
     "biopythonAndNumpy": 69285563,
