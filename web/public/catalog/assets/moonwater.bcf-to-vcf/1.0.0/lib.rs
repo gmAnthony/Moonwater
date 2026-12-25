@@ -17,7 +17,7 @@ use std::fmt;
 use std::io::{self, Read, Write};
 
 use moonwater_bcfio::{
-    decode_record_to_vcf_line_with_scratch, BcfCodecScratch, BcfError, BcfEvent, BcfReader,
+    decode_record_to_vcf_bytes_with_scratch, BcfCodecScratch, BcfError, BcfEvent, BcfReader,
     BcfRecordBuf, PushBcfDecoder, PushBcfError,
 };
 
@@ -146,16 +146,29 @@ pub fn convert_reader<R: Read, W: Write>(
         });
     }
 
+    const OUT_BATCH_FLUSH_BYTES: usize = 256 * 1024;
     let mut rec = BcfRecordBuf::default();
     let mut scratch = BcfCodecScratch::new();
-    let mut line = String::with_capacity(4096);
+    let mut out_buf = Vec::with_capacity(OUT_BATCH_FLUSH_BYTES + 4096);
     let mut count = 0u64;
 
     while bcf.next_record(&mut rec)? {
         count += 1;
-        line.clear();
-        decode_record_to_vcf_line_with_scratch(bcf.header(), &rec, count, &mut line, &mut scratch)?;
-        writer.write_all(line.as_bytes())?;
+        decode_record_to_vcf_bytes_with_scratch(
+            bcf.header(),
+            &rec,
+            count,
+            &mut out_buf,
+            &mut scratch,
+        )?;
+        if out_buf.len() >= OUT_BATCH_FLUSH_BYTES {
+            writer.write_all(&out_buf)?;
+            out_buf.clear();
+        }
+    }
+    if !out_buf.is_empty() {
+        writer.write_all(&out_buf)?;
+        out_buf.clear();
     }
 
     let has_bgzf_eof = bcf.finish(config.require_bgzf_eof)?;
@@ -183,13 +196,13 @@ fn convert_records_parallel<R: Read, W: Write>(
         batch_id: u64,
         first_record_index: u64,
         records: Vec<BcfRecordBuf>,
-        out: String,
+        out: Vec<u8>,
     }
 
     struct DecodeDone {
         batch_id: u64,
         records: Vec<BcfRecordBuf>,
-        result: Result<String, BcfError>,
+        result: Result<Vec<u8>, BcfError>,
     }
 
     let header = bcf.header().clone();
@@ -224,7 +237,7 @@ fn convert_records_parallel<R: Read, W: Write>(
                         if rec_idx >= err_fence.load(Ordering::Relaxed) {
                             break;
                         }
-                        if let Err(e) = decode_record_to_vcf_line_with_scratch(
+                        if let Err(e) = decode_record_to_vcf_bytes_with_scratch(
                             header_ref,
                             rec,
                             rec_idx,
@@ -257,9 +270,9 @@ fn convert_records_parallel<R: Read, W: Write>(
         let mut records_read: u64 = 0;
         let mut reader_done = false;
         let mut reader_err: Option<Error> = None;
-        let mut reorder: BTreeMap<u64, Result<String, BcfError>> = BTreeMap::new();
+        let mut reorder: BTreeMap<u64, Result<Vec<u8>, BcfError>> = BTreeMap::new();
         let mut free_batches: Vec<Vec<BcfRecordBuf>> = Vec::with_capacity(max_in_flight);
-        let mut free_outs: Vec<String> = Vec::with_capacity(max_in_flight);
+        let mut free_outs: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
 
         let loop_res: Result<u64, Error> = loop {
             while let Ok(msg) = out_rx.try_recv() {
@@ -274,10 +287,10 @@ fn convert_records_parallel<R: Read, W: Write>(
             while let Some(outcome) = reorder.remove(&next_write_id) {
                 next_write_id += 1;
                 match outcome {
-                    Ok(text) => {
-                        let wres = writer.write_all(text.as_bytes());
+                    Ok(bytes) => {
+                        let wres = writer.write_all(&bytes);
                         if free_outs.len() < max_in_flight {
-                            free_outs.push(text);
+                            free_outs.push(bytes);
                         }
                         if let Err(io_err) = wres {
                             flush_err = Some(Error::Io(io_err));
@@ -342,7 +355,7 @@ fn convert_records_parallel<R: Read, W: Write>(
                 if used > 0 {
                     let out = free_outs
                         .pop()
-                        .unwrap_or_else(|| String::with_capacity(batch_bytes * 3));
+                        .unwrap_or_else(|| Vec::with_capacity(batch_bytes * 3));
                     let job = DecodeJob {
                         batch_id: next_submit_id,
                         first_record_index,
@@ -401,7 +414,6 @@ pub fn convert_to_vec(input: &[u8], config: &Config, limits: Limits) -> Result<V
 pub struct BcfToVcfStream {
     config: Config,
     decoder: PushBcfDecoder,
-    line_buf: String,
     scratch: BcfCodecScratch,
 }
 
@@ -410,7 +422,6 @@ impl BcfToVcfStream {
         Self {
             config,
             decoder: PushBcfDecoder::new(limits),
-            line_buf: String::with_capacity(1024),
             scratch: BcfCodecScratch::new(),
         }
     }
@@ -418,7 +429,6 @@ impl BcfToVcfStream {
     /// Push compressed BCF bytes and append decoded VCF bytes directly to `out`.
     pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         let strip_idx = self.config.strip_idx_attributes;
-        let line_buf = &mut self.line_buf;
         let scratch = &mut self.scratch;
         self.decoder
             .push(chunk, |event| match event {
@@ -432,15 +442,17 @@ impl BcfToVcfStream {
                     record,
                     record_index,
                 } => {
-                    line_buf.clear();
-                    decode_record_to_vcf_line_with_scratch(
+                    let start_len = out.len();
+                    if let Err(e) = decode_record_to_vcf_bytes_with_scratch(
                         header,
                         record,
                         record_index,
-                        line_buf,
+                        out,
                         scratch,
-                    )?;
-                    out.extend_from_slice(line_buf.as_bytes());
+                    ) {
+                        out.truncate(start_len);
+                        return Err(Error::Bcf(e));
+                    }
                     Ok(())
                 }
             })
@@ -451,7 +463,6 @@ impl BcfToVcfStream {
     pub fn finish(mut self, out: &mut Vec<u8>) -> Result<bool, Error> {
         let strip_idx = self.config.strip_idx_attributes;
         let require_eof = self.config.require_bgzf_eof;
-        let line_buf = &mut self.line_buf;
         let scratch = &mut self.scratch;
         self.decoder
             .finish(require_eof, |event| match event {
@@ -465,15 +476,17 @@ impl BcfToVcfStream {
                     record,
                     record_index,
                 } => {
-                    line_buf.clear();
-                    decode_record_to_vcf_line_with_scratch(
+                    let start_len = out.len();
+                    if let Err(e) = decode_record_to_vcf_bytes_with_scratch(
                         header,
                         record,
                         record_index,
-                        line_buf,
+                        out,
                         scratch,
-                    )?;
-                    out.extend_from_slice(line_buf.as_bytes());
+                    ) {
+                        out.truncate(start_len);
+                        return Err(Error::Bcf(e));
+                    }
                     Ok(())
                 }
             })

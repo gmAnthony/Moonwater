@@ -54,17 +54,25 @@ impl BcfRecordBuf {
 /// Metadata slice for a single BCF `FORMAT` field (borrowed indices into `rec.indiv`).
 #[derive(Debug, Clone, Copy)]
 struct FmtSliceMeta {
-    key_idx: i32,
     ty: u8,
     per_sample_len: usize,
     elem_sz: usize,
     raw_start: usize,
-    raw_len: usize,
     is_gt: bool,
 }
 
 type Span = (usize, usize);
 type InfoRange = (Span, Option<Span>);
+
+/// Single slot in the direct-mapped `f32` bit-pattern formatting cache.
+#[derive(Debug, Clone, Copy, Default)]
+struct F32CacheEntry {
+    bits: u32,
+    len: u8,
+    bytes: [u8; 20],
+}
+
+const F32_CACHE_SIZE: usize = 256;
 
 /// Reusable scratch buffers eliminating per-record heap allocations during
 /// high-throughput BCFv2.2 encoding and decoding.
@@ -92,6 +100,12 @@ pub struct BcfCodecScratch {
     last_chrom_id: Option<i32>,
     last_info_idx: Option<i32>,
     last_fmt_idx: Option<i32>,
+    /// Direct-mapped cache of exact `f32::Display` byte representations keyed by raw `u32` bits.
+    f32_cache: Vec<F32CacheEntry>,
+    /// Reusable scratch string for cache-miss `f32::Display` formatting.
+    float_tmp: String,
+    /// Reusable byte buffer for `decode_record_to_vcf_line_with_scratch`.
+    line_bytes: Vec<u8>,
 }
 
 impl BcfCodecScratch {
@@ -101,38 +115,102 @@ impl BcfCodecScratch {
     }
 }
 
+const DIGITS2: &[u8; 200] = b"\
+0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
+
 #[inline]
-fn push_u64(out: &mut String, mut v: u64) {
+fn push_u32_bytes(out: &mut Vec<u8>, mut v: u32) {
     if v < 10 {
-        out.push((b'0' + v as u8) as char);
+        out.push(b'0' + v as u8);
+        return;
+    }
+    if v < 100 {
+        let d = (v as usize) * 2;
+        out.extend_from_slice(&[DIGITS2[d], DIGITS2[d + 1]]);
+        return;
+    }
+    if v < 10_000 {
+        let hi = (v / 100) as usize;
+        let lo = (v % 100) as usize;
+        let dl = lo * 2;
+        if hi < 10 {
+            out.extend_from_slice(&[b'0' + hi as u8, DIGITS2[dl], DIGITS2[dl + 1]]);
+        } else {
+            let dh = hi * 2;
+            out.extend_from_slice(&[DIGITS2[dh], DIGITS2[dh + 1], DIGITS2[dl], DIGITS2[dl + 1]]);
+        }
+        return;
+    }
+    let mut buf = [0u8; 10];
+    let mut i = buf.len();
+    while v >= 100 {
+        let rem = (v % 100) as usize * 2;
+        v /= 100;
+        i -= 2;
+        buf[i] = DIGITS2[rem];
+        buf[i + 1] = DIGITS2[rem + 1];
+    }
+    if v < 10 {
+        i -= 1;
+        buf[i] = b'0' + v as u8;
+    } else {
+        let rem = (v as usize) * 2;
+        i -= 2;
+        buf[i] = DIGITS2[rem];
+        buf[i + 1] = DIGITS2[rem + 1];
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
+#[inline]
+fn push_u64_bytes(out: &mut Vec<u8>, mut v: u64) {
+    if v <= u64::from(u32::MAX) {
+        push_u32_bytes(out, v as u32);
         return;
     }
     let mut buf = [0u8; 20];
     let mut i = buf.len();
-    while v > 0 {
+    while v >= 100 {
+        let rem = (v % 100) as usize * 2;
+        v /= 100;
+        i -= 2;
+        buf[i] = DIGITS2[rem];
+        buf[i + 1] = DIGITS2[rem + 1];
+    }
+    if v < 10 {
         i -= 1;
-        buf[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    // SAFETY-free UTF-8 push: all bytes are ASCII digits '0'..='9'.
-    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
-        out.push_str(s);
-    }
-}
-
-#[inline]
-fn push_i64(out: &mut String, v: i64) {
-    if v < 0 {
-        out.push('-');
-        push_u64(out, v.unsigned_abs());
+        buf[i] = b'0' + v as u8;
     } else {
-        push_u64(out, v as u64);
+        let rem = (v as usize) * 2;
+        i -= 2;
+        buf[i] = DIGITS2[rem];
+        buf[i + 1] = DIGITS2[rem + 1];
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
+#[inline]
+fn push_i64_bytes(out: &mut Vec<u8>, v: i64) {
+    if v < 0 {
+        out.push(b'-');
+        push_u64_bytes(out, v.unsigned_abs());
+    } else {
+        push_u64_bytes(out, v as u64);
     }
 }
 
 #[inline]
-fn push_i32(out: &mut String, v: i32) {
-    push_i64(out, i64::from(v));
+fn push_i32_bytes(out: &mut Vec<u8>, v: i32) {
+    if v < 0 {
+        out.push(b'-');
+        push_u32_bytes(out, v.unsigned_abs());
+    } else {
+        push_u32_bytes(out, v as u32);
+    }
 }
 
 /// Cursor over a binary BCF record slice.
@@ -324,17 +402,49 @@ fn elem_byte_size(ty: u8) -> Option<usize> {
     }
 }
 
-fn write_f32_vcf(out: &mut String, bits: u32) {
+#[inline]
+fn write_f32_vcf_bytes(
+    out: &mut Vec<u8>,
+    bits: u32,
+    f32_cache: &mut Vec<F32CacheEntry>,
+    float_tmp: &mut String,
+) {
     if bits == FLOAT_MISSING_BITS {
-        out.push('.');
+        out.push(b'.');
         return;
     }
     let v = f32::from_bits(bits);
     if v == 0.0 {
         // Normalize -0.0 and +0.0 to "0"
-        out.push('0');
-    } else {
-        let _ = write!(out, "{v}");
+        out.push(b'0');
+        return;
+    }
+    // Exact integer fast path: every integer in [-2^24, 2^24] is exact in f32
+    // and formats identically to i32 under Rust Display (never scientific notation).
+    if v.is_finite() && (-16_777_216.0..=16_777_216.0).contains(&v) {
+        let iv = v as i32;
+        if (iv as f32) == v {
+            push_i32_bytes(out, iv);
+            return;
+        }
+    }
+    if f32_cache.is_empty() {
+        f32_cache.resize(F32_CACHE_SIZE, F32CacheEntry::default());
+    }
+    let slot = ((bits ^ (bits >> 11) ^ (bits >> 21)) as usize) & (F32_CACHE_SIZE - 1);
+    let entry = &mut f32_cache[slot];
+    if entry.len > 0 && entry.bits == bits {
+        out.extend_from_slice(&entry.bytes[..entry.len as usize]);
+        return;
+    }
+    float_tmp.clear();
+    let _ = write!(float_tmp, "{v}");
+    let bytes = float_tmp.as_bytes();
+    out.extend_from_slice(bytes);
+    if bytes.len() <= entry.bytes.len() {
+        entry.bits = bits;
+        entry.len = bytes.len() as u8;
+        entry.bytes[..bytes.len()].copy_from_slice(bytes);
     }
 }
 
@@ -356,6 +466,34 @@ pub fn decode_record_to_vcf_line_with_scratch(
     rec: &BcfRecordBuf,
     record_index: u64,
     out: &mut String,
+    scratch: &mut BcfCodecScratch,
+) -> Result<(), BcfError> {
+    let mut line_bytes = std::mem::take(&mut scratch.line_bytes);
+    line_bytes.clear();
+    let res = decode_record_to_vcf_bytes_with_scratch(
+        header,
+        rec,
+        record_index,
+        &mut line_bytes,
+        scratch,
+    );
+    if res.is_ok() {
+        if let Ok(s) = std::str::from_utf8(&line_bytes) {
+            out.push_str(s);
+        }
+    }
+    scratch.line_bytes = line_bytes;
+    res
+}
+
+/// Decode a single binary [`BcfRecordBuf`] directly into UTF-8 plain-text VCF 4.x bytes
+/// (terminated by `\n`), reusing `scratch` buffers to eliminate per-record heap allocations
+/// and redundant UTF-8 re-validation on ASCII numeric/genotype fields.
+pub fn decode_record_to_vcf_bytes_with_scratch(
+    header: &BcfHeader,
+    rec: &BcfRecordBuf,
+    record_index: u64,
+    out: &mut Vec<u8>,
     scratch: &mut BcfCodecScratch,
 ) -> Result<(), BcfError> {
     if rec.shared.len() < 24 {
@@ -410,20 +548,30 @@ pub fn decode_record_to_vcf_line_with_scratch(
             detail: format!("unknown BCF contig IDX {chrom_id}"),
         })?;
 
+    out.reserve(rec.shared.len() + rec.indiv.len() * 3 + 32);
+
+    let BcfCodecScratch {
+        filter_ids,
+        fmt_meta,
+        f32_cache,
+        float_tmp,
+        ..
+    } = scratch;
+
     // Column 1: CHROM, Column 2: POS (1-based)
-    out.push_str(chrom);
-    out.push('\t');
-    push_i64(out, (pos0 as i64) + 1);
-    out.push('\t');
+    out.extend_from_slice(chrom.as_bytes());
+    out.push(b'\t');
+    push_i64_bytes(out, (pos0 as i64) + 1);
+    out.push(b'\t');
 
     // Column 3: ID
     let id = cur.read_typed_str()?;
     if id.is_empty() {
-        out.push('.');
+        out.push(b'.');
     } else {
-        out.push_str(id);
+        out.extend_from_slice(id.as_bytes());
     }
-    out.push('\t');
+    out.push(b'\t');
 
     // Column 4: REF, Column 5: ALT
     let ref_allele = cur.read_typed_str()?;
@@ -433,57 +581,72 @@ pub fn decode_record_to_vcf_line_with_scratch(
             detail: "empty REF allele in BCF record".to_string(),
         });
     }
-    out.push_str(ref_allele);
-    out.push('\t');
+    out.extend_from_slice(ref_allele.as_bytes());
+    out.push(b'\t');
 
     if n_allele == 1 {
-        out.push('.');
+        out.push(b'.');
     } else {
         for i in 1..n_allele {
             if i > 1 {
-                out.push(',');
+                out.push(b',');
             }
             let alt = cur.read_typed_str()?;
             if alt.is_empty() {
-                out.push('.');
+                out.push(b'.');
             } else {
-                out.push_str(alt);
+                out.extend_from_slice(alt.as_bytes());
             }
         }
     }
-    out.push('\t');
+    out.push(b'\t');
 
     // Column 6: QUAL
-    write_f32_vcf(out, qual_bits);
-    out.push('\t');
+    write_f32_vcf_bytes(out, qual_bits, f32_cache, float_tmp);
+    out.push(b'\t');
 
-    // Column 7: FILTER
-    cur.read_typed_int_vec(&mut scratch.filter_ids)?;
-    if scratch.filter_ids.is_empty() {
-        out.push('.');
+    // Column 7: FILTER (fast path for single non-negative INT8 filter IDX, e.g. PASS = 0)
+    if cur.pos + 2 <= cur.data.len()
+        && cur.data[cur.pos] == ((1 << 4) | TYPE_INT8)
+        && (cur.data[cur.pos + 1] as i8) >= 0
+    {
+        let fid = cur.data[cur.pos + 1] as i8 as i32;
+        cur.pos += 2;
+        let fname = header
+            .string_name(fid)
+            .ok_or_else(|| BcfError::InvalidRecord {
+                record_index,
+                detail: format!("unknown BCF FILTER string IDX {fid}"),
+            })?;
+        out.extend_from_slice(fname.as_bytes());
     } else {
-        for (i, &fid) in scratch.filter_ids.iter().enumerate() {
-            if i > 0 {
-                out.push(';');
+        cur.read_typed_int_vec(filter_ids)?;
+        if filter_ids.is_empty() {
+            out.push(b'.');
+        } else {
+            for (i, &fid) in filter_ids.iter().enumerate() {
+                if i > 0 {
+                    out.push(b';');
+                }
+                let fname = header
+                    .string_name(fid)
+                    .ok_or_else(|| BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("unknown BCF FILTER string IDX {fid}"),
+                    })?;
+                out.extend_from_slice(fname.as_bytes());
             }
-            let fname = header
-                .string_name(fid)
-                .ok_or_else(|| BcfError::InvalidRecord {
-                    record_index,
-                    detail: format!("unknown BCF FILTER string IDX {fid}"),
-                })?;
-            out.push_str(fname);
         }
     }
-    out.push('\t');
+    out.push(b'\t');
 
     // Column 8: INFO
     if n_info == 0 {
-        out.push('.');
+        out.push(b'.');
     } else {
         for i in 0..n_info {
             if i > 0 {
-                out.push(';');
+                out.push(b';');
             }
             let key_idx = cur.read_int_scalar()?;
             let key_name = header
@@ -504,27 +667,31 @@ pub fn decode_record_to_vcf_line_with_scratch(
                 .ok_or_else(|| cur.err("INFO value byte length overflow"))?;
             let raw = cur.read_exact(byte_len)?;
 
-            out.push_str(key_name);
+            out.extend_from_slice(key_name.as_bytes());
             if is_flag || (ty == TYPE_MISSING && len == 0) {
                 continue;
             }
-            out.push('=');
-            decode_info_value(ty, len, raw, record_index, out)?;
+            out.push(b'=');
+            decode_info_value_bytes(ty, len, raw, record_index, out, f32_cache, float_tmp)?;
         }
     }
 
     // Columns 9+: FORMAT and samples (when n_sample > 0)
     if n_sample > 0 {
         if n_fmt == 0 {
-            out.push_str("\t.");
+            out.extend_from_slice(b"\t.");
             for _ in 0..n_sample {
-                out.push_str("\t.");
+                out.extend_from_slice(b"\t.");
             }
         } else {
             let mut icur = Cursor::new(&rec.indiv, record_index);
-            scratch.fmt_meta.clear();
-            scratch.fmt_meta.reserve(n_fmt);
-            for _ in 0..n_fmt {
+            let gt_idx = header.gt_format_idx();
+            fmt_meta.clear();
+            fmt_meta.reserve(n_fmt);
+
+            // Scan FORMAT headers and emit Column 9 in a single pass.
+            out.push(b'\t');
+            for fi in 0..n_fmt {
                 let key_idx = icur.read_int_scalar()?;
                 let name = header
                     .string_name(key_idx)
@@ -544,64 +711,203 @@ pub fn decode_record_to_vcf_line_with_scratch(
                     .ok_or_else(|| icur.err("FORMAT payload size overflow"))?;
                 let raw_start = icur.pos;
                 let _raw = icur.read_exact(total_bytes)?;
-                scratch.fmt_meta.push(FmtSliceMeta {
-                    key_idx,
+                if fi > 0 {
+                    out.push(b':');
+                }
+                out.extend_from_slice(name.as_bytes());
+                let is_gt = match gt_idx {
+                    Some(g) => key_idx == g,
+                    None => name == "GT",
+                };
+                fmt_meta.push(FmtSliceMeta {
                     ty,
                     per_sample_len,
                     elem_sz,
                     raw_start,
-                    raw_len: total_bytes,
-                    is_gt: name == "GT",
+                    is_gt,
                 });
-            }
-
-            // Column 9: FORMAT keys
-            out.push('\t');
-            for (i, f) in scratch.fmt_meta.iter().enumerate() {
-                if i > 0 {
-                    out.push(':');
-                }
-                if let Some(name) = header.string_name(f.key_idx) {
-                    out.push_str(name);
-                }
             }
 
             // Columns 10..: Per-sample values
             for s in 0..n_sample {
-                out.push('\t');
-                for (fi, f) in scratch.fmt_meta.iter().enumerate() {
+                out.push(b'\t');
+                for (fi, f) in fmt_meta.iter().enumerate() {
                     if fi > 0 {
-                        out.push(':');
+                        out.push(b':');
                     }
                     let stride = f.per_sample_len * f.elem_sz;
-                    let raw = &rec.indiv[f.raw_start..f.raw_start + f.raw_len];
-                    let slice = &raw[s * stride..(s + 1) * stride];
+                    let start = f.raw_start + s * stride;
+                    let slice = &rec.indiv[start..start + stride];
                     if f.is_gt {
-                        decode_gt_sample(f.ty, f.per_sample_len, slice, record_index, out)?;
+                        if f.ty == TYPE_INT8 && f.per_sample_len == 2 {
+                            let b0 = slice[0] as i8;
+                            let b1 = slice[1] as i8;
+                            if (0..=21).contains(&b0) && (0..=21).contains(&b1) {
+                                let a0 = (b0 as u8) >> 1;
+                                let a1 = (b1 as u8) >> 1;
+                                let c0 = if a0 == 0 { b'.' } else { b'0' + (a0 - 1) };
+                                let sep = if (b1 & 1) != 0 { b'|' } else { b'/' };
+                                let c1 = if a1 == 0 { b'.' } else { b'0' + (a1 - 1) };
+                                out.extend_from_slice(&[c0, sep, c1]);
+                                continue;
+                            }
+                        }
+                        decode_gt_sample_bytes(f.ty, f.per_sample_len, slice, record_index, out)?;
                     } else {
-                        decode_format_sample(f.ty, f.per_sample_len, slice, record_index, out)?;
+                        decode_format_sample_bytes(
+                            f.ty,
+                            f.per_sample_len,
+                            slice,
+                            record_index,
+                            out,
+                            f32_cache,
+                            float_tmp,
+                        )?;
                     }
                 }
             }
         }
     }
 
-    out.push('\n');
+    out.push(b'\n');
     Ok(())
 }
 
-fn decode_info_value(
+#[inline]
+fn decode_info_value_bytes(
     ty: u8,
     len: usize,
     raw: &[u8],
     record_index: u64,
-    out: &mut String,
+    out: &mut Vec<u8>,
+    f32_cache: &mut Vec<F32CacheEntry>,
+    float_tmp: &mut String,
 ) -> Result<(), BcfError> {
     if len == 0 {
-        out.push('.');
+        out.push(b'.');
         return Ok(());
     }
     match ty {
+        TYPE_INT8 => {
+            if len == 1 {
+                let v = raw[0] as i8;
+                if v == INT8_EOV || v == INT8_MISSING {
+                    out.push(b'.');
+                } else {
+                    push_i32_bytes(out, i32::from(v));
+                }
+                return Ok(());
+            }
+            let mut wrote = false;
+            for &b in raw {
+                let v = b as i8;
+                if v == INT8_EOV {
+                    break;
+                }
+                if wrote {
+                    out.push(b',');
+                }
+                if v == INT8_MISSING {
+                    out.push(b'.');
+                } else {
+                    push_i32_bytes(out, i32::from(v));
+                }
+                wrote = true;
+            }
+            if !wrote {
+                out.push(b'.');
+            }
+            Ok(())
+        }
+        TYPE_INT16 => {
+            if len == 1 {
+                let v = i16::from_le_bytes([raw[0], raw[1]]);
+                if v == INT16_EOV || v == INT16_MISSING {
+                    out.push(b'.');
+                } else {
+                    push_i32_bytes(out, i32::from(v));
+                }
+                return Ok(());
+            }
+            let mut wrote = false;
+            for chunk in raw.as_chunks::<2>().0 {
+                let v = i16::from_le_bytes([chunk[0], chunk[1]]);
+                if v == INT16_EOV {
+                    break;
+                }
+                if wrote {
+                    out.push(b',');
+                }
+                if v == INT16_MISSING {
+                    out.push(b'.');
+                } else {
+                    push_i32_bytes(out, i32::from(v));
+                }
+                wrote = true;
+            }
+            if !wrote {
+                out.push(b'.');
+            }
+            Ok(())
+        }
+        TYPE_INT32 => {
+            if len == 1 {
+                let v = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                if v == INT32_EOV || v == INT32_MISSING {
+                    out.push(b'.');
+                } else {
+                    push_i32_bytes(out, v);
+                }
+                return Ok(());
+            }
+            let mut wrote = false;
+            for chunk in raw.as_chunks::<4>().0 {
+                let v = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                if v == INT32_EOV {
+                    break;
+                }
+                if wrote {
+                    out.push(b',');
+                }
+                if v == INT32_MISSING {
+                    out.push(b'.');
+                } else {
+                    push_i32_bytes(out, v);
+                }
+                wrote = true;
+            }
+            if !wrote {
+                out.push(b'.');
+            }
+            Ok(())
+        }
+        TYPE_FLOAT32 => {
+            if len == 1 {
+                let bits = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                if bits == FLOAT_EOV_BITS {
+                    out.push(b'.');
+                } else {
+                    write_f32_vcf_bytes(out, bits, f32_cache, float_tmp);
+                }
+                return Ok(());
+            }
+            let mut wrote = false;
+            for chunk in raw.as_chunks::<4>().0 {
+                let bits = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                if bits == FLOAT_EOV_BITS {
+                    break;
+                }
+                if wrote {
+                    out.push(b',');
+                }
+                write_f32_vcf_bytes(out, bits, f32_cache, float_tmp);
+                wrote = true;
+            }
+            if !wrote {
+                out.push(b'.');
+            }
+            Ok(())
+        }
         TYPE_CHAR => {
             let trimmed = match raw.iter().position(|&b| b == 0) {
                 Some(z) => &raw[..z],
@@ -612,93 +918,9 @@ fn decode_info_value(
                 detail: format!("non-UTF-8 INFO string: {e}"),
             })?;
             if s.is_empty() {
-                out.push('.');
+                out.push(b'.');
             } else {
-                out.push_str(s);
-            }
-            Ok(())
-        }
-        TYPE_INT8 => {
-            let mut wrote = false;
-            for &b in raw {
-                let v = b as i8;
-                if v == INT8_EOV {
-                    break;
-                }
-                if wrote {
-                    out.push(',');
-                }
-                if v == INT8_MISSING {
-                    out.push('.');
-                } else {
-                    push_i32(out, i32::from(v));
-                }
-                wrote = true;
-            }
-            if !wrote {
-                out.push('.');
-            }
-            Ok(())
-        }
-        TYPE_INT16 => {
-            let mut wrote = false;
-            for chunk in raw.as_chunks::<2>().0 {
-                let v = i16::from_le_bytes([chunk[0], chunk[1]]);
-                if v == INT16_EOV {
-                    break;
-                }
-                if wrote {
-                    out.push(',');
-                }
-                if v == INT16_MISSING {
-                    out.push('.');
-                } else {
-                    push_i32(out, i32::from(v));
-                }
-                wrote = true;
-            }
-            if !wrote {
-                out.push('.');
-            }
-            Ok(())
-        }
-        TYPE_INT32 => {
-            let mut wrote = false;
-            for chunk in raw.as_chunks::<4>().0 {
-                let v = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                if v == INT32_EOV {
-                    break;
-                }
-                if wrote {
-                    out.push(',');
-                }
-                if v == INT32_MISSING {
-                    out.push('.');
-                } else {
-                    push_i32(out, v);
-                }
-                wrote = true;
-            }
-            if !wrote {
-                out.push('.');
-            }
-            Ok(())
-        }
-        TYPE_FLOAT32 => {
-            let mut wrote = false;
-            for chunk in raw.as_chunks::<4>().0 {
-                let bits = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                if bits == FLOAT_EOV_BITS {
-                    break;
-                }
-                if wrote {
-                    out.push(',');
-                }
-                write_f32_vcf(out, bits);
-                wrote = true;
-            }
-            if !wrote {
-                out.push('.');
+                out.extend_from_slice(s.as_bytes());
             }
             Ok(())
         }
@@ -709,15 +931,15 @@ fn decode_info_value(
     }
 }
 
-fn decode_gt_sample(
+fn decode_gt_sample_bytes(
     ty: u8,
     per_sample_len: usize,
     raw: &[u8],
     record_index: u64,
-    out: &mut String,
+    out: &mut Vec<u8>,
 ) -> Result<(), BcfError> {
     if per_sample_len == 0 || ty == TYPE_MISSING {
-        out.push('.');
+        out.push(b'.');
         return Ok(());
     }
     let mut wrote = 0usize;
@@ -728,7 +950,7 @@ fn decode_gt_sample(
                 if v == INT8_EOV || v == INT8_MISSING {
                     break;
                 }
-                write_gt_allele(v as i32, wrote, out, record_index)?;
+                write_gt_allele_bytes(v as i32, wrote, out, record_index)?;
                 wrote += 1;
             }
         }
@@ -738,7 +960,7 @@ fn decode_gt_sample(
                 if v == INT16_EOV || v == INT16_MISSING {
                     break;
                 }
-                write_gt_allele(v as i32, wrote, out, record_index)?;
+                write_gt_allele_bytes(v as i32, wrote, out, record_index)?;
                 wrote += 1;
             }
         }
@@ -748,7 +970,7 @@ fn decode_gt_sample(
                 if v == INT32_EOV || v == INT32_MISSING {
                     break;
                 }
-                write_gt_allele(v, wrote, out, record_index)?;
+                write_gt_allele_bytes(v, wrote, out, record_index)?;
                 wrote += 1;
             }
         }
@@ -760,15 +982,16 @@ fn decode_gt_sample(
         }
     }
     if wrote == 0 {
-        out.push('.');
+        out.push(b'.');
     }
     Ok(())
 }
 
-fn write_gt_allele(
+#[inline]
+fn write_gt_allele_bytes(
     v: i32,
     idx_in_gt: usize,
-    out: &mut String,
+    out: &mut Vec<u8>,
     record_index: u64,
 ) -> Result<(), BcfError> {
     if v < 0 {
@@ -779,50 +1002,59 @@ fn write_gt_allele(
     }
     if idx_in_gt > 0 {
         if (v & 1) == 1 {
-            out.push('|');
+            out.push(b'|');
         } else {
-            out.push('/');
+            out.push(b'/');
         }
     }
     let allele_plus_one = v >> 1;
     if allele_plus_one == 0 {
-        out.push('.');
+        out.push(b'.');
     } else {
-        push_i32(out, allele_plus_one - 1);
+        push_i32_bytes(out, allele_plus_one - 1);
     }
     Ok(())
 }
 
-fn decode_format_sample(
+#[inline]
+fn decode_format_sample_bytes(
     ty: u8,
     per_sample_len: usize,
     raw: &[u8],
     record_index: u64,
-    out: &mut String,
+    out: &mut Vec<u8>,
+    f32_cache: &mut Vec<F32CacheEntry>,
+    float_tmp: &mut String,
 ) -> Result<(), BcfError> {
     if per_sample_len == 0 || ty == TYPE_MISSING {
-        out.push('.');
+        out.push(b'.');
         return Ok(());
     }
     match ty {
+        TYPE_INT8 | TYPE_INT16 | TYPE_INT32 | TYPE_FLOAT32 => decode_info_value_bytes(
+            ty,
+            per_sample_len,
+            raw,
+            record_index,
+            out,
+            f32_cache,
+            float_tmp,
+        ),
         TYPE_CHAR => {
             let trimmed = match raw.iter().position(|&b| b == 0) {
                 Some(z) => &raw[..z],
                 None => raw,
             };
             if trimmed.is_empty() || trimmed == [0x07] {
-                out.push('.');
+                out.push(b'.');
                 return Ok(());
             }
             let s = std::str::from_utf8(trimmed).map_err(|e| BcfError::InvalidRecord {
                 record_index,
                 detail: format!("non-UTF-8 FORMAT string: {e}"),
             })?;
-            out.push_str(s);
+            out.extend_from_slice(s.as_bytes());
             Ok(())
-        }
-        TYPE_INT8 | TYPE_INT16 | TYPE_INT32 | TYPE_FLOAT32 => {
-            decode_info_value(ty, per_sample_len, raw, record_index, out)
         }
         _ => Err(BcfError::InvalidRecord {
             record_index,

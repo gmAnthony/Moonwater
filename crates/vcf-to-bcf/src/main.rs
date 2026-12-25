@@ -20,7 +20,7 @@ Options:
   --out <PATH>                 Output BCF file (default: stdout)
   --config <PATH>              JSON config file path
   --config-json <JSON>         Inline JSON config object
-  --compression-level <0..9>   DEFLATE compression level (default: 6)
+  --compression-level <0..9>   DEFLATE compression level (default: 6; use 3 for ~1.6x faster 1T writes, +~5% size, ADR-0029)
   --threads <N|auto>             Worker threads >= 1 or `auto` (default: auto on native, 128 KiB bypass; 1 on wasm32)
   --max-line-bytes <N>         Maximum single VCF line byte length (default: 1048576)
   --max-records <N>            Maximum variant record count (default: 50000000)

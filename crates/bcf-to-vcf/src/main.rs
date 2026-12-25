@@ -193,13 +193,14 @@ fn run() -> Result<(), (u8, String)> {
         None => Box::new(io::stdin().lock()),
     };
 
+    const OUT_BUF_BYTES: usize = 256 * 1024;
     let writer: Box<dyn io::Write> = match out_path {
-        Some(p) => {
-            Box::new(BufWriter::new(File::create(&p).map_err(|e| {
-                (1, format!("failed to create `{}`: {e}", p.display()))
-            })?))
-        }
-        None => Box::new(BufWriter::new(io::stdout().lock())),
+        Some(p) => Box::new(BufWriter::with_capacity(
+            OUT_BUF_BYTES,
+            File::create(&p)
+                .map_err(|e| (1, format!("failed to create `{}`: {e}", p.display())))?,
+        )),
+        None => Box::new(BufWriter::with_capacity(OUT_BUF_BYTES, io::stdout().lock())),
     };
 
     convert_reader(reader, writer, &cfg, limits).map_err(|e| (e.exit_code(), e.to_string()))?;
