@@ -1,0 +1,1150 @@
+{
+  "schemaVersion": "1",
+  "suite": "v1.7.0-bgzf-level-sweep-139",
+  "seed": 20261224,
+  "warmup": 1,
+  "reps": 3,
+  "levels": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6
+  ],
+  "provenance": {
+    "recordedAt": "2026-12-24T22:19:02Z",
+    "gitCommit": "2d7251f7d484",
+    "os": "Linux 6.18.65 (x86_64)",
+    "cpuModel": "Intel(R) Xeon(R) CPU @ 2.30GHz",
+    "logicalCpus": 4,
+    "ramGiB": 15.6,
+    "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "samtools": "samtools 1.19.2",
+    "bcftools": "bcftools 1.19"
+  },
+  "corpora": {
+    "bam": {
+      "path": "/tmp/mw-sweep-cache-v2/tumor_large.bam",
+      "bytes": 108878144,
+      "reads": 650000,
+      "bgzfBlocks": 2938,
+      "sha256": "4eb2abef3a9c5261a590a421f4ba24f3032a0acaf513010496410aca809ba2c8"
+    },
+    "vcf": {
+      "path": "/tmp/mw-sweep-cache-v2/clinical_large.vcf",
+      "bytes": 112383627,
+      "records": 1500000,
+      "sha256": "36308b74010b34cf64687399171e1dbbe458b04fc23c368d24f2896e37a15451"
+    }
+  },
+  "workloads": [
+    {
+      "id": "bam-filter",
+      "title": "1. `bam-filter` (MAPQ>=20, primary) vs `samtools view -b`",
+      "moonwaterPayloadParity": true,
+      "moonwaterRawPayloadBytes": 153400189,
+      "moonwaterRawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da",
+      "rows": [
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "1T",
+          "level": 0,
+          "samplesMs": [
+            3404.54,
+            3358.72,
+            3374.21
+          ],
+          "medianMs": 3374.21,
+          "iqrMs": 45.82,
+          "throughputMBs": 30.77,
+          "medianPeakRssBytes": 8781824,
+          "outputBytes": 153496562,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "442d540013446164d0cc84a62895dc1d4594b095a3b8e2516fc3ff523067c515",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "1T",
+          "level": 1,
+          "samplesMs": [
+            3807.28,
+            3875.16,
+            3741.96
+          ],
+          "medianMs": 3807.28,
+          "iqrMs": 133.2,
+          "throughputMBs": 27.27,
+          "medianPeakRssBytes": 8781824,
+          "outputBytes": 89761036,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "8a8973d91d66a5039727cd15e420565c0725ed33cd0b58d2334360c0bbc95baf",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "1T",
+          "level": 2,
+          "samplesMs": [
+            6781.37,
+            6653.76,
+            6710.17
+          ],
+          "medianMs": 6710.17,
+          "iqrMs": 127.61,
+          "throughputMBs": 15.47,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 88251579,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "36fcb88e7d18be20347440adfd9ba21a70e65f08463d759adc84308d9bbe89f5",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "1T",
+          "level": 3,
+          "samplesMs": [
+            8649.56,
+            8746.42,
+            8603.11
+          ],
+          "medianMs": 8649.56,
+          "iqrMs": 143.31,
+          "throughputMBs": 12.0,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 88012907,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "6eba76d7c78d44f2d6cf9d2409b73aad179b61fd9e59187ad8b51607a9768eec",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "1T",
+          "level": 4,
+          "samplesMs": [
+            11108.27,
+            9533.73,
+            9756.89
+          ],
+          "medianMs": 9756.89,
+          "iqrMs": 1574.54,
+          "throughputMBs": 10.64,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87670062,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "ed66f8cc2930727b74db5870f76ce6a77a80f18848221f73bcb7855b12313c26",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "1T",
+          "level": 6,
+          "samplesMs": [
+            11419.97,
+            11343.84,
+            11234.75
+          ],
+          "medianMs": 11343.84,
+          "iqrMs": 185.22,
+          "throughputMBs": 9.15,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87521135,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "e3e7ea3701d1cce639860cf71181a29270d8830b126bc05dad23a96ef06d27c1",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "auto/4T",
+          "level": 0,
+          "samplesMs": [
+            1084.55,
+            1057.98,
+            1038.46
+          ],
+          "medianMs": 1057.98,
+          "iqrMs": 46.09,
+          "throughputMBs": 98.14,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 153496562,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "442d540013446164d0cc84a62895dc1d4594b095a3b8e2516fc3ff523067c515",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "auto/4T",
+          "level": 1,
+          "samplesMs": [
+            1129.32,
+            1105.2,
+            1117.02
+          ],
+          "medianMs": 1117.02,
+          "iqrMs": 24.12,
+          "throughputMBs": 92.96,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 89761036,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "8a8973d91d66a5039727cd15e420565c0725ed33cd0b58d2334360c0bbc95baf",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "auto/4T",
+          "level": 2,
+          "samplesMs": [
+            1784.35,
+            1766.89,
+            1756.5
+          ],
+          "medianMs": 1766.89,
+          "iqrMs": 27.85,
+          "throughputMBs": 58.77,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 88251579,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "36fcb88e7d18be20347440adfd9ba21a70e65f08463d759adc84308d9bbe89f5",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "auto/4T",
+          "level": 3,
+          "samplesMs": [
+            2211.13,
+            2184.91,
+            2208.77
+          ],
+          "medianMs": 2208.77,
+          "iqrMs": 26.22,
+          "throughputMBs": 47.01,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 88012907,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "6eba76d7c78d44f2d6cf9d2409b73aad179b61fd9e59187ad8b51607a9768eec",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "auto/4T",
+          "level": 4,
+          "samplesMs": [
+            2495.7,
+            2501.54,
+            2532.77
+          ],
+          "medianMs": 2501.54,
+          "iqrMs": 37.07,
+          "throughputMBs": 41.51,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87670062,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "ed66f8cc2930727b74db5870f76ce6a77a80f18848221f73bcb7855b12313c26",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "moonwater-bam-filter",
+          "threads": "auto/4T",
+          "level": 6,
+          "samplesMs": [
+            2936.55,
+            2913.45,
+            2897.53
+          ],
+          "medianMs": 2913.45,
+          "iqrMs": 39.02,
+          "throughputMBs": 35.64,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87521135,
+          "rawPayloadBytes": 153400189,
+          "compressedSha256": "e3e7ea3701d1cce639860cf71181a29270d8830b126bc05dad23a96ef06d27c1",
+          "rawPayloadSha256": "319b6e8044025a115263e6b953ddfd601a37810598b6b40f730b8c53213f36da"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "1T",
+          "level": 0,
+          "samplesMs": [
+            901.41,
+            896.64,
+            857.17
+          ],
+          "medianMs": 896.64,
+          "iqrMs": 44.24,
+          "throughputMBs": 115.8,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 153473333,
+          "rawPayloadBytes": 153400331,
+          "compressedSha256": "7fc9a17304a74ae818f8e1a690f64787513dabca380fdf8be2f0f95f11a7cfd8",
+          "rawPayloadSha256": "be13f92f53ca17d6bda9f7e45612fb0a30b37de2c43388fe1090983fbe91beb3"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "1T",
+          "level": 1,
+          "samplesMs": [
+            2730.65,
+            2768.57,
+            2748.27
+          ],
+          "medianMs": 2748.27,
+          "iqrMs": 37.92,
+          "throughputMBs": 37.78,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 85599136,
+          "rawPayloadBytes": 153400331,
+          "compressedSha256": "4f732ccd91b7634a131f54b038865ff636f1ab9418dee219d017b6894a02f5c8",
+          "rawPayloadSha256": "82d624b490e31737ad8771cb15196b9e56340ea437b93ab5a4bd56c4c92a07d2"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "1T",
+          "level": 2,
+          "samplesMs": [
+            3551.82,
+            3591.16,
+            3546.33
+          ],
+          "medianMs": 3551.82,
+          "iqrMs": 44.83,
+          "throughputMBs": 29.23,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87513809,
+          "rawPayloadBytes": 153400331,
+          "compressedSha256": "50280fcc7f6abef56707c25b5897a3f92c066a8666f37bd27eef53cb51ad4af2",
+          "rawPayloadSha256": "3ef7c630c14646031ac993332b18ce62050c289006b645600548df1646095ea1"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "1T",
+          "level": 3,
+          "samplesMs": [
+            3630.94,
+            3714.6,
+            3652.34
+          ],
+          "medianMs": 3652.34,
+          "iqrMs": 83.66,
+          "throughputMBs": 28.43,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87426017,
+          "rawPayloadBytes": 153400331,
+          "compressedSha256": "025283368fd0598fc8dc443841a28f508e0458408bb7caeceadcd6566769dfcf",
+          "rawPayloadSha256": "cc43476e7538fdda1d2c9b227e2ebeea63209ca0b7b128b46fb79911e75a50db"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "1T",
+          "level": 4,
+          "samplesMs": [
+            4113.11,
+            4053.15,
+            3963.02
+          ],
+          "medianMs": 4053.15,
+          "iqrMs": 150.09,
+          "throughputMBs": 25.62,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87675244,
+          "rawPayloadBytes": 153400331,
+          "compressedSha256": "78a082f65b43059a2363e0e2e7e00ce423a5880d60ff70abe108c96d70ce8dea",
+          "rawPayloadSha256": "3da559b03a4fb06786ba74a30e3052dc534483ba55b62bb43fb1f4e01261d3a6"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "1T",
+          "level": 6,
+          "samplesMs": [
+            4539.71,
+            4380.85,
+            4368.9
+          ],
+          "medianMs": 4380.85,
+          "iqrMs": 170.81,
+          "throughputMBs": 23.7,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87576368,
+          "rawPayloadBytes": 153400331,
+          "compressedSha256": "a4f207a93cd21db9f484ab53490c9e59f81ab1ff99855eabb10c2a7cd538bfe7",
+          "rawPayloadSha256": "469ad22f39ccbe5a5e46393a9d7bfe0a1b6fe3eb74584bee4d4ceca658cc3f4c"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "4T",
+          "level": 0,
+          "samplesMs": [
+            380.97,
+            356.92,
+            357.86
+          ],
+          "medianMs": 357.86,
+          "iqrMs": 24.05,
+          "throughputMBs": 290.15,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 153473338,
+          "rawPayloadBytes": 153400336,
+          "compressedSha256": "531e8a0699282fea6fb34ba33e9fc6a01cb76131d5364bccdd0a23c7ab09a105",
+          "rawPayloadSha256": "b8e0e2819961f98c8bddc2a41d11e67b7897c5b7171ded63bb693fb5ba1b3c87"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "4T",
+          "level": 1,
+          "samplesMs": [
+            933.0,
+            934.72,
+            935.37
+          ],
+          "medianMs": 934.72,
+          "iqrMs": 2.37,
+          "throughputMBs": 111.09,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 85599140,
+          "rawPayloadBytes": 153400336,
+          "compressedSha256": "03cd60f873f4412a55264744d89cb7a098799cb581f0ebc43699de5f39b6068d",
+          "rawPayloadSha256": "054f44b2f7f5767db756d235a152c1c280bf6f3794af02cbddbf242e9172fc1d"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "4T",
+          "level": 2,
+          "samplesMs": [
+            1227.17,
+            1235.32,
+            1313.91
+          ],
+          "medianMs": 1235.32,
+          "iqrMs": 86.74,
+          "throughputMBs": 84.05,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87513814,
+          "rawPayloadBytes": 153400336,
+          "compressedSha256": "1597e9d1d418d9d8e53c6ec6ce1149d3d2b5ef575b759570e8deba85ebdffa1e",
+          "rawPayloadSha256": "aee1b8cd49e3ea0f9a23bb07177560f62d8849db1ef2d89ace4d39b10922979c"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "4T",
+          "level": 3,
+          "samplesMs": [
+            1304.51,
+            1323.64,
+            1230.9
+          ],
+          "medianMs": 1304.51,
+          "iqrMs": 92.74,
+          "throughputMBs": 79.6,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87426021,
+          "rawPayloadBytes": 153400336,
+          "compressedSha256": "d491889949b2c059ad5fa9b545f3994b194fe97ec5482fe64df8c3ee3d69c4fc",
+          "rawPayloadSha256": "c8893a303301f0638c57faa9030eda6b105b5495ee3b2e5d450246f4f59df928"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "4T",
+          "level": 4,
+          "samplesMs": [
+            1415.49,
+            1410.13,
+            1411.27
+          ],
+          "medianMs": 1411.27,
+          "iqrMs": 5.36,
+          "throughputMBs": 73.58,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87675249,
+          "rawPayloadBytes": 153400336,
+          "compressedSha256": "8d17b48aa01c0329e7847890afe0d7d5b9f4755aa069d8907055f7509e69bf68",
+          "rawPayloadSha256": "930469a65444a6afa9e642acd9b5f4c451e8664751e8fc4c9a96e85d7fa9874c"
+        },
+        {
+          "tool": "samtools view -b",
+          "threads": "4T",
+          "level": 6,
+          "samplesMs": [
+            1574.46,
+            1536.87,
+            1519.97
+          ],
+          "medianMs": 1536.87,
+          "iqrMs": 54.49,
+          "throughputMBs": 67.56,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 87576372,
+          "rawPayloadBytes": 153400336,
+          "compressedSha256": "4710b8d416ca98dc513e07296c66c9e774b3458dc2d0e47ca4a0156c51c7e754",
+          "rawPayloadSha256": "f0a29ad4a2dbb280aa6dceb7a899935e552fd6b2581370c751680a22fc02df73"
+        }
+      ]
+    },
+    {
+      "id": "bam-redact",
+      "title": "2. `bam-redact` (SplitMix64 headers+qname+seq)",
+      "moonwaterPayloadParity": true,
+      "moonwaterRawPayloadBytes": 185250189,
+      "moonwaterRawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376",
+      "rows": [
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "1T",
+          "level": 0,
+          "samplesMs": [
+            3960.16,
+            4080.0,
+            3949.95
+          ],
+          "medianMs": 3960.16,
+          "iqrMs": 130.05,
+          "throughputMBs": 26.22,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 185366570,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "d254ee35cc55b5b38241368b9879b1d4d8bc655e3ccbb7be4f75fd24658adca5",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "1T",
+          "level": 1,
+          "samplesMs": [
+            4654.1,
+            4607.53,
+            4654.08
+          ],
+          "medianMs": 4654.08,
+          "iqrMs": 46.57,
+          "throughputMBs": 22.31,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 115476625,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "be151a226a768420b4626921664c2717a6913dc7ec2632443d9112da84d8b4ab",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "1T",
+          "level": 2,
+          "samplesMs": [
+            8480.95,
+            8572.23,
+            8481.49
+          ],
+          "medianMs": 8481.49,
+          "iqrMs": 91.28,
+          "throughputMBs": 12.24,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 114047085,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "724313ca933d7cd45e031c2b5dc7d8b3b49570fd09b646c6168a3df0c4794888",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "1T",
+          "level": 3,
+          "samplesMs": [
+            10662.74,
+            10614.89,
+            11044.04
+          ],
+          "medianMs": 10662.74,
+          "iqrMs": 429.15,
+          "throughputMBs": 9.74,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 113393959,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "358cd3a00158a7ee1f8216cba4a34add1a2257cffeac057f9296ef76f5f2c2e4",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "1T",
+          "level": 4,
+          "samplesMs": [
+            12792.31,
+            12142.46,
+            11850.32
+          ],
+          "medianMs": 12142.46,
+          "iqrMs": 941.99,
+          "throughputMBs": 8.55,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 112914478,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "4b2315009b6f482127fd23902fc021695ac8de55a8f2ee9b748700d09f010695",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "1T",
+          "level": 6,
+          "samplesMs": [
+            13665.66,
+            14997.46,
+            14013.11
+          ],
+          "medianMs": 14013.11,
+          "iqrMs": 1331.8,
+          "throughputMBs": 7.41,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 112744881,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "2d169b110e9ace0e3ad304544f0d05b16da5bb33281fde6d7ac20c6a8b3e0b08",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "auto/4T",
+          "level": 0,
+          "samplesMs": [
+            1319.67,
+            1292.76,
+            1202.64
+          ],
+          "medianMs": 1292.76,
+          "iqrMs": 117.03,
+          "throughputMBs": 80.32,
+          "medianPeakRssBytes": 11669504,
+          "outputBytes": 185366570,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "d254ee35cc55b5b38241368b9879b1d4d8bc655e3ccbb7be4f75fd24658adca5",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "auto/4T",
+          "level": 1,
+          "samplesMs": [
+            1350.54,
+            1355.12,
+            1402.52
+          ],
+          "medianMs": 1355.12,
+          "iqrMs": 51.98,
+          "throughputMBs": 76.62,
+          "medianPeakRssBytes": 11706368,
+          "outputBytes": 115476625,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "be151a226a768420b4626921664c2717a6913dc7ec2632443d9112da84d8b4ab",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "auto/4T",
+          "level": 2,
+          "samplesMs": [
+            2246.5,
+            2178.59,
+            2197.98
+          ],
+          "medianMs": 2197.98,
+          "iqrMs": 67.91,
+          "throughputMBs": 47.24,
+          "medianPeakRssBytes": 11800576,
+          "outputBytes": 114047085,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "724313ca933d7cd45e031c2b5dc7d8b3b49570fd09b646c6168a3df0c4794888",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "auto/4T",
+          "level": 3,
+          "samplesMs": [
+            2794.09,
+            2851.95,
+            2845.07
+          ],
+          "medianMs": 2845.07,
+          "iqrMs": 57.86,
+          "throughputMBs": 36.5,
+          "medianPeakRssBytes": 11780096,
+          "outputBytes": 113393959,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "358cd3a00158a7ee1f8216cba4a34add1a2257cffeac057f9296ef76f5f2c2e4",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "auto/4T",
+          "level": 4,
+          "samplesMs": [
+            3852.22,
+            3339.49,
+            3255.94
+          ],
+          "medianMs": 3339.49,
+          "iqrMs": 596.28,
+          "throughputMBs": 31.09,
+          "medianPeakRssBytes": 11780096,
+          "outputBytes": 112914478,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "4b2315009b6f482127fd23902fc021695ac8de55a8f2ee9b748700d09f010695",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        },
+        {
+          "tool": "moonwater-bam-redact",
+          "threads": "auto/4T",
+          "level": 6,
+          "samplesMs": [
+            3591.62,
+            3618.79,
+            3663.62
+          ],
+          "medianMs": 3618.79,
+          "iqrMs": 72.0,
+          "throughputMBs": 28.69,
+          "medianPeakRssBytes": 11714560,
+          "outputBytes": 112744881,
+          "rawPayloadBytes": 185250189,
+          "compressedSha256": "2d169b110e9ace0e3ad304544f0d05b16da5bb33281fde6d7ac20c6a8b3e0b08",
+          "rawPayloadSha256": "e478ca66e1bb6060c5c685ea47ecd6d6cee930740a56820c0e66a79c590e0376"
+        }
+      ]
+    },
+    {
+      "id": "vcf-to-bcf",
+      "title": "3. `vcf-to-bcf` (4-sample VCFv4.2 -> BCFv2.2) vs `bcftools view -O b`",
+      "moonwaterPayloadParity": true,
+      "moonwaterRawPayloadBytes": 102000503,
+      "moonwaterRawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656",
+      "rows": [
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "1T",
+          "level": 0,
+          "samplesMs": [
+            2302.1,
+            2289.07,
+            2364.95
+          ],
+          "medianMs": 2302.1,
+          "iqrMs": 75.88,
+          "throughputMBs": 46.56,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 102064609,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "e78fb53dd2323f5fc37c597acaff6b31ee9cb91a4d5dc6ff7fdb50106a0d837a",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "1T",
+          "level": 1,
+          "samplesMs": [
+            2375.89,
+            2304.78,
+            2168.61
+          ],
+          "medianMs": 2304.78,
+          "iqrMs": 207.28,
+          "throughputMBs": 46.5,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 27601806,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "36f1e60bca61b0e00c3efb0cc0ca095776fa42da30e3e5269ce8567c8a66af73",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "1T",
+          "level": 2,
+          "samplesMs": [
+            2639.67,
+            2599.22,
+            2567.5
+          ],
+          "medianMs": 2599.22,
+          "iqrMs": 72.17,
+          "throughputMBs": 41.23,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 21485783,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "cc55280d260a9be7121a4edcca06e983954af097806e90325207654b994d2550",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "1T",
+          "level": 3,
+          "samplesMs": [
+            2937.02,
+            2998.15,
+            2941.09
+          ],
+          "medianMs": 2941.09,
+          "iqrMs": 61.13,
+          "throughputMBs": 36.44,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14861590,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "2609b0577160f4ee970682cbcac6a08dddd046adcd6de23a8c12a168d47b1aa6",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "1T",
+          "level": 4,
+          "samplesMs": [
+            3165.27,
+            3122.38,
+            3129.52
+          ],
+          "medianMs": 3129.52,
+          "iqrMs": 42.89,
+          "throughputMBs": 34.25,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 16009609,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "c949e4d96fd1d81f40c069b14ea70230df9a6c1e10144b678567b5e57909bcd5",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "1T",
+          "level": 6,
+          "samplesMs": [
+            4817.7,
+            4773.24,
+            4810.72
+          ],
+          "medianMs": 4810.72,
+          "iqrMs": 44.46,
+          "throughputMBs": 22.28,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14138213,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "e29f9194f8848333299a250ff4475aee7a9866dd60fd8985927f054efac91a01",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "auto/4T",
+          "level": 0,
+          "samplesMs": [
+            749.75,
+            756.99,
+            730.12
+          ],
+          "medianMs": 749.75,
+          "iqrMs": 26.87,
+          "throughputMBs": 142.95,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 102064609,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "e78fb53dd2323f5fc37c597acaff6b31ee9cb91a4d5dc6ff7fdb50106a0d837a",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "auto/4T",
+          "level": 1,
+          "samplesMs": [
+            660.7,
+            649.56,
+            647.98
+          ],
+          "medianMs": 649.56,
+          "iqrMs": 12.72,
+          "throughputMBs": 165.0,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 27601806,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "36f1e60bca61b0e00c3efb0cc0ca095776fa42da30e3e5269ce8567c8a66af73",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "auto/4T",
+          "level": 2,
+          "samplesMs": [
+            783.43,
+            749.57,
+            788.79
+          ],
+          "medianMs": 783.43,
+          "iqrMs": 39.22,
+          "throughputMBs": 136.81,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 21485783,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "cc55280d260a9be7121a4edcca06e983954af097806e90325207654b994d2550",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "auto/4T",
+          "level": 3,
+          "samplesMs": [
+            855.51,
+            882.64,
+            876.91
+          ],
+          "medianMs": 876.91,
+          "iqrMs": 27.13,
+          "throughputMBs": 122.22,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14861590,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "2609b0577160f4ee970682cbcac6a08dddd046adcd6de23a8c12a168d47b1aa6",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "auto/4T",
+          "level": 4,
+          "samplesMs": [
+            899.24,
+            953.45,
+            925.2
+          ],
+          "medianMs": 925.2,
+          "iqrMs": 54.21,
+          "throughputMBs": 115.84,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 16009609,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "c949e4d96fd1d81f40c069b14ea70230df9a6c1e10144b678567b5e57909bcd5",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "moonwater-vcf-to-bcf",
+          "threads": "auto/4T",
+          "level": 6,
+          "samplesMs": [
+            1245.17,
+            1271.89,
+            1252.8
+          ],
+          "medianMs": 1252.8,
+          "iqrMs": 26.72,
+          "throughputMBs": 85.55,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14138213,
+          "rawPayloadBytes": 102000503,
+          "compressedSha256": "e29f9194f8848333299a250ff4475aee7a9866dd60fd8985927f054efac91a01",
+          "rawPayloadSha256": "5a623184424afd3e993f92cd3544aecfebe6b7474c68c1ef500cd6d438df9656"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "1T",
+          "level": 0,
+          "samplesMs": [
+            1556.95,
+            1555.81,
+            1565.0
+          ],
+          "medianMs": 1556.95,
+          "iqrMs": 9.19,
+          "throughputMBs": 68.84,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 102049135,
+          "rawPayloadBytes": 102000654,
+          "compressedSha256": "b56d7f1145a8e7b4a0a8994488e8a86ffa23d303341a8f47509ca1684fc9bbf1",
+          "rawPayloadSha256": "03ca67065388d4b07a2cf670f3fce05f3494a33739c957386b1a1450f9fea6b1"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "1T",
+          "level": 1,
+          "samplesMs": [
+            2079.97,
+            2012.47,
+            2048.64
+          ],
+          "medianMs": 2048.64,
+          "iqrMs": 67.5,
+          "throughputMBs": 52.32,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 22825490,
+          "rawPayloadBytes": 102000654,
+          "compressedSha256": "ede1451cf5542b82ca86b4054fc3598330a4da895865005954dcca3c2e5f96e1",
+          "rawPayloadSha256": "f89c7c10f7a789c7200b47adf9304d6ee710b87fe9906da9968b396857094545"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "1T",
+          "level": 2,
+          "samplesMs": [
+            2259.75,
+            2191.73,
+            2177.65
+          ],
+          "medianMs": 2191.73,
+          "iqrMs": 82.1,
+          "throughputMBs": 48.9,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 16494748,
+          "rawPayloadBytes": 102000654,
+          "compressedSha256": "5dcda1a86f61a21ec039160c215b9ca663aef4fb80a7377317e9f48453190f0b",
+          "rawPayloadSha256": "f8f54ee355f433e5e5694811c4c01426bbbbdb90c3c238f0586b52ea79bf2703"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "1T",
+          "level": 3,
+          "samplesMs": [
+            2416.58,
+            2238.77,
+            2252.67
+          ],
+          "medianMs": 2252.67,
+          "iqrMs": 177.81,
+          "throughputMBs": 47.58,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14781115,
+          "rawPayloadBytes": 102000654,
+          "compressedSha256": "d15ffb840d620950266ddc6cfb8254d140c2aa5bce148e1f9e809d1f7f675a72",
+          "rawPayloadSha256": "062c27a6cbf646865b000f3af6cdcb65157beeca8879d5da76c3f00757451a9a"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "1T",
+          "level": 4,
+          "samplesMs": [
+            2626.04,
+            2627.61,
+            2556.65
+          ],
+          "medianMs": 2626.04,
+          "iqrMs": 70.96,
+          "throughputMBs": 40.81,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14068454,
+          "rawPayloadBytes": 102000654,
+          "compressedSha256": "0808c460a6b507d707b1a5343c39a0433fae85334b029f2429646391411762f6",
+          "rawPayloadSha256": "3c68166cdd9beed13139e6db6d37a1f6e399bb392d457d43a9328db310915014"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "1T",
+          "level": 6,
+          "samplesMs": [
+            3970.13,
+            3967.63,
+            3931.34
+          ],
+          "medianMs": 3967.63,
+          "iqrMs": 38.79,
+          "throughputMBs": 27.01,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14713762,
+          "rawPayloadBytes": 102000654,
+          "compressedSha256": "04109ad8bf93558fbfd0b86630072871426b397f2e13a85af74ae8e4c7ffe8b8",
+          "rawPayloadSha256": "df82bd0ed33f06a17fae21a08e7d56095968a25056f929c49c0e9ae11cd1d696"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "4T",
+          "level": 0,
+          "samplesMs": [
+            1608.46,
+            1680.62,
+            1647.71
+          ],
+          "medianMs": 1647.71,
+          "iqrMs": 72.16,
+          "throughputMBs": 65.05,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 102049147,
+          "rawPayloadBytes": 102000666,
+          "compressedSha256": "e0ea3af08c07f7ad3ddbac20163a20f91621ec6d2d49c1d9c309cc1673b0942c",
+          "rawPayloadSha256": "79cbf913c7584d0e7558ae51671b4307d03816261b84d2fe85afccc7cb88f963"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "4T",
+          "level": 1,
+          "samplesMs": [
+            1774.01,
+            1613.66,
+            1683.69
+          ],
+          "medianMs": 1683.69,
+          "iqrMs": 160.35,
+          "throughputMBs": 63.66,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 22812007,
+          "rawPayloadBytes": 102000666,
+          "compressedSha256": "b829bc234d2311d8a5e882a17c3e15828a9feef984ae907d135dc4d77eb5f4fa",
+          "rawPayloadSha256": "0a8c87288474fe7d101fdf39efc90afbe3896837a1bff2061b616e770186e86f"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "4T",
+          "level": 2,
+          "samplesMs": [
+            1754.39,
+            1705.88,
+            1782.74
+          ],
+          "medianMs": 1754.39,
+          "iqrMs": 76.86,
+          "throughputMBs": 61.09,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 16488159,
+          "rawPayloadBytes": 102000666,
+          "compressedSha256": "ae96219a7f897954b12e6e9524c54e3d07fcfe88b33e64f8483ace266d13c54c",
+          "rawPayloadSha256": "25896b64141de8e53c9b7114242b77c6e29f418dab7f911482d72beb1e359848"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "4T",
+          "level": 3,
+          "samplesMs": [
+            1693.26,
+            1698.75,
+            1631.78
+          ],
+          "medianMs": 1693.26,
+          "iqrMs": 66.97,
+          "throughputMBs": 63.3,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14769691,
+          "rawPayloadBytes": 102000666,
+          "compressedSha256": "eb40744d71482f63d325437a9d399d2c53ed7f4a0b3168f8f255e37acfbd0712",
+          "rawPayloadSha256": "cd344cc1850d0f71c62fdc2f99d2212ac2ac9f8e6d8373950d6616fbae3cd0d1"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "4T",
+          "level": 4,
+          "samplesMs": [
+            1606.81,
+            1825.7,
+            1685.98
+          ],
+          "medianMs": 1685.98,
+          "iqrMs": 218.89,
+          "throughputMBs": 63.57,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14058722,
+          "rawPayloadBytes": 102000666,
+          "compressedSha256": "7f770fe97c0e0ecfc15ea8cf7f30b9cf401fb54302e3dc8620465452c149139b",
+          "rawPayloadSha256": "c15593354ce6abbc16dc7d36ed9e79778070ab64f4f436d976d65a033df8d9bb"
+        },
+        {
+          "tool": "bcftools view -O b",
+          "threads": "4T",
+          "level": 6,
+          "samplesMs": [
+            1673.38,
+            1606.73,
+            1596.04
+          ],
+          "medianMs": 1606.73,
+          "iqrMs": 77.34,
+          "throughputMBs": 66.71,
+          "medianPeakRssBytes": 8912896,
+          "outputBytes": 14712452,
+          "rawPayloadBytes": 102000666,
+          "compressedSha256": "ddb684ffa22687e33945181d4c3db4b7206e507e5ffd2c41c71623a7750c3788",
+          "rawPayloadSha256": "8175b345871876ca2bec70a97ac07f0a38d866eb7f7973fddb6cdbe11816f718"
+        }
+      ]
+    }
+  ]
+}
