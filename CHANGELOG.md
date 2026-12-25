@@ -7,8 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Architecture Decision Records (`ADR-0025` – `ADR-0030`):**
+  - `docs/decisions/0025-phase-e-bioinformatics-fusion-compiler.md` (**Accepted**): default-on Phase E.1–E.4 fusion in `moonwater compile-recipe` (`BamFanout`, `SeqFilterFanout`, `VcfPipeline`) across native, `wasm32-wasip1`, and browser streaming `CompiledRecipeStream` (`--no-fuse` opt-out), beating `samtools`+`bedtools`+`bcftools` by `2.45×–14.89×` on `>= 100 MB` workloads (`benchmarks/results/v1.7.0-phase-e-large-fusion.md`).
+  - `docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md` (**Accepted**): additive variadic streaming ABI (`moonwater-stream-v2`), named binary recipe outputs, zero-recompression `moonwater.bam-cat@0.1.0`, single-pass streaming `.bai`/`.csi` indexer `moonwater.bam-index@0.1.0`, and `recipes/bam-cat-and-index.json` (bringing catalog totals to **44 microtools** — 42 `released` at `1.0.0`, 2 `experimental` at `0.1.0` — and **17 recipes**, with **34 streaming WASM modules**).
+  - `docs/decisions/0027-lazy-bam-record-view-spike.md` (**Accepted**): empirical `#135` decision dropping Tier 2 deferred BAM verification and retaining Tier 1 synchronous zero-copy `BamRecordView` as an optional follow-up.
+  - `docs/decisions/0028-host-profiling-and-non-core-dependencies.md` (**Accepted**): pre-approved host profiling & reference oracle tools (`perf`, `valgrind`, `samtools`, `bcftools`, `bedtools`, `seqkit`, `bgzip`, etc.) while keeping shipped scientific-core crates strictly zero-dependency.
+  - `docs/decisions/0029-bgzf-default-compression-level-policy.md` (**Accepted — Issue #139 Option 1**): keeps `1.0.0` default BGZF `compressionLevel = 6` frozen (zero SemVer or receipt churn), documents opt-in `--compression-level 1` for BAM (`~3×` faster 1T, `+2.4–2.6%` size) and `--compression-level 3` for BCF (`~1.6×` faster 1T, `+5.1%` size), and directs ongoing speedups to strictly byte-identical non-DEFLATE hot paths.
+  - `docs/decisions/0030-standalone-wasm-sha256-helper.md` (**Accepted — Issue #141 Option B**): new zero-dependency, zero-host-import `crates/sha256-wasm` (`2,889 B` raw `.wasm`, `<= 4 KiB` browser sync-compile limit) embedded directly inside `@moonwater/wasm` (`packages/moonwater-wasm/src/sha256Wasm.ts`, re-exported by `web/src/workbench/sha256.ts`), accelerating `IncrementalSha256` (`121 MiB/s`, `1.63×–2.08×` faster than pure TS) with automatic pure-TS fallback and zero ABI or catalog churn.
+- **Evidence-bound home page & design system:** added `/` home page (`web/src/pages/HomePage.tsx`), documented `docs/design-system.md`, and aligned all catalog/recipe/about pages to the shared design system.
+- **Goal 1 large-scale benchmark infrastructure (`#134`, `#135`, `#137`, `#139`):** added `--preset large` (`>= 100 MiB` BAM, VCF, BCF, FASTQ, FASTQ.gz, and sorted BED4 corpora vs live `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `seqkit v2.3.0`, `bgzip 1.19`, `gzip 1.12`), BYO multi-GB benchmarker (`benchmarks/run_byo_large_bench.py`), BGZF level `0..=6` sweep (`benchmarks/run_bgzf_level_sweep.py`), and per-stage 1T profiler reports under `benchmarks/results/`.
+
 ### Changed
-- **Roadmap restructured as goals; work tracked in GitHub Issues:** `docs/roadmap.md` now keeps the North Star, scope tiers and anti-drift gates, evidence ladder, non-goals, and three active goals: Evidence-Grade Performance at Real Scale, Specialization-Driven Speed Within the Constitution, and Fused Multi-Tool Execution. Each goal is linked to a GitHub milestone. The per-release Now/Next/Later detail and platform inventory were removed in favor of this changelog and the ADRs. Four performance ideas from exploratory review are recorded as parked: SIMD zlib backends, index-free BGZF peeking, Merkle/BLAKE3 receipts, and speculative `.gz` decoding. The `/about/roadmap` goal cards (`web/src/pages/roadmapTracks.ts`) and their unit/e2e tests were updated to match.
+- **Byte-identical parser, codec, and WASM speedups (0 new external crates, `#![forbid(unsafe_code)]` scientific core):**
+  - Safe SWAR/SIMD-friendly newline & delimiter scanning + zero-copy FASTQ/chunk-parallel stats across `vcfio`, `seqio`, `seq-stats`, `seq-qual`, `seq-filter`, `bedio`, and `gffio` (`2.8×–5.0×` native FASTQ speedup; `2.5×` WASM).
+  - Byte-identical `bcfio` / `bcf-to-vcf` decoding & formatting optimization (256-entry direct-mapped `f32` cache, 2-digit integer formatter, diploid `INT8` GT fast path, single-pass `FORMAT` header emission, zero-memset `BcfReader` fast path, and 256 KiB batched byte output): `1.58×` faster at 1T (now beating `bcftools view -O v` at both 1T and 4T) with bit-for-bit identical output.
+  - Byte-identical `vcf-to-bcf` 1T codec optimization (`2.44×` faster non-DEFLATE work, `-32.1%` 1T core time).
+  - Switched catalog & compiled WASM builds from `opt-level = "z"` to `opt-level = 3` (`1.18×–1.79×` faster, smaller total raw `.wasm` footprint) and removed redundant StageCut JS SHA-256 passes.
+- **Roadmap restructured as goals; work tracked in GitHub Issues:** `docs/roadmap.md` and `/about/roadmap` (`web/src/pages/roadmapTracks.ts`) track the North Star, scope tiers, anti-drift gates, evidence ladder, non-goals, and Goals 1–3 mapped to GitHub Milestones 1–3.
+
+### Fixed
+- Stream `--decompress gzip` in `O(1)` RAM in `moonwater` CLI and fix BGZF `BC` subfield struct packing in `benchmarks/run_v170_cohort_bench.py`.
 
 ## [1.7.0] — 2026-12-20
 

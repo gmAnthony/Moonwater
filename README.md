@@ -13,30 +13,31 @@ bindings, or WASM modules.
 
 **Links:** [Catalog (`moonwater.dev`)](https://moonwater.dev) · [Roadmap (`moonwater.dev/about/roadmap`)](https://moonwater.dev/about/roadmap) · [Ecosystem Comparison](docs/ecosystem-comparison.md) · [GitHub Releases & `SHA256SUMS.txt`](https://github.com/gmAnthony/Moonwater/releases) · [OCI Containers (GHCR)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) · [Nextflow / Snakemake / WDL](examples/workflows/README.md) · [`@moonwater/wasm` on npm](https://www.npmjs.com/package/@moonwater/wasm) · [`moonwater` on PyPI](https://pypi.org/project/moonwater/) · [CI & Lean 4 Runs](https://github.com/gmAnthony/Moonwater/actions)
 
-## Project status (`v1.7.0` release)
+## Project status (`v1.7.0` release prep)
 
-Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)–[ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md),
-all **42 / 42 microtools** across 9 domains and **16 / 16 curated recipes**
-are frozen at **`1.0.0` (`maturity: "released"`, `0` `experimental`)** with
-Constitution Article 12 SemVer guarantees. Release **`v1.7.0`** completes the
-`1.0.0` contract freeze (graduating `moonwater.mlp-infer` and both Nanopore
-MLP recipes conditional on soak Gates 1–5 with zero defects; zero clinical
-weights shipped), adds compiled browser WASM targeting `moonwater-stream-v1` +
-`moonwater-abi-v2`, wires crash-resumable opt-in OPFS `StageCut` checkpoints
-and disk sinks into the `moonwater.dev` Recipe Runner alongside route-level
-code-splitting, fixes `crates/bcfio` `is_limit()` exit-code classification,
-refreshes `/about/roadmap`, records quick cohort/compiled-recipe benchmarks
-(`benchmarks/results/v1.7.0-cohort-and-compiled-quick.md`), ships the
-zero-third-party composite GitHub Action ([`action.yml`](action.yml),
-`uses: gmAnthony/Moonwater@v1.7.0`), and adds live-tested offline read-only MCP
-client templates ([`examples/mcp/`](examples/mcp/README.md)). All **42
-microtools** (**32 `moonwater-stream-v1` WASM modules**) and **16 curated
-recipes** retain **0 new external dependencies**, `#![forbid(unsafe_code)]`,
-**0 browser WASM host imports**, **0 network capability**, and
-`scientificValidation: "not-provided"` (component conformance is verified
-against independent Python reference implementations, the Tier 2b conformance
-harness, and real bioinformatics tools on synthetic and public real-data
-fixtures; biological or clinical assay validation is not claimed):
+Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)–[ADR-0030](docs/decisions/0030-standalone-wasm-sha256-helper.md),
+Project Moonwater ships **44 microtools across 9 domains** (**42 `released` frozen at `1.0.0`**
+under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md),
+[ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), and
+[ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)
+plus **2 `experimental` at `0.1.0`** under [ADR-0026](docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md):
+`moonwater.bam-cat` and `moonwater.bam-index`) and **17 curated recipes** (**16 `released` at `1.0.0`**
+plus `bam-cat-and-index@0.1.0`). Key capabilities on `main` include default-on Phase E recipe fusion
+(`moonwater compile-recipe`, [ADR-0025](docs/decisions/0025-phase-e-bioinformatics-fusion-compiler.md)),
+variadic streaming WASM (`moonwater-stream-v2`) and named binary recipe outputs ([ADR-0026](docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md)),
+compiled browser WASM (`moonwater-stream-v1` + `moonwater-abi-v2`), crash-resumable opt-in OPFS
+`StageCut` checkpoints and disk sinks in the `moonwater.dev` Recipe Runner, an embedded `2.82 KiB`
+zero-import WASM SHA-256 helper ([ADR-0030](docs/decisions/0030-standalone-wasm-sha256-helper.md)),
+frozen `1.0.0` BGZF default compression level `6` with documented fast opt-in levels (`--compression-level 1`
+for BAM, `3` for BCF, [ADR-0029](docs/decisions/0029-bgzf-default-compression-level-policy.md)),
+`>= 100 MiB` reference-paired benchmarks (`benchmarks/results/v1.7.0-large.md`), the zero-third-party
+composite GitHub Action ([`action.yml`](action.yml)), and live-tested offline read-only MCP client
+templates ([`examples/mcp/`](examples/mcp/README.md)). All **44 microtools** (**34 streaming WASM
+modules**) and **17 curated recipes** retain **0 new external dependencies**, `#![forbid(unsafe_code)]`
+across all scientific-core crates, **0 browser WASM host imports**, **0 network capability**, and
+`scientificValidation: "not-provided"` (component conformance is verified against independent Python
+reference implementations, the Tier 2b conformance harness, and real bioinformatics tools on synthetic
+and public real-data fixtures; biological or clinical assay validation is not claimed):
 
 - **Shared plumbing & embeddable SDK**:
   - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers, push decoders (`PushSeqDecoder`), writers, and pure-Rust SAMtools `.fai` index parser/builder/slicer (0 external dependencies).

@@ -297,9 +297,11 @@ def build_large_bam_to_path(seed: int, n_reads: int, bam_path: Path, genes_path:
     pack_u32 = struct.Struct("<I").pack
     mask = pool_size - 1
 
+    per_chrom = (n_reads + 3) // 4
     for i in range(n_reads):
-        rid = i & 3
-        pos = (i * 150) % 180_000_000
+        rid = min(3, i // per_chrom)
+        local_i = i - rid * per_chrom
+        pos = local_i * 150
         mapq = 60 if (i % 5 != 0) else 10
         flag = 0 if (i & 1 == 0) else 16
         qname = f"read_{i:07d}\x00".encode("ascii")
@@ -335,17 +337,18 @@ def build_large_bam_to_path(seed: int, n_reads: int, bam_path: Path, genes_path:
         total_bam += len(BGZF_EOF_BLOCK)
 
     genes = []
-    for g in range(400):
-        c = chroms[g & 3][0]
-        s = g * 4500
-        genes.append(f"{c}\t{s}\t{s + 3000}\tGENE_{g:03d}\t0\t+\n")
+    for c_idx in range(4):
+        c = chroms[c_idx][0]
+        for k in range(100):
+            s = k * 18000
+            genes.append(f"{c}\t{s}\t{s + 3000}\tGENE_{c_idx * 100 + k:03d}\t0\t+\n")
     genes_b = "".join(genes).encode("ascii")
     genes_path.write_bytes(genes_b)
     return total_bam, len(genes_b)
 
 
 def build_large_vcf_to_path(seed: int, n_vars: int, out_path: Path) -> int:
-    """Deterministic >=100 MiB 4-sample VCFv4.2 file."""
+    """Deterministic coordinate-sorted >=100 MiB 4-sample VCFv4.2 file."""
     rng = random.Random(seed)
     header = "\n".join(
         [
@@ -369,6 +372,7 @@ def build_large_vcf_to_path(seed: int, n_vars: int, out_path: Path) -> int:
         samples = "\t".join(f"{gts[(k + s + rng.randint(0, 1)) & 3]}:{dp + s}" for s in range(4))
         suffix_pool.append(f"{qual}\tPASS\tDP={dp};AF={af}\tGT:DP\t{samples}\n")
 
+    half = n_vars // 2
     total = 0
     with open(out_path, "wb") as fh:
         hb = header.encode("ascii")
@@ -376,8 +380,12 @@ def build_large_vcf_to_path(seed: int, n_vars: int, out_path: Path) -> int:
         total += len(hb)
         batch: list[str] = []
         for i in range(n_vars):
-            chrom = "chr1" if (i & 1 == 0) else "chr2"
-            pos = (i >> 1) * 10 + 1
+            if i < half:
+                chrom = "chr1"
+                pos = i * 10 + 1
+            else:
+                chrom = "chr2"
+                pos = (i - half) * 10 + 1
             ref = bases[i & 3]
             alt = bases[(i + 1) & 3]
             batch.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t{suffix_pool[(i * 7 + (i >> 4)) & 1023]}")
@@ -393,8 +401,53 @@ def build_large_vcf_to_path(seed: int, n_vars: int, out_path: Path) -> int:
     return total
 
 
+def build_large_bed_and_genome(
+    n_intervals: int, bed_path: Path, panel_path: Path, genome_path: Path
+) -> tuple[int, int, int]:
+    """Deterministic coordinate-sorted >=100 MiB BED4 intervals, panel BED, and .chrom.sizes."""
+    chroms = [
+        ("chr1", 248_956_422),
+        ("chr2", 242_193_529),
+        ("chr3", 198_295_559),
+        ("chr4", 190_214_555),
+    ]
+    genome_b = "".join(f"{c}\t{l}\n" for c, l in chroms).encode("ascii")
+    genome_path.write_bytes(genome_b)
+
+    panel_lines: list[str] = []
+    for c, _ in chroms:
+        for k in range(500):
+            s = k * 40_000 + 500
+            panel_lines.append(f"{c}\t{s}\t{s + 10_000}\n")
+    panel_b = "".join(panel_lines).encode("ascii")
+    panel_path.write_bytes(panel_b)
+
+    per_chrom = (n_intervals + 3) // 4
+    total_bed = 0
+    with open(bed_path, "wb") as fh:
+        batch: list[str] = []
+        for c_idx, (c, _) in enumerate(chroms):
+            count = min(per_chrom, n_intervals - c_idx * per_chrom)
+            for k in range(count):
+                # Alternating overlapping and gapped intervals in strict coordinate order
+                s = k * 50 + (0 if (k & 1 == 0) else 25)
+                e = s + 40
+                val = (k % 100) + 1
+                batch.append(f"{c}\t{s}\t{e}\t{val}\n")
+                if len(batch) >= 32768:
+                    chunk = "".join(batch).encode("ascii")
+                    fh.write(chunk)
+                    total_bed += len(chunk)
+                    batch.clear()
+        if batch:
+            chunk = "".join(batch).encode("ascii")
+            fh.write(chunk)
+            total_bed += len(chunk)
+    return total_bed, len(panel_b), len(genome_b)
+
+
 def build_large_fastq_and_gz(
-    seed: int, n_fq_reads: int, n_gz_reads: int, fq_path: Path, fq_gz_path: Path
+    seed: int, n_fq_reads: int, n_gz_reads: int, fq_path: Path, fq_gz_path: Path | None
 ) -> tuple[int, int]:
     """Deterministic >=100 MiB realistic FASTQ (varied Phred) and >=100 MiB FASTQ.gz (BGZF)."""
     rng = random.Random(seed)
@@ -423,6 +476,9 @@ def build_large_fastq_and_gz(
             chunk = "".join(batch).encode("ascii")
             fh.write(chunk)
             fq_total += len(chunk)
+
+    if fq_gz_path is None:
+        return fq_total, 0
 
     # Build >=100 MiB realistic BGZF-compressed FASTQ.gz in parallel
     raw_chunks: list[bytes] = []
@@ -656,7 +712,9 @@ def gather_provenance(native_dir: Path, wasm_dir: Path) -> dict[str, Any]:
         "python": f"Python {platform.python_version()}",
         "samtools": probe_version(["samtools", "--version"]),
         "bcftools": probe_version(["bcftools", "--version"]),
+        "bedtools": probe_version(["bedtools", "--version"]),
         "seqkit": probe_version(["seqkit", "version"]),
+        "bgzip": probe_version(["bgzip", "--version"]),
         "gzip": probe_version(["gzip", "--version"]),
         "liftOver": probe_version(["liftOver"]) if shutil.which("liftOver") else "absent",
         "nativeDir": str(native_dir),
@@ -674,7 +732,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- **Recorded at:** `{prov['recordedAt']}` (git `{prov['gitCommit']}`)",
         f"- **Machine:** {prov['cpuModel']} ({prov['logicalCpus']} logical CPUs, {prov['ramGiB']} GiB RAM), {prov['os']}",
         f"- **Toolchain:** `{prov['rustc']}`; Node `{prov['node']}`; `{prov['python']}`",
-        f"- **External refs:** `{prov['samtools']}`; `{prov['bcftools']}`; `seqkit`: `{prov.get('seqkit', 'absent')}`; `gzip`: `{prov.get('gzip', 'absent')}`; `liftOver`: `{prov['liftOver']}`",
+        f"- **External refs:** `{prov['samtools']}`; `{prov['bcftools']}`; `{prov.get('bedtools', 'absent')}`; `{prov.get('seqkit', 'absent')}`; `{prov.get('bgzip', 'absent')}`; `{prov.get('gzip', 'absent')}`; `liftOver`: `{prov['liftOver']}`",
         f"- **Peak RSS method:** {prov.get('peakRssMethod', 'wait4(ru_maxrss)')}",
         "",
         "> **Honesty note:** Benchmark rows labeled `scan-floor ref` run `samtools view -c` or `wc -l` purely as an I/O/decoding lower bound (not equivalent to full statistics, SplitMix64 PHI redaction, duplex UMI grouping, or gene-annotated chimeric breakpoint extraction). Losses are reported as plainly as wins. Compile times for `compile-recipe` are reported separately from steady-state execution latency. On Linux, `wait4(ru_maxrss)` inherits a ~8–9 MiB floor from the minimal `python3 -I -S` spawner.",
@@ -718,6 +776,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-json", required=True)
     ap.add_argument("--out-md", required=True)
     ap.add_argument("--skip-compile-recipe", action="store_true", help="Skip compile-recipe section")
+    ap.add_argument(
+        "--section",
+        choices=("all", "cohort", "compiled"),
+        default="all",
+        help="Run all sections, only cohort benchmarks, or only compile-recipe benchmarks",
+    )
+    ap.add_argument(
+        "--merge-cohort-json",
+        default=None,
+        help="When --section compiled, merge existing cohortBenchmarks from this JSON report",
+    )
     args = ap.parse_args(argv)
 
     native_dir = Path(args.native_dir)
@@ -737,6 +806,9 @@ def main(argv: list[str] | None = None) -> int:
     prov = gather_provenance(native_dir, wasm_dir)
     cohort: list[dict[str, Any]] = []
     compiled_rows: list[dict[str, Any]] = []
+    if args.section == "compiled" and args.merge_cohort_json:
+        prev = json.loads(Path(args.merge_cohort_json).read_text(encoding="utf-8"))
+        cohort = list(prev.get("cohortBenchmarks", []))
 
     def bin_sz(name: str) -> int | None:
         p = native_dir / name
@@ -746,6 +818,9 @@ def main(argv: list[str] | None = None) -> int:
         p = wasm_dir / name
         return p.stat().st_size if p.is_file() else None
 
+    run_cohort = args.section in ("all", "cohort")
+    run_compiled = args.section in ("all", "compiled") and not args.skip_compile_recipe
+
     with _CleanSpawner() as spawner, tempfile.TemporaryDirectory(prefix="mw-v170-bench-") as td:
         work = Path(td)
         bam_p = work / "reads.bam"
@@ -754,8 +829,22 @@ def main(argv: list[str] | None = None) -> int:
         bcf_p = work / "cohort.bcf"
         fq_p = work / "reads.fq"
         fq_gz_p = work / "reads.fq.gz"
+        large_bed_p = work / "large_intervals.bed"
+        large_panel_p = work / "large_panel.bed"
+        large_genome_p = work / "large.chrom.sizes"
+        bam_sz = genes_sz = vcf_sz = bcf_sz = fq_sz = fq_gz_sz = 0
+        large_bed_sz = large_panel_sz = large_genome_sz = 0
 
-        if args.preset == "large":
+        if not run_cohort:
+            if args.preset == "large":
+                print("[bench] Generating large FASTQ corpus for compile-recipe...", flush=True)
+                fq_sz, _ = build_large_fastq_and_gz(seed, n_fq, 0, fq_p, None)
+                print(f"[bench]   FASTQ: {fq_sz / (1024*1024):.2f} MiB", flush=True)
+            else:
+                fq_b = build_fastq(seed, n_fq)
+                fq_p.write_bytes(fq_b)
+                fq_sz = len(fq_b)
+        elif args.preset == "large":
             print(f"[bench] Generating large corpora (>=100 MiB per format)...", flush=True)
             bam_sz, genes_sz = build_large_bam_to_path(seed, n_reads, bam_p, genes_p)
             print(f"[bench]   BAM: {bam_sz / (1024*1024):.2f} MiB ({n_reads:,} reads)", flush=True)
@@ -766,6 +855,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[bench]   BCF: {bcf_sz / (1024*1024):.2f} MiB (derived from VCF)", flush=True)
             fq_sz, fq_gz_sz = build_large_fastq_and_gz(seed, n_fq, n_fq_gz, fq_p, fq_gz_p)
             print(f"[bench]   FASTQ: {fq_sz / (1024*1024):.2f} MiB; FASTQ.gz: {fq_gz_sz / (1024*1024):.2f} MiB", flush=True)
+            n_large_bed = 4_200_000
+            large_bed_sz, large_panel_sz, large_genome_sz = build_large_bed_and_genome(
+                n_large_bed, large_bed_p, large_panel_p, large_genome_p
+            )
+            print(f"[bench]   BED4: {large_bed_sz / (1024*1024):.2f} MiB ({n_large_bed:,} intervals)", flush=True)
         else:
             bam_b, genes_b = build_bam(seed, n_reads)
             bam_p.write_bytes(bam_b)
@@ -783,33 +877,36 @@ def main(argv: list[str] | None = None) -> int:
             fq_sz = len(fq_b)
             fq_gz_sz = 0
 
-        chain_b, bed_b = build_chain_and_bed(n_iv)
-        chain_p = work / "hg19ToHg38.chain"
-        bed_p = work / "iv.bed"
-        chain_p.write_bytes(chain_b)
-        bed_p.write_bytes(bed_b)
+        if run_cohort:
+            chain_b, bed_b = build_chain_and_bed(n_iv)
+            chain_p = work / "hg19ToHg38.chain"
+            bed_p = work / "iv.bed"
+            chain_p.write_bytes(chain_b)
+            bed_p.write_bytes(bed_b)
 
-        lp_b, rp_b = build_pileups(n_sites)
-        lp_p = work / "left.bed"
-        rp_p = work / "right.bed"
-        lp_p.write_bytes(lp_b)
-        rp_p.write_bytes(rp_b)
+            lp_b, rp_b = build_pileups(n_sites)
+            lp_p = work / "left.bed"
+            rp_p = work / "right.bed"
+            lp_p.write_bytes(lp_b)
+            rp_p.write_bytes(rp_b)
 
-        ac_a, ac_b = build_allele_counts(seed, n_snps)
-        ac_ap = work / "sample_a.json"
-        ac_bp = work / "sample_b.json"
-        ac_ap.write_bytes(ac_a)
-        ac_bp.write_bytes(ac_b)
+            ac_a, ac_b = build_allele_counts(seed, n_snps)
+            ac_ap = work / "sample_a.json"
+            ac_bp = work / "sample_b.json"
+            ac_ap.write_bytes(ac_a)
+            ac_bp.write_bytes(ac_b)
 
-        mlp_m, mlp_f, mlp_cfg = build_mlp(seed, n_mlp)
-        mlp_mp = work / "mlp.safetensors"
-        mlp_fp = work / "mlp.tsv"
-        mlp_mp.write_bytes(mlp_m)
-        mlp_fp.write_bytes(mlp_f)
+            mlp_m, mlp_f, mlp_cfg = build_mlp(seed, n_mlp)
+            mlp_mp = work / "mlp.safetensors"
+            mlp_fp = work / "mlp.tsv"
+            mlp_mp.write_bytes(mlp_m)
+            mlp_fp.write_bytes(mlp_f)
 
         sam_ver = prov["samtools"] if prov["samtools"] != "absent" else "samtools"
         bcf_ver = prov["bcftools"] if prov["bcftools"] != "absent" else "bcftools"
+        bedtools_ver = prov["bedtools"] if prov["bedtools"] != "absent" else "bedtools"
         seqkit_ver = prov["seqkit"] if prov["seqkit"] != "absent" else "seqkit"
+        bgzip_ver = prov["bgzip"] if prov["bgzip"] != "absent" else "bgzip"
 
         def add_row(label: str, actor: str, cmd: list[str], in_bytes: int, b_name: str | None = None, w_name: str | None = None, stdin_path: Path | None = None) -> None:
             print(f"[bench] Running: {label}...", flush=True)
@@ -821,84 +918,132 @@ def main(argv: list[str] | None = None) -> int:
                 **m,
             })
 
-        # VCF <-> BCF vs bcftools (1T and adaptive auto / multi-thread)
-        add_row("vcf-to-bcf (1T, 4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--threads", "1", "--in", str(vcf_p)], vcf_sz, "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
-        add_row(f"vcf-to-bcf (auto/{avail_cpus}T, 4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--threads", "auto", "--in", str(vcf_p)], vcf_sz, "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
-        if shutil.which("bcftools"):
-            add_row("vcf-to-bcf baseline (1T, `bcftools view -O b`)", bcf_ver, ["bcftools", "view", "-O", "b", str(vcf_p)], vcf_sz)
-            if hts_extra > 0:
-                add_row(f"vcf-to-bcf baseline ({avail_cpus}T, `bcftools view -O b --threads {hts_extra}`)", bcf_ver, ["bcftools", "view", "-O", "b", "--threads", str(hts_extra), str(vcf_p)], vcf_sz)
-        add_row("bcf-to-vcf (1T, BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--threads", "1", "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
-        add_row(f"bcf-to-vcf (auto/{avail_cpus}T, BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--threads", "auto", "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
-        if shutil.which("bcftools"):
-            add_row("bcf-to-vcf baseline (1T, `bcftools view -O v`)", bcf_ver, ["bcftools", "view", "-O", "v", str(bcf_p)], bcf_sz)
-            if hts_extra > 0:
-                add_row(f"bcf-to-vcf baseline ({avail_cpus}T, `bcftools view -O v --threads {hts_extra}`)", bcf_ver, ["bcftools", "view", "-O", "v", "--threads", str(hts_extra), str(bcf_p)], bcf_sz)
-
-        if args.preset == "large":
-            # VCF stats vs bcftools stats
-            add_row("vcf-stats (1T, 4-sample VCFv4.2)", "moonwater-vcf-stats", [str(native_dir / "moonwater-vcf-stats"), "--threads", "1", str(vcf_p)], vcf_sz, "moonwater-vcf-stats", "moonwater_vcf_stats_wasm.wasm")
-            add_row(f"vcf-stats (auto/{avail_cpus}T, 4-sample VCFv4.2)", "moonwater-vcf-stats", [str(native_dir / "moonwater-vcf-stats"), "--threads", "auto", str(vcf_p)], vcf_sz, "moonwater-vcf-stats", "moonwater_vcf_stats_wasm.wasm")
+        if run_cohort:
+            # VCF <-> BCF vs bcftools (1T and adaptive auto / multi-thread)
+            add_row("vcf-to-bcf (1T, 4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--threads", "1", "--in", str(vcf_p)], vcf_sz, "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
+            add_row(f"vcf-to-bcf (auto/{avail_cpus}T, 4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--threads", "auto", "--in", str(vcf_p)], vcf_sz, "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
             if shutil.which("bcftools"):
-                add_row("vcf-stats baseline (1T, `bcftools stats`)", bcf_ver, ["bcftools", "stats", str(vcf_p)], vcf_sz)
+                add_row("vcf-to-bcf baseline (1T, `bcftools view -O b`)", bcf_ver, ["bcftools", "view", "-O", "b", str(vcf_p)], vcf_sz)
                 if hts_extra > 0:
-                    add_row(f"vcf-stats baseline ({avail_cpus}T, `bcftools stats --threads {hts_extra}`)", bcf_ver, ["bcftools", "stats", "--threads", str(hts_extra), str(vcf_p)], vcf_sz)
+                    add_row(f"vcf-to-bcf baseline ({avail_cpus}T, `bcftools view -O b --threads {hts_extra}`)", bcf_ver, ["bcftools", "view", "-O", "b", "--threads", str(hts_extra), str(vcf_p)], vcf_sz)
+            add_row("bcf-to-vcf (1T, BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--threads", "1", "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
+            add_row(f"bcf-to-vcf (auto/{avail_cpus}T, BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--threads", "auto", "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
+            if shutil.which("bcftools"):
+                add_row("bcf-to-vcf baseline (1T, `bcftools view -O v`)", bcf_ver, ["bcftools", "view", "-O", "v", str(bcf_p)], bcf_sz)
+                if hts_extra > 0:
+                    add_row(f"bcf-to-vcf baseline ({avail_cpus}T, `bcftools view -O v --threads {hts_extra}`)", bcf_ver, ["bcftools", "view", "-O", "v", "--threads", str(hts_extra), str(bcf_p)], bcf_sz)
 
-        # BAM read-only QC scan paired beside samtools view -c / flagstat
-        add_row("bam-stats (1T, read-only BAM QC)", "moonwater-bam-stats", [str(native_dir / "moonwater-bam-stats"), "--threads", "1", str(bam_p)], bam_sz, "moonwater-bam-stats", "moonwater_bam_stats_wasm.wasm")
-        add_row(f"bam-stats (auto/{avail_cpus}T, read-only BAM QC)", "moonwater-bam-stats", [str(native_dir / "moonwater-bam-stats"), "--threads", "auto", str(bam_p)], bam_sz, "moonwater-bam-stats", "moonwater_bam_stats_wasm.wasm")
-        if shutil.which("samtools"):
-            add_row("BAM scan-floor ref (1T, `samtools view -c`)", sam_ver, ["samtools", "view", "-c", str(bam_p)], bam_sz)
-            if hts_extra > 0:
-                add_row(f"BAM scan-floor ref ({avail_cpus}T, `samtools view -c -@ {hts_extra}`)", sam_ver, ["samtools", "view", "-c", "-@", str(hts_extra), str(bam_p)], bam_sz)
             if args.preset == "large":
-                add_row("BAM QC baseline (1T, `samtools flagstat`)", sam_ver, ["samtools", "flagstat", str(bam_p)], bam_sz)
+                # VCF stats, filter, and BED intersection vs bcftools / bedtools
+                add_row("vcf-stats (1T, 4-sample VCFv4.2)", "moonwater-vcf-stats", [str(native_dir / "moonwater-vcf-stats"), "--threads", "1", str(vcf_p)], vcf_sz, "moonwater-vcf-stats", "moonwater_vcf_stats_wasm.wasm")
+                add_row(f"vcf-stats (auto/{avail_cpus}T, 4-sample VCFv4.2)", "moonwater-vcf-stats", [str(native_dir / "moonwater-vcf-stats"), "--threads", "auto", str(vcf_p)], vcf_sz, "moonwater-vcf-stats", "moonwater_vcf_stats_wasm.wasm")
+                if shutil.which("bcftools"):
+                    add_row("vcf-stats baseline (1T, `bcftools stats`)", bcf_ver, ["bcftools", "stats", str(vcf_p)], vcf_sz)
+                    if hts_extra > 0:
+                        add_row(f"vcf-stats baseline ({avail_cpus}T, `bcftools stats --threads {hts_extra}`)", bcf_ver, ["bcftools", "stats", "--threads", str(hts_extra), str(vcf_p)], vcf_sz)
+                add_row("vcf-filter (1T, PASS & QUAL>=40)", "moonwater-vcf-filter", [str(native_dir / "moonwater-vcf-filter"), "--pass-only", "--min-qual", "40", "--threads", "1", str(vcf_p)], vcf_sz, "moonwater-vcf-filter", "moonwater_vcf_filter_wasm.wasm")
+                add_row(f"vcf-filter (auto/{avail_cpus}T, PASS & QUAL>=40)", "moonwater-vcf-filter", [str(native_dir / "moonwater-vcf-filter"), "--pass-only", "--min-qual", "40", "--threads", "auto", str(vcf_p)], vcf_sz, "moonwater-vcf-filter", "moonwater_vcf_filter_wasm.wasm")
+                if shutil.which("bcftools"):
+                    add_row("vcf-filter baseline (1T, `bcftools view -f PASS -i QUAL>=40`)", bcf_ver, ["bcftools", "view", "-f", "PASS", "-i", "QUAL>=40", str(vcf_p)], vcf_sz)
+                    if hts_extra > 0:
+                        add_row(f"vcf-filter baseline ({avail_cpus}T, `bcftools view --threads {hts_extra}`)", bcf_ver, ["bcftools", "view", "--threads", str(hts_extra), "-f", "PASS", "-i", "QUAL>=40", str(vcf_p)], vcf_sz)
+                add_row("vcf-bed-intersect (1T, VCF x 2k BED panel)", "moonwater-vcf-bed-intersect", [str(native_dir / "moonwater-vcf-bed-intersect"), "-v", str(vcf_p), "-r", str(large_panel_p)], vcf_sz + large_panel_sz, "moonwater-vcf-bed-intersect", "moonwater_vcf_bed_intersect_wasm.wasm")
+                if shutil.which("bedtools"):
+                    add_row("vcf-bed-intersect baseline (1T, `bedtools intersect -header`)", bedtools_ver, ["bedtools", "intersect", "-header", "-a", str(vcf_p), "-b", str(large_panel_p)], vcf_sz + large_panel_sz)
+
+            # BAM read-only QC scan paired beside samtools view -c / flagstat
+            add_row("bam-stats (1T, read-only BAM QC)", "moonwater-bam-stats", [str(native_dir / "moonwater-bam-stats"), "--threads", "1", str(bam_p)], bam_sz, "moonwater-bam-stats", "moonwater_bam_stats_wasm.wasm")
+            add_row(f"bam-stats (auto/{avail_cpus}T, read-only BAM QC)", "moonwater-bam-stats", [str(native_dir / "moonwater-bam-stats"), "--threads", "auto", str(bam_p)], bam_sz, "moonwater-bam-stats", "moonwater_bam_stats_wasm.wasm")
+            if shutil.which("samtools"):
+                add_row("BAM scan-floor ref (1T, `samtools view -c`)", sam_ver, ["samtools", "view", "-c", str(bam_p)], bam_sz)
                 if hts_extra > 0:
-                    add_row(f"BAM QC baseline ({avail_cpus}T, `samtools flagstat -@ {hts_extra}`)", sam_ver, ["samtools", "flagstat", "-@", str(hts_extra), str(bam_p)], bam_sz)
+                    add_row(f"BAM scan-floor ref ({avail_cpus}T, `samtools view -c -@ {hts_extra}`)", sam_ver, ["samtools", "view", "-c", "-@", str(hts_extra), str(bam_p)], bam_sz)
+                if args.preset == "large":
+                    add_row("BAM QC baseline (1T, `samtools flagstat`)", sam_ver, ["samtools", "flagstat", str(bam_p)], bam_sz)
+                    if hts_extra > 0:
+                        add_row(f"BAM QC baseline ({avail_cpus}T, `samtools flagstat -@ {hts_extra}`)", sam_ver, ["samtools", "flagstat", "-@", str(hts_extra), str(bam_p)], bam_sz)
 
-        # BAM filter vs samtools view -b
-        add_row("bam-filter (1T, MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--threads", "1", "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], bam_sz, "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
-        add_row(f"bam-filter (auto/{avail_cpus}T, MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--threads", "auto", "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], bam_sz, "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
-        if shutil.which("samtools"):
-            add_row("bam-filter baseline (1T, `samtools view -b -q 20 -F 2308`)", sam_ver, ["samtools", "view", "-b", "-q", "20", "-F", "2308", str(bam_p)], bam_sz)
-            if hts_extra > 0:
-                add_row(f"bam-filter baseline ({avail_cpus}T, `samtools view -b -@ {hts_extra} -q 20 -F 2308`)", sam_ver, ["samtools", "view", "-b", "-@", str(hts_extra), "-q", "20", "-F", "2308", str(bam_p)], bam_sz)
+            if args.preset == "large":
+                # BAM depth vs samtools depth
+                add_row("bam-depth (1T, BAM x 400 BED targets)", "moonwater-bam-depth", [str(native_dir / "moonwater-bam-depth"), "--threads", "1", "-a", str(bam_p), "-t", str(genes_p)], bam_sz + genes_sz, "moonwater-bam-depth", "moonwater_bam_depth_wasm.wasm")
+                add_row(f"bam-depth (auto/{avail_cpus}T, BAM x 400 BED targets)", "moonwater-bam-depth", [str(native_dir / "moonwater-bam-depth"), "--threads", "auto", "-a", str(bam_p), "-t", str(genes_p)], bam_sz + genes_sz, "moonwater-bam-depth", "moonwater_bam_depth_wasm.wasm")
+                if shutil.which("samtools"):
+                    add_row("bam-depth baseline (1T, `samtools depth -b`)", sam_ver, ["samtools", "depth", "-b", str(genes_p), str(bam_p)], bam_sz + genes_sz)
 
-        # BAM redact, UMI stats, and chimeric fusion extraction (no direct samtools equivalent)
-        add_row("bam-redact (1T, SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--threads", "1", "--seed", str(seed), str(bam_p)], bam_sz, "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
-        add_row(f"bam-redact (auto/{avail_cpus}T, SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--threads", "auto", "--seed", str(seed), str(bam_p)], bam_sz, "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
-        add_row("bam-umi-stats (1T, RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--threads", "1", "--umi-tag", "RX", str(bam_p)], bam_sz, "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
-        add_row(f"bam-umi-stats (auto/{avail_cpus}T, RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--threads", "auto", "--umi-tag", "RX", str(bam_p)], bam_sz, "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
-        add_row("bam-chimeric (1T, SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "--threads", "1", "-a", str(bam_p), "-g", str(genes_p)], bam_sz + genes_sz, "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
-        add_row(f"bam-chimeric (auto/{avail_cpus}T, SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "--threads", "auto", "-a", str(bam_p), "-g", str(genes_p)], bam_sz + genes_sz, "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
+            # BAM filter vs samtools view -b
+            add_row("bam-filter (1T, MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--threads", "1", "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], bam_sz, "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
+            add_row(f"bam-filter (auto/{avail_cpus}T, MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--threads", "auto", "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], bam_sz, "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
+            if shutil.which("samtools"):
+                add_row("bam-filter baseline (1T, `samtools view -b -q 20 -F 2308`)", sam_ver, ["samtools", "view", "-b", "-q", "20", "-F", "2308", str(bam_p)], bam_sz)
+                if hts_extra > 0:
+                    add_row(f"bam-filter baseline ({avail_cpus}T, `samtools view -b -@ {hts_extra} -q 20 -F 2308`)", sam_ver, ["samtools", "view", "-b", "-@", str(hts_extra), "-q", "20", "-F", "2308", str(bam_p)], bam_sz)
 
-        if args.preset == "large":
-            # FASTQ & FASTQ.gz tools (>=100 MiB)
-            add_row("seq-stats FASTQ (1T)", "moonwater-seq-stats", [str(native_dir / "moonwater-seq-stats"), "--format", "fastq", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-stats", "moonwater_seq_stats_wasm.wasm")
-            add_row(f"seq-stats FASTQ (auto/{avail_cpus}T)", "moonwater-seq-stats", [str(native_dir / "moonwater-seq-stats"), "--format", "fastq", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-stats", "moonwater_seq_stats_wasm.wasm")
-            if shutil.which("seqkit"):
-                add_row("seq-stats FASTQ baseline (1T, `seqkit stats -j 1`)", seqkit_ver, ["seqkit", "stats", "-j", "1", str(fq_p)], fq_sz)
-                add_row(f"seq-stats FASTQ baseline ({avail_cpus}T, `seqkit stats -j {avail_cpus}`)", seqkit_ver, ["seqkit", "stats", "-j", str(avail_cpus), str(fq_p)], fq_sz)
-            if shutil.which("wc"):
-                add_row("FASTQ scan-floor ref (1T, `wc -l`)", "wc -l", ["wc", "-l", str(fq_p)], fq_sz)
-            add_row("seq-qual FASTQ (1T, phred33)", "moonwater-seq-qual", [str(native_dir / "moonwater-seq-qual"), "--encoding", "phred33", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-qual", "moonwater_seq_qual_wasm.wasm")
-            add_row(f"seq-qual FASTQ (auto/{avail_cpus}T, phred33)", "moonwater-seq-qual", [str(native_dir / "moonwater-seq-qual"), "--encoding", "phred33", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-qual", "moonwater_seq_qual_wasm.wasm")
-            add_row("seq-filter FASTQ (1T, len>=120, N<=2)", "moonwater-seq-filter", [str(native_dir / "moonwater-seq-filter"), "--format", "fastq", "--min-length", "120", "--max-n-bases", "2", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-filter", "moonwater_seq_filter_wasm.wasm")
-            add_row(f"seq-filter FASTQ (auto/{avail_cpus}T, len>=120, N<=2)", "moonwater-seq-filter", [str(native_dir / "moonwater-seq-filter"), "--format", "fastq", "--min-length", "120", "--max-n-bases", "2", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-filter", "moonwater_seq_filter_wasm.wasm")
-            add_row("gzip-decompress FASTQ.gz (1T, multi-member BGZF)", "moonwater-gzip-decompress", [str(native_dir / "moonwater-gzip-decompress"), "--max-output-bytes", str(fq_gz_sz * 10), str(fq_gz_p)], fq_gz_sz, "moonwater-gzip-decompress", "moonwater_gzip_decompress_wasm.wasm")
-            if shutil.which("gzip"):
-                add_row("gzip-decompress baseline (1T, `gzip -dc`)", prov["gzip"], ["gzip", "-dc", str(fq_gz_p)], fq_gz_sz)
-            add_row(f"seq-stats FASTQ.gz (auto/{avail_cpus}T, `--decompress gzip`)", "moonwater seq-stats", [str(cli_bin), "seq-stats", "--format", "fastq", "--decompress", "gzip", "--max-output-bytes", str(fq_gz_sz * 10), "--threads", "auto", str(fq_gz_p)], fq_gz_sz, "moonwater")
-            if shutil.which("seqkit"):
-                add_row(f"seq-stats FASTQ.gz baseline ({avail_cpus}T, `seqkit stats -j {avail_cpus}`)", seqkit_ver, ["seqkit", "stats", "-j", str(avail_cpus), str(fq_gz_p)], fq_gz_sz)
+            # BAM redact, UMI stats, and chimeric fusion extraction (no direct samtools equivalent)
+            add_row("bam-redact (1T, SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--threads", "1", "--seed", str(seed), str(bam_p)], bam_sz, "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
+            add_row(f"bam-redact (auto/{avail_cpus}T, SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--threads", "auto", "--seed", str(seed), str(bam_p)], bam_sz, "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
+            add_row("bam-umi-stats (1T, RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--threads", "1", "--umi-tag", "RX", str(bam_p)], bam_sz, "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
+            add_row(f"bam-umi-stats (auto/{avail_cpus}T, RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--threads", "auto", "--umi-tag", "RX", str(bam_p)], bam_sz, "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
+            add_row("bam-chimeric (1T, SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "--threads", "1", "-a", str(bam_p), "-g", str(genes_p)], bam_sz + genes_sz, "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
+            add_row(f"bam-chimeric (auto/{avail_cpus}T, SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "--threads", "auto", "-a", str(bam_p), "-g", str(genes_p)], bam_sz + genes_sz, "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
 
-        # Standalone cohort tools without installed external C equivalent
-        add_row("bed-liftover (UCSC chain, liftOver absent)", "moonwater-bed-liftover", [str(native_dir / "moonwater-bed-liftover"), "--chains", str(chain_p), "--intervals", str(bed_p)], len(chain_b) + len(bed_b), "moonwater-bed-liftover", "moonwater_bed_liftover_wasm.wasm")
-        add_row("mod-pileup-merge (paired 8-col CpG pileups)", "moonwater-mod-pileup-merge", [str(native_dir / "moonwater-mod-pileup-merge"), str(lp_p), str(rp_p)], len(lp_b) + len(rp_b), "moonwater-mod-pileup-merge", "moonwater_mod_pileup_merge_wasm.wasm")
-        add_row("allele-concordance (SNP Tumor-Normal pair)", "moonwater-allele-concordance", [str(native_dir / "moonwater-allele-concordance"), str(ac_ap), str(ac_bp)], len(ac_a) + len(ac_b), "moonwater-allele-concordance", "moonwater_allele_concordance_wasm.wasm")
-        add_row("mlp-infer (F32 128->64->8, GELU+LayerNorm, TSV)", "moonwater-mlp-infer", [str(native_dir / "moonwater-mlp-infer"), "--model", str(mlp_mp), "--features", str(mlp_fp), "--config", mlp_cfg], len(mlp_m) + len(mlp_f), "moonwater-mlp-infer", "moonwater_mlp_infer_wasm.wasm")
+            if args.preset == "large":
+                # FASTQ, FASTQ.gz & BGZF compression tools (>=100 MiB)
+                add_row("seq-stats FASTQ (1T)", "moonwater-seq-stats", [str(native_dir / "moonwater-seq-stats"), "--format", "fastq", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-stats", "moonwater_seq_stats_wasm.wasm")
+                add_row(f"seq-stats FASTQ (auto/{avail_cpus}T)", "moonwater-seq-stats", [str(native_dir / "moonwater-seq-stats"), "--format", "fastq", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-stats", "moonwater_seq_stats_wasm.wasm")
+                if shutil.which("seqkit"):
+                    add_row("seq-stats FASTQ baseline (1T, `seqkit stats -j 1`)", seqkit_ver, ["seqkit", "stats", "-j", "1", str(fq_p)], fq_sz)
+                    add_row(f"seq-stats FASTQ baseline ({avail_cpus}T, `seqkit stats -j {avail_cpus}`)", seqkit_ver, ["seqkit", "stats", "-j", str(avail_cpus), str(fq_p)], fq_sz)
+                if shutil.which("wc"):
+                    add_row("FASTQ scan-floor ref (1T, `wc -l`)", "wc -l", ["wc", "-l", str(fq_p)], fq_sz)
+                add_row("seq-qual FASTQ (1T, phred33)", "moonwater-seq-qual", [str(native_dir / "moonwater-seq-qual"), "--encoding", "phred33", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-qual", "moonwater_seq_qual_wasm.wasm")
+                add_row(f"seq-qual FASTQ (auto/{avail_cpus}T, phred33)", "moonwater-seq-qual", [str(native_dir / "moonwater-seq-qual"), "--encoding", "phred33", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-qual", "moonwater_seq_qual_wasm.wasm")
+                add_row("seq-filter FASTQ (1T, len>=120, N<=2)", "moonwater-seq-filter", [str(native_dir / "moonwater-seq-filter"), "--format", "fastq", "--min-length", "120", "--max-n-bases", "2", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-filter", "moonwater_seq_filter_wasm.wasm")
+                add_row(f"seq-filter FASTQ (auto/{avail_cpus}T, len>=120, N<=2)", "moonwater-seq-filter", [str(native_dir / "moonwater-seq-filter"), "--format", "fastq", "--min-length", "120", "--max-n-bases", "2", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-filter", "moonwater_seq_filter_wasm.wasm")
+                if shutil.which("seqkit"):
+                    add_row("seq-filter FASTQ baseline (1T, `seqkit seq -m 120 -j 1`)", seqkit_ver, ["seqkit", "seq", "-m", "120", "-j", "1", str(fq_p)], fq_sz)
+                    add_row(f"seq-filter FASTQ baseline ({avail_cpus}T, `seqkit seq -m 120 -j {avail_cpus}`)", seqkit_ver, ["seqkit", "seq", "-m", "120", "-j", str(avail_cpus), str(fq_p)], fq_sz)
+                add_row("seq-revcomp FASTQ (1T)", "moonwater-seq-revcomp", [str(native_dir / "moonwater-seq-revcomp"), "--format", "fastq", "--threads", "1", str(fq_p)], fq_sz, "moonwater-seq-revcomp", "moonwater_seq_revcomp_wasm.wasm")
+                add_row(f"seq-revcomp FASTQ (auto/{avail_cpus}T)", "moonwater-seq-revcomp", [str(native_dir / "moonwater-seq-revcomp"), "--format", "fastq", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-seq-revcomp", "moonwater_seq_revcomp_wasm.wasm")
+                if shutil.which("seqkit"):
+                    add_row("seq-revcomp FASTQ baseline (1T, `seqkit seq -r -p -j 1`)", seqkit_ver, ["seqkit", "seq", "-r", "-p", "-j", "1", str(fq_p)], fq_sz)
+                    add_row(f"seq-revcomp FASTQ baseline ({avail_cpus}T, `seqkit seq -r -p -j {avail_cpus}`)", seqkit_ver, ["seqkit", "seq", "-r", "-p", "-j", str(avail_cpus), str(fq_p)], fq_sz)
+                add_row("bgzf-compress FASTQ (1T, level 6)", "moonwater-bgzf-compress", [str(native_dir / "moonwater-bgzf-compress"), "--format", "bgzf", "--threads", "1", str(fq_p)], fq_sz, "moonwater-bgzf-compress", "moonwater_bgzf_compress_wasm.wasm")
+                add_row(f"bgzf-compress FASTQ (auto/{avail_cpus}T, level 6)", "moonwater-bgzf-compress", [str(native_dir / "moonwater-bgzf-compress"), "--format", "bgzf", "--threads", "auto", str(fq_p)], fq_sz, "moonwater-bgzf-compress", "moonwater_bgzf_compress_wasm.wasm")
+                if shutil.which("bgzip"):
+                    add_row("bgzf-compress baseline (1T, `bgzip -c`)", bgzip_ver, ["bgzip", "-c", str(fq_p)], fq_sz)
+                    if avail_cpus > 1:
+                        add_row(f"bgzf-compress baseline ({avail_cpus}T, `bgzip -c -@ {avail_cpus}`)", bgzip_ver, ["bgzip", "-c", "-@", str(avail_cpus), str(fq_p)], fq_sz)
+                add_row("gzip-decompress FASTQ.gz (1T, multi-member BGZF)", "moonwater-gzip-decompress", [str(native_dir / "moonwater-gzip-decompress"), "--max-output-bytes", str(fq_gz_sz * 10), str(fq_gz_p)], fq_gz_sz, "moonwater-gzip-decompress", "moonwater_gzip_decompress_wasm.wasm")
+                if shutil.which("gzip"):
+                    add_row("gzip-decompress baseline (1T, `gzip -dc`)", prov["gzip"], ["gzip", "-dc", str(fq_gz_p)], fq_gz_sz)
+                add_row(f"seq-stats FASTQ.gz (auto/{avail_cpus}T, `--decompress gzip`)", "moonwater seq-stats", [str(cli_bin), "seq-stats", "--format", "fastq", "--decompress", "gzip", "--max-output-bytes", str(fq_gz_sz * 10), "--threads", "auto", str(fq_gz_p)], fq_gz_sz, "moonwater")
+                if shutil.which("seqkit"):
+                    add_row(f"seq-stats FASTQ.gz baseline ({avail_cpus}T, `seqkit stats -j {avail_cpus}`)", seqkit_ver, ["seqkit", "stats", "-j", str(avail_cpus), str(fq_gz_p)], fq_gz_sz)
 
-        if not args.skip_compile_recipe:
+                # BED interval algebra tools (>=100 MiB sorted BED4) vs bedtools
+                add_row("bed-merge (1T, sorted BED4)", "moonwater-bed-merge", [str(native_dir / "moonwater-bed-merge"), str(large_bed_p)], large_bed_sz, "moonwater-bed-merge", "moonwater_bed_merge_wasm.wasm")
+                if shutil.which("bedtools"):
+                    add_row("bed-merge baseline (1T, `bedtools merge`)", bedtools_ver, ["bedtools", "merge", "-i", str(large_bed_p)], large_bed_sz)
+                add_row("bed-intersect (1T, keep-a vs 2k panel)", "moonwater-bed-intersect", [str(native_dir / "moonwater-bed-intersect"), "-a", str(large_bed_p), "-b", str(large_panel_p), "--mode", "keep-a"], large_bed_sz + large_panel_sz, "moonwater-bed-intersect", "moonwater_bed_intersect_wasm.wasm")
+                if shutil.which("bedtools"):
+                    add_row("bed-intersect baseline (1T, `bedtools intersect -wa`)", bedtools_ver, ["bedtools", "intersect", "-wa", "-a", str(large_bed_p), "-b", str(large_panel_p)], large_bed_sz + large_panel_sz)
+                add_row("bed-complement (1T, sorted BED4)", "moonwater-bed-complement", [str(native_dir / "moonwater-bed-complement"), "-i", str(large_bed_p), "-g", str(large_genome_p)], large_bed_sz + large_genome_sz, "moonwater-bed-complement", "moonwater_bed_complement_wasm.wasm")
+                if shutil.which("bedtools"):
+                    add_row("bed-complement baseline (1T, `bedtools complement`)", bedtools_ver, ["bedtools", "complement", "-i", str(large_bed_p), "-g", str(large_genome_p)], large_bed_sz + large_genome_sz)
+                add_row("bed-slop (1T, +/-50 bp)", "moonwater-bed-slop", [str(native_dir / "moonwater-bed-slop"), "-i", str(large_bed_p), "-g", str(large_genome_p), "-l", "50", "-r", "50"], large_bed_sz + large_genome_sz, "moonwater-bed-slop", "moonwater_bed_slop_wasm.wasm")
+                if shutil.which("bedtools"):
+                    add_row("bed-slop baseline (1T, `bedtools slop -b 50`)", bedtools_ver, ["bedtools", "slop", "-i", str(large_bed_p), "-g", str(large_genome_p), "-b", "50"], large_bed_sz + large_genome_sz)
+                add_row("bed-map (1T, 2k panel x BED4 sum)", "moonwater-bed-map", [str(native_dir / "moonwater-bed-map"), "-a", str(large_panel_p), "-b", str(large_bed_p), "-o", "sum", "-c", "4"], large_bed_sz + large_panel_sz, "moonwater-bed-map", "moonwater_bed_map_wasm.wasm")
+                if shutil.which("bedtools"):
+                    add_row("bed-map baseline (1T, `bedtools map -c 4 -o sum`)", bedtools_ver, ["bedtools", "map", "-a", str(large_panel_p), "-b", str(large_bed_p), "-c", "4", "-o", "sum"], large_bed_sz + large_panel_sz)
+
+            # Standalone cohort tools without installed external C equivalent
+            add_row("bed-liftover (UCSC chain, liftOver absent)", "moonwater-bed-liftover", [str(native_dir / "moonwater-bed-liftover"), "--chains", str(chain_p), "--intervals", str(bed_p)], len(chain_b) + len(bed_b), "moonwater-bed-liftover", "moonwater_bed_liftover_wasm.wasm")
+            add_row("mod-pileup-merge (paired 8-col CpG pileups)", "moonwater-mod-pileup-merge", [str(native_dir / "moonwater-mod-pileup-merge"), str(lp_p), str(rp_p)], len(lp_b) + len(rp_b), "moonwater-mod-pileup-merge", "moonwater_mod_pileup_merge_wasm.wasm")
+            add_row("allele-concordance (SNP Tumor-Normal pair)", "moonwater-allele-concordance", [str(native_dir / "moonwater-allele-concordance"), str(ac_ap), str(ac_bp)], len(ac_a) + len(ac_b), "moonwater-allele-concordance", "moonwater_allele_concordance_wasm.wasm")
+            add_row("mlp-infer (F32 128->64->8, GELU+LayerNorm, TSV)", "moonwater-mlp-infer", [str(native_dir / "moonwater-mlp-infer"), "--model", str(mlp_mp), "--features", str(mlp_fp), "--config", mlp_cfg], len(mlp_m) + len(mlp_f), "moonwater-mlp-infer", "moonwater_mlp_infer_wasm.wasm")
+
+        if run_compiled:
             # Compiled-recipe vs unfused `run-recipe` on `recipes/fastq-qc-bundle.json`
             recipe_path = REPO_ROOT / "recipes" / "fastq-qc-bundle.json"
             print("[bench] Running unfused run-recipe...", flush=True)
