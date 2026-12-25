@@ -12,7 +12,9 @@ export {
 
 export {
   IncrementalSha256,
+  isSha256WasmActive,
   sha256Hex,
+  type IncrementalSha256Options,
 } from './sha256.js';
 
 export {

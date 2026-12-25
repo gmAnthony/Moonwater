@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../catalog/hash.ts';
-import { IncrementalSha256 } from './sha256.ts';
+import { IncrementalSha256, isSha256WasmActive } from './sha256.ts';
 
 function deterministicBytes(length: number, seed = 0x9e3779b9): Uint8Array {
   const out = new Uint8Array(length);
@@ -117,5 +117,51 @@ describe('IncrementalSha256 (FIPS 180-4)', () => {
     expect(hasher.digestHex()).toBe(expected);
     expect(hasher.digestHex()).toBe(expected);
     expect(hasher.digestBytes()).toHaveLength(32);
+  });
+
+  it('activates embedded standalone WASM helper and matches pure-TS fallback across >256 KiB and concurrent hashers (ADR-0030)', async () => {
+    expect(isSha256WasmActive()).toBe(true);
+
+    // 600 KiB + 17 bytes exercises multiple 256 KiB WASM transfers + partial block stitching.
+    const payloadA = deterministicBytes(600 * 1024 + 17, 0x13579bdf);
+    const payloadB = deterministicBytes(300 * 1024 + 63, 0x2468ace0);
+    const expectedA = await sha256Hex(payloadA);
+    const expectedB = await sha256Hex(payloadB);
+
+    const wasmA = new IncrementalSha256({ useWasm: true });
+    const tsA = new IncrementalSha256({ useWasm: false });
+    const wasmB = new IncrementalSha256({ useWasm: true });
+    const tsB = new IncrementalSha256({ useWasm: false });
+
+    // Interleave updates across two concurrent hashers with irregular chunk sizes & non-zero offsets.
+    const splitA = [7, 256, 300_000, 19, 314_159, payloadA.byteLength];
+    let posA = 0;
+    let posB = 0;
+    for (const nextA of splitA) {
+      const endA = Math.min(nextA, payloadA.byteLength);
+      if (endA > posA) {
+        const chunkA = payloadA.subarray(posA, endA);
+        wasmA.update(chunkA);
+        tsA.update(chunkA);
+        posA = endA;
+      }
+      const endB = Math.min(posB + 70_003, payloadB.byteLength);
+      if (endB > posB) {
+        const chunkB = payloadB.subarray(posB, endB);
+        wasmB.update(chunkB);
+        tsB.update(chunkB);
+        posB = endB;
+      }
+    }
+    if (posB < payloadB.byteLength) {
+      const restB = payloadB.subarray(posB);
+      wasmB.update(restB);
+      tsB.update(restB);
+    }
+
+    expect(wasmA.digestHex()).toBe(expectedA);
+    expect(tsA.digestHex()).toBe(expectedA);
+    expect(wasmB.digestHex()).toBe(expectedB);
+    expect(tsB.digestHex()).toBe(expectedB);
   });
 });

@@ -24,7 +24,8 @@ mod reader;
 mod writer;
 
 pub use codec::{
-    decode_record_to_vcf_line, decode_record_to_vcf_line_with_scratch, encode_vcf_fields_to_record,
+    decode_record_to_vcf_bytes_with_scratch, decode_record_to_vcf_line,
+    decode_record_to_vcf_line_with_scratch, encode_vcf_fields_to_record,
     encode_vcf_fields_to_record_with_scratch, BcfCodecScratch, BcfRecordBuf, FLOAT_EOV_BITS,
     FLOAT_MISSING_BITS, INT16_EOV, INT16_MISSING, INT32_EOV, INT32_MISSING, INT8_EOV, INT8_MISSING,
 };
@@ -331,5 +332,91 @@ mod tests {
             line,
             "chr1\t10\t.\tA\tG\t50\tPASS\tDP=20\tGT:DP\t0/1:10\t1/1:10\n"
         );
+    }
+
+    #[test]
+    fn byte_direct_decoder_and_f32_cache_match_std_display_identically() {
+        let hdr_text = "\
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=100000>
+##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">
+##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">
+##FORMAT=<ID=GQ,Number=1,Type=Float,Description=\"Genotype Quality\">
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2
+";
+        let hdr = BcfHeader::parse(hdr_text).unwrap();
+        let mut scratch = BcfCodecScratch::new();
+        let mut rec = BcfRecordBuf::default();
+
+        // Exercise -0.0, +0.0, exact integers, boundary +/-2^24, fractional floats (cache miss + hit),
+        // subnormal (>20 byte Display), large float (>20 byte Display), and missing ".".
+        let test_floats: &[f32] = &[
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            30.0,
+            -42.0,
+            16_777_216.0,
+            -16_777_216.0,
+            0.01,
+            0.42,
+            0.5,
+            0.99,
+            0.42, // cache hit
+            -12.345,
+            1.4e-45_f32, // >20 byte Display
+            3.4e38_f32,  // >20 byte Display
+        ];
+
+        for (i, &val) in test_floats.iter().enumerate() {
+            let expected_str = if val == 0.0 {
+                "0".to_string()
+            } else {
+                format!("{val}")
+            };
+            encode_vcf_fields_to_record_with_scratch(
+                &hdr,
+                (i + 1) as u64,
+                "chr1",
+                100 + i as u64,
+                ".",
+                "A",
+                "G",
+                &expected_str,
+                "PASS",
+                &format!("AF={expected_str}"),
+                Some("GT:GQ"),
+                &[&format!("0/1:{expected_str}"), "./.:."],
+                &mut rec,
+                &mut scratch,
+            )
+            .unwrap();
+
+            let mut bytes_out = Vec::new();
+            let mut str_out = String::new();
+            decode_record_to_vcf_bytes_with_scratch(
+                &hdr,
+                &rec,
+                (i + 1) as u64,
+                &mut bytes_out,
+                &mut scratch,
+            )
+            .unwrap();
+            decode_record_to_vcf_line_with_scratch(
+                &hdr,
+                &rec,
+                (i + 1) as u64,
+                &mut str_out,
+                &mut scratch,
+            )
+            .unwrap();
+            assert_eq!(bytes_out, str_out.as_bytes());
+            let expected_line = format!(
+                "chr1\t{}\t.\tA\tG\t{expected_str}\tPASS\tAF={expected_str}\tGT:GQ\t0/1:{expected_str}\t./.:.\n",
+                100 + i
+            );
+            assert_eq!(str_out, expected_line, "float parity mismatch for {val:?}");
+        }
     }
 }

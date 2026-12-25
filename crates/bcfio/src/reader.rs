@@ -768,6 +768,24 @@ impl<R: Read> BcfReader<R> {
         context: &'static str,
     ) -> Result<(), BcfError> {
         dst.clear();
+        if len == 0 {
+            return Ok(());
+        }
+        // Fast path: copy directly from the already-inflated single_buf without zero-filling `dst`.
+        if matches!(self.decoder, DecoderBackend::Single(_))
+            && self.single_pos + len <= self.single_len
+        {
+            let next_decompressed = self.decompressed_bytes.saturating_add(len as u64);
+            if next_decompressed > self.limits.max_decompressed_bytes {
+                return Err(BcfError::DecompressedTooLarge {
+                    limit: self.limits.max_decompressed_bytes,
+                });
+            }
+            dst.extend_from_slice(&self.single_buf[self.single_pos..self.single_pos + len]);
+            self.single_pos += len;
+            self.decompressed_bytes = next_decompressed;
+            return Ok(());
+        }
         let mut remaining = len;
         while remaining > 0 {
             let chunk = remaining.min(RECORD_GROW_CHUNK_BYTES);

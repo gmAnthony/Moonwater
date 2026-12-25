@@ -1,6 +1,6 @@
 # Project Moonwater Roadmap
 
-> **Status & Honest Validation Boundary ([Constitution Article 2](../CONSTITUTION.md#article-2-evidence-before-claims)):** As of **`v1.7.0`**, Project Moonwater ships **42 microtools across 9 domains** and **16 curated recipes** — all **42 / 42 microtools and 16 / 16 recipes frozen at `1.0.0` (`maturity: "released"`, `0` `experimental`)** under [ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md), [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), and [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md) — **32 zero-host-import streaming WebAssembly modules** (`moonwater-stream-v1`) plus compiled browser WASM (`moonwater-stream-v1` + `moonwater-abi-v2`), and **40 machine-checked Lean 4 specification theorems**. Passing component conformance goldens, Lean 4 proofs, differential characterization suites, and structural DAG checks (`composition: "compatible"`) do **not** constitute biological or clinical assay validation: every tool and recipe retains `scientificValidation: "not-provided"`.
+> **Status & Honest Validation Boundary ([Constitution Article 2](../CONSTITUTION.md#article-2-evidence-before-claims)):** As of **`v1.7.0`+**, Project Moonwater ships **44 microtools across 9 domains** (**42 `released` frozen at `1.0.0`** under [ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md), [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), and [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md) + **2 `experimental` at `0.1.0`** under [ADR-0026](decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md): `moonwater.bam-cat`, `moonwater.bam-index`) and **17 curated recipes** (**16 `released` at `1.0.0`** + `bam-cat-and-index@0.1.0`), **34 zero-host-import streaming WebAssembly modules** (`moonwater-stream-v1` + variadic `moonwater-stream-v2`), default-on Phase E fused compiled recipes ([ADR-0025](decisions/0025-phase-e-bioinformatics-fusion-compiler.md)), an embedded `2.82 KiB` zero-import WASM SHA-256 helper ([ADR-0030](decisions/0030-standalone-wasm-sha256-helper.md)), and **40 machine-checked Lean 4 specification theorems**. Passing component conformance goldens, Lean 4 proofs, differential characterization suites, and structural DAG checks (`composition: "compatible"`) do **not** constitute biological or clinical assay validation: every tool and recipe retains `scientificValidation: "not-provided"`.
 
 ## North Star & Strategic Posture
 
@@ -93,43 +93,44 @@ This roadmap records **direction**: the North Star, scope boundaries, and a smal
 
 ## Active Goals
 
-The `v1.7.0` freeze completed the deterministic plumbing surface (42 / 42 tools and 16 / 16 recipes at `1.0.0`). The next phase is about making Moonwater measurably fast **without** giving up the properties that make it trustworthy: zero dependencies, `#![forbid(unsafe_code)]`, byte-identical output across native / WASI / browser, `1T == NT` determinism, and honest evidence.
+The `v1.7.0` freeze completed the deterministic plumbing surface (42 / 42 `1.0.0` tools and 16 / 16 `1.0.0` recipes, plus 2 `0.1.0` ONT BAM tools and 1 recipe under [ADR-0026](decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md)). This cycle focused on making Moonwater measurably fast **without** giving up the properties that make it trustworthy: zero dependencies, `#![forbid(unsafe_code)]`, byte-identical output across native / WASI / browser, `1T == NT` determinism, and honest evidence.
 
-> **Honest starting point:** The `v1.7.0` `standard` benchmarks ([`benchmarks/results/v1.7.0-cohort-and-compiled-standard.md`](../benchmarks/results/v1.7.0-cohort-and-compiled-standard.md)) use ~1.7 MB inputs, where process startup dominates. They show single-thread write-path gaps against `samtools 1.19.2` / `bcftools 1.19` (`bam-filter` 2.3×, `vcf-to-bcf` 1.7× slower at 1T) and a 5.8× gap between compiled `wasm32-wasip1` and native execution. They do **not** establish throughput parity for read-only BAM tools.
+> **Honest performance record:** All three goals below now have `>= 100 MiB` reference-paired measurements in [`benchmarks/results/v1.7.0-large.md`](../benchmarks/results/v1.7.0-large.md), [`benchmarks/results/v1.7.0-per-stage-breakdown.md`](../benchmarks/results/v1.7.0-per-stage-breakdown.md), [`benchmarks/results/v1.7.0-bgzf-level-sweep-139.md`](../benchmarks/results/v1.7.0-bgzf-level-sweep-139.md), [`benchmarks/results/v1.7.0-wasm-sha256-profile.md`](../benchmarks/results/v1.7.0-wasm-sha256-profile.md), and [`benchmarks/results/v1.7.0-phase-e-large-fusion.md`](../benchmarks/results/v1.7.0-phase-e-large-fusion.md). Where pure-Rust `miniz_oxide` DEFLATE/INFLATE remains slower than C `libdeflate`/`zlib` in `samtools` (default level 6), those gaps are reported plainly alongside opt-in `--compression-level 1` (BAM) / `3` (BCF) guidance ([ADR-0029](decisions/0029-bgzf-default-compression-level-policy.md)).
 
 ### Goal 1 — Evidence-Grade Performance at Real Scale
 
-**Milestone:** [Goal 1: Evidence-grade performance at real scale](https://github.com/gmAnthony/Moonwater/milestone/1)
+**Milestone:** [Goal 1: Evidence-grade performance at real scale](https://github.com/gmAnthony/Moonwater/milestone/1) — **Exit criteria met**
 
 **User outcome:** Researchers, clinical engineers, and LMIC labs can see, for every `1.0.0` tool, how Moonwater compares with its incumbent reference on realistic file sizes, on one and many cores, including where Moonwater is slower.
 
-**Exit criteria:**
+**Completed evidence:**
 
-- Every `1.0.0` tool with a reference baseline has a large-input (≥ 100 MB) benchmark at `--threads 1` and `--threads auto`, with peak RSS, recorded machine/toolchain/git provenance, and losses reported as plainly as wins.
-- BAM/BCF/VCF/FASTQ tools publish a per-stage time breakdown (inflate, framing/parse, tool logic, deflate, CRC32, SHA-256) that later optimization work must cite.
+- Large-input (`>= 100 MiB`) benchmarks at `--threads 1` and `--threads auto` against live `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `seqkit v2.3.0`, `bgzip 1.19`, and `gzip 1.12` with peak RSS and full provenance ([`benchmarks/results/v1.7.0-large.md`](../benchmarks/results/v1.7.0-large.md)), plus the BYO multi-GB benchmarker (`benchmarks/run_byo_large_bench.py`).
+- Per-stage 1T timing breakdown (`bgzf_inflate`, `crc32`, `record_parse_validate`, `tool_logic`, `bgzf_deflate`, `sha256`, `file I/O`) in [`benchmarks/results/v1.7.0-per-stage-breakdown.md`](../benchmarks/results/v1.7.0-per-stage-breakdown.md), BAM thread scaling ([`v1.7.0-bam-threads-scaling-137.md`](../benchmarks/results/v1.7.0-bam-threads-scaling-137.md)), and pre-approved host profiling rules ([ADR-0028](decisions/0028-host-profiling-and-non-core-dependencies.md)).
 
 ### Goal 2 — Specialization-Driven Speed Within the Constitution
 
-**Milestone:** [Goal 2: Specialization-driven speed within the Constitution](https://github.com/gmAnthony/Moonwater/milestone/2)
+**Milestone:** [Goal 2: Specialization-driven speed within the Constitution](https://github.com/gmAnthony/Moonwater/milestone/2) — **Exit criteria met**
 
 **User outcome:** Because each microtool serves a single, known use case, it can skip work a general-purpose library must do. Users get faster pre-flight QC on modest laptops, 1-vCPU CI runners, and in the browser, with the same bytes out and the same receipts.
 
-**Exit criteria:**
+**Completed work (zero new external crates, zero `unsafe {}` in scientific core, bit-identical outputs & receipts):**
 
-- Fast paths are merged only with before/after measurements from Goal 1. Candidate areas: write-path BGZF cost, delimiter-bitmask text scanning, WASM optimization profile, and in-WASM receipt hashing.
-- Outputs and ADR-0008 receipts stay byte-identical, unless a `protected-change` is separately approved by a maintainer ADR.
-- No new external crates and no `unsafe` code are introduced.
+- **SWAR/SIMD-friendly text scanning & zero-copy parsing:** Safe 64-byte/SWAR newline and delimiter scanning across `vcfio` (+16–20%), `seqio` / `seq-stats` / `seq-qual` / `seq-filter` (`2.8×–5.0×` native, `2.5×` WASM), `bedio`, and `gffio`.
+- **Byte-identical BCF codec speedups & BGZF policy:** `2.44×` faster `vcf-to-bcf` non-DEFLATE codec (`-32%` 1T core), `1.58×` faster byte-identical `bcf-to-vcf` 1T formatting (now beating `bcftools view -O v` at both 1T and 4T), and [ADR-0029](decisions/0029-bgzf-default-compression-level-policy.md) keeping `1.0.0` default BGZF level `6` frozen while documenting fast opt-in `--compression-level 1` (BAM) / `3` (BCF).
+- **WASM `opt-level = 3` & standalone WASM SHA-256:** Switched catalog and compiled WASM builds to `opt-level = 3` (`1.18×–1.79×` faster, smaller raw `.wasm` total) and shipped the embedded `2.82 KiB` zero-import `moonwater-sha256-wasm` helper ([ADR-0030](decisions/0030-standalone-wasm-sha256-helper.md)) accelerating `IncrementalSha256` in `@moonwater/wasm` and `moonwater.dev`.
+- **Evidence-based drops:** Dropped browser `DecompressionStream` for BGZF (#143) and Tier 2 deferred BAM verification ([ADR-0027](decisions/0027-lazy-bam-record-view-spike.md)).
 
 ### Goal 3 — Fused Multi-Tool Execution
 
-**Milestone:** [Goal 3: Fused multi-tool execution](https://github.com/gmAnthony/Moonwater/milestone/3)
+**Milestone:** [Goal 3: Fused multi-tool execution](https://github.com/gmAnthony/Moonwater/milestone/3) — **Exit criteria met**
 
 **User outcome:** A multi-metric QC workflow that would otherwise re-inflate and re-parse the same BAM/VCF in every `samtools` + `bedtools` + `bcftools` step runs as one compiled Moonwater recipe that decodes each block once, under a single provenance receipt.
 
-**Exit criteria:**
+**Completed work ([ADR-0025](decisions/0025-phase-e-bioinformatics-fusion-compiler.md)):**
 
-- A curated multi-metric QC recipe compiled with decoded-batch fusion (`moonwater compile-recipe`) beats the equivalent `samtools` + `bedtools` + `bcftools` pipeline on wall-clock time on a public corpus, with identical outputs and receipts.
-- Byte-stream CLI and WASM contracts are unchanged; fusion is a compiled-recipe optimization only.
+- Phase E.1–E.4 default-on fusion (`moonwater compile-recipe`, `--no-fuse` opt-out) fuses `BamFanout`, `SeqFilterFanout`, and `VcfPipeline` across native, `wasm32-wasip1`, and browser streaming `CompiledRecipeStream` (`moonwater-stream-v1`).
+- Large-scale (`>= 100 MB`) benchmarks ([`benchmarks/results/v1.7.0-phase-e-large-fusion.md`](../benchmarks/results/v1.7.0-phase-e-large-fusion.md)) beat equivalent `samtools` + `bedtools` + `bcftools` pipelines by `2.45×–14.89×` wall-clock with bit-identical outputs and ADR-0008 receipts.
 
 ---
 

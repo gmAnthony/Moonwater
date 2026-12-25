@@ -39,15 +39,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-1-real-scale-evidence',
     eyebrow: 'Goal 1 · Milestone 1',
     release: 'Goal 1',
-    statusLabel: 'Active',
-    statusKind: 'quiet',
+    statusLabel: 'Complete',
+    statusKind: 'pass',
     title: 'Evidence-Grade Performance at Real Scale',
     summary:
-      'Benchmark every 1.0.0 tool against its incumbent reference on realistic (≥ 100 MB) inputs, on one and many cores, and publish where Moonwater is slower as plainly as where it is faster.',
+      'Large-input (≥ 100 MiB) 1T and auto/NT benchmarks against live samtools, bcftools, bedtools, seqkit, bgzip, and gzip, plus per-stage wall-clock breakdowns with losses reported plainly.',
     sprawlPolicy: '0 new microtools — measurement before optimization',
     highlights: [
-      'Large-input benchmark preset with pinned public or seeded corpora, 1T and auto/NT, peak RSS, and full machine/toolchain/git provenance',
-      'Per-stage time breakdown (inflate, framing/parse, tool logic, deflate, CRC32, SHA-256) that every optimization must cite',
+      'Large-input preset (`v1.7.0-large.md`) and BYO multi-GB runner with peak RSS and full machine/toolchain/git provenance',
+      'Per-stage 1T timing breakdown (`v1.7.0-per-stage-breakdown.md`), BAM thread scaling, and ADR-0028 host profiling policy',
     ],
     exitCriterion:
       'Every 1.0.0 tool with a reference baseline has a published large-input 1T/NT benchmark and a per-stage breakdown, losses included.',
@@ -58,15 +58,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-2-specialized-speed',
     eyebrow: 'Goal 2 · Milestone 2',
     release: 'Goal 2',
-    statusLabel: 'Active',
-    statusKind: 'quiet',
+    statusLabel: 'Complete',
+    statusKind: 'pass',
     title: 'Specialization-Driven Speed Within the Constitution',
     summary:
-      'Each microtool serves one known use case, so it can skip work a general-purpose library must do: faster pre-flight QC on laptops, 1-vCPU runners, and in the browser, with the same bytes out.',
-    sprawlPolicy: '0 new crates · 0 unsafe · byte-identical outputs and receipts',
+      'Byte-identical fast paths across parsers, BCF formatting, and browser WASM receipt hashing — faster pre-flight QC on laptops, 1-vCPU runners, and in the browser, with the same bytes out.',
+    sprawlPolicy: '0 new crates · 0 unsafe core · byte-identical outputs and receipts',
     highlights: [
-      'Candidate areas: write-path BGZF cost, delimiter-bitmask text scanning, WASM optimization profile, and in-WASM receipt hashing',
-      'Output-changing ideas (e.g. default compression level) require a separate protected-change maintainer decision',
+      'SWAR/zero-copy scanning across vcfio/seqio/bedio/gffio, 1.58× faster byte-identical bcf-to-vcf, and ADR-0029 frozen default BGZF level 6 with fast opt-in levels',
+      'WASM opt-level=3 across all catalog modules plus embedded 2.82 KiB zero-import moonwater-sha256-wasm helper (ADR-0030)',
     ],
     exitCriterion:
       'Fast paths merged only with before/after Goal 1 measurements, byte-identical outputs and ADR-0008 receipts, and zero new external crates.',
@@ -77,15 +77,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-3-fused-execution',
     eyebrow: 'Goal 3 · Milestone 3',
     release: 'Goal 3',
-    statusLabel: 'Design phase',
-    statusKind: 'skip',
+    statusLabel: 'Complete',
+    statusKind: 'pass',
     title: 'Fused Multi-Tool Execution',
     summary:
-      'Compile multi-metric QC recipes so each BAM/VCF block is decoded once and shared by every step, instead of re-inflating and re-parsing at each stage of a samtools + bedtools + bcftools pipeline.',
+      'Default-on Phase E fusion in `moonwater compile-recipe` (ADR-0025) decodes each BAM/VCF/FASTQ block once across native, WASI, and browser streaming recipes under a single provenance receipt.',
     sprawlPolicy: 'Compiled-recipe optimization only — CLI and WASM contracts unchanged',
     highlights: [
-      'Internal decoded-batch view shared across compiled recipe steps, with an optional columnar (structure-of-arrays) layout',
-      'Single ADR-0008 provenance receipt across the fused workflow',
+      'Fuses BamFanout, SeqFilterFanout, and VcfPipeline across native, wasm32-wasip1, and browser CompiledRecipeStream',
+      'Beats equivalent samtools + bedtools + bcftools pipelines by 2.45×–14.89× on ≥ 100 MB workloads with bit-identical receipts',
     ],
     exitCriterion:
       'A curated multi-metric QC recipe beats the equivalent samtools + bedtools + bcftools pipeline on wall-clock time on a public corpus with identical outputs and receipts.',

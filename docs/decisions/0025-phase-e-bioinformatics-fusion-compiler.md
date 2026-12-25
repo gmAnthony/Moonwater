@@ -1,7 +1,7 @@
 # ADR-0025: Constitution Article 13 Phase E Bioinformatics Fusion Compiler (`compile-recipe --fuse`)
 
-- **Date:** 2026-12-22
-- **Status:** Proposed (Phase E.1 + E.2 implemented behind opt-in `--fuse`; awaiting human maintainer review and sign-off before release tagging or promoting `--fuse` to default)
+- **Date:** 2026-12-22 (amended 2026-12-24)
+- **Status:** Accepted (2026-12-24 — Phase E.1–E.4 merged; `--fuse` promoted to default-on with `--no-fuse` opt-out across native, WASI, and browser `CompiledRecipeStream`)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/cli/src/fusion.rs`, `crates/cli/src/compile_recipe.rs`, `crates/cli/src/lib.rs`, `crates/cli/src/mcp.rs`, `crates/cli/tests/compile_recipe.rs`, `crates/bam-{stats,depth,allele-counts}/src/lib.rs`, `crates/seq-{stats,qual,kmer}/src/lib.rs`, `crates/vcfio/src/{lib,reader}.rs`, `crates/vcf-{normalize,filter,bed-intersect,stats}/src/lib.rs`, `docs/decisions/0025-phase-e-bioinformatics-fusion-compiler.md`
 - **Constitutional basis:** [CONSTITUTION.md](../../CONSTITUTION.md) Articles 1 (Priorities & Trade-offs), 2 (Evidence Before Claims), 3 (Privacy & Execution Boundaries), 4 (Explicit Inputs, Outputs, and Provenance), 5 (Portability & Numerical Guarantees), 6 (Composable Contracts & Bounded Execution), 7 (Scientific Configuration and Models), 10 (Strong Self-Containment), 11 (`#![forbid(unsafe_code)]`), 12 (Versioning & Human Authority), and 13 (Compiled Recipes and the Evidence Catalog)

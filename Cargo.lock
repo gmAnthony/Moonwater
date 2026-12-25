@@ -710,6 +710,10 @@ name = "moonwater-seqio"
 version = "1.0.0"
 
 [[package]]
+name = "moonwater-sha256-wasm"
+version = "1.0.0"
+
+[[package]]
 name = "moonwater-vcf-bed-intersect"
 version = "1.0.0"
 dependencies = [

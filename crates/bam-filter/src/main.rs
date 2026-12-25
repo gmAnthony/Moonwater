@@ -32,7 +32,7 @@ Scientific options:
   --chrom-mismatch-policy <POLICY>   reject (default) | ignore
   --strip-tag <TAG>                  Repeatable 2-char aux tag to strip (exclusive with --keep-tag)
   --keep-tag <TAG>                   Repeatable 2-char aux tag to keep (exclusive with --strip-tag)
-  --compression-level <0..9>         BGZF DEFLATE level (default: 6)
+  --compression-level <0..9>         BGZF DEFLATE level (default: 6; use 1 for ~3x faster 1T writes, +~2.6% size, ADR-0029)
   --require-bgzf-eof                 Fail closed (exit 2) if 28-byte BGZF EOF marker is absent
 
 Execution limits (never alter valid scientific output):
