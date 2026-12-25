@@ -6,8 +6,8 @@
   "warmup": 1,
   "reps": 3,
   "provenance": {
-    "recordedAt": "2026-12-24T22:00:08Z",
-    "gitCommit": "029fc72f96c0",
+    "recordedAt": "2026-12-25T05:59:42Z",
+    "gitCommit": "7758b919dd87",
     "os": "Linux 6.18.65 (x86_64)",
     "arch": "x86_64",
     "cpuModel": "Intel(R) Xeon(R) CPU @ 2.30GHz",
@@ -18,7 +18,9 @@
     "python": "Python 3.12.16",
     "samtools": "samtools 1.19.2",
     "bcftools": "bcftools 1.19",
-    "seqkit": "absent",
+    "bedtools": "bedtools v2.31.1",
+    "seqkit": "seqkit v2.3.0",
+    "bgzip": "bgzip (htslib) 1.19",
     "gzip": "gzip 1.12",
     "liftOver": "absent",
     "nativeDir": "target/release",
@@ -34,18 +36,18 @@
       "label": "vcf-to-bcf (1T, 4-sample VCFv4.2 -> BCFv2.2)",
       "actor": "moonwater-vcf-to-bcf",
       "inputBytes": 112383627,
-      "binaryBytes": 930896,
-      "wasmBytes": 287022,
+      "binaryBytes": 931136,
+      "wasmBytes": 286932,
       "samplesMs": [
-        4736.8,
-        4763.1316,
-        5765.1546
+        4210.761,
+        4217.0053,
+        4215.7455
       ],
-      "medianMs": 4763.1316,
-      "iqrMs": 1028.3546,
-      "minMs": 4736.8,
-      "maxMs": 5765.1546,
-      "throughputMBs": 22.5,
+      "medianMs": 4215.7455,
+      "iqrMs": 6.2443,
+      "minMs": 4210.761,
+      "maxMs": 4217.0053,
+      "throughputMBs": 25.42,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -54,18 +56,18 @@
       "label": "vcf-to-bcf (auto/4T, 4-sample VCFv4.2 -> BCFv2.2)",
       "actor": "moonwater-vcf-to-bcf",
       "inputBytes": 112383627,
-      "binaryBytes": 930896,
-      "wasmBytes": 287022,
+      "binaryBytes": 931136,
+      "wasmBytes": 286932,
       "samplesMs": [
-        1327.6821,
-        1314.1909,
-        1388.3877
+        1326.036,
+        1263.1644,
+        1236.6333
       ],
-      "medianMs": 1327.6821,
-      "iqrMs": 74.1968,
-      "minMs": 1314.1909,
-      "maxMs": 1388.3877,
-      "throughputMBs": 80.73,
+      "medianMs": 1263.1644,
+      "iqrMs": 89.4027,
+      "minMs": 1236.6333,
+      "maxMs": 1326.036,
+      "throughputMBs": 84.85,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -77,15 +79,15 @@
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        3892.8204,
-        3928.4237,
-        3893.8269
+        3831.6513,
+        3812.1463,
+        3799.6638
       ],
-      "medianMs": 3893.8269,
-      "iqrMs": 35.6033,
-      "minMs": 3892.8204,
-      "maxMs": 3928.4237,
-      "throughputMBs": 27.52,
+      "medianMs": 3812.1463,
+      "iqrMs": 31.9875,
+      "minMs": 3799.6638,
+      "maxMs": 3831.6513,
+      "throughputMBs": 28.11,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -97,15 +99,15 @@
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        1582.6901,
-        1667.431,
-        1698.826
+        1676.0467,
+        1723.6579,
+        1568.3473
       ],
-      "medianMs": 1667.431,
-      "iqrMs": 116.1359,
-      "minMs": 1582.6901,
-      "maxMs": 1698.826,
-      "throughputMBs": 64.28,
+      "medianMs": 1676.0467,
+      "iqrMs": 155.3106,
+      "minMs": 1568.3473,
+      "maxMs": 1723.6579,
+      "throughputMBs": 63.95,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -113,19 +115,19 @@
     {
       "label": "bcf-to-vcf (1T, BCFv2.2 -> VCFv4.2)",
       "actor": "moonwater-bcf-to-vcf",
-      "inputBytes": 14153869,
-      "binaryBytes": 898280,
-      "wasmBytes": 293199,
+      "inputBytes": 13976396,
+      "binaryBytes": 902896,
+      "wasmBytes": 297804,
       "samplesMs": [
-        1678.4814,
-        1667.64,
-        1703.0491
+        985.2819,
+        973.8844,
+        967.4015
       ],
-      "medianMs": 1678.4814,
-      "iqrMs": 35.4091,
-      "minMs": 1667.64,
-      "maxMs": 1703.0491,
-      "throughputMBs": 8.04,
+      "medianMs": 973.8844,
+      "iqrMs": 17.8804,
+      "minMs": 967.4015,
+      "maxMs": 985.2819,
+      "throughputMBs": 13.69,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -133,19 +135,19 @@
     {
       "label": "bcf-to-vcf (auto/4T, BCFv2.2 -> VCFv4.2)",
       "actor": "moonwater-bcf-to-vcf",
-      "inputBytes": 14153869,
-      "binaryBytes": 898280,
-      "wasmBytes": 293199,
+      "inputBytes": 13976396,
+      "binaryBytes": 902896,
+      "wasmBytes": 297804,
       "samplesMs": [
-        586.029,
-        580.4994,
-        576.4799
+        426.9826,
+        410.5238,
+        400.3424
       ],
-      "medianMs": 580.4994,
-      "iqrMs": 9.5491,
-      "minMs": 576.4799,
-      "maxMs": 586.029,
-      "throughputMBs": 23.25,
+      "medianMs": 410.5238,
+      "iqrMs": 26.6402,
+      "minMs": 400.3424,
+      "maxMs": 426.9826,
+      "throughputMBs": 32.47,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -153,19 +155,19 @@
     {
       "label": "bcf-to-vcf baseline (1T, `bcftools view -O v`)",
       "actor": "bcftools 1.19",
-      "inputBytes": 14153869,
+      "inputBytes": 13976396,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        1196.4752,
-        1166.672,
-        1242.0656
+        1162.5796,
+        1200.6472,
+        1198.9229
       ],
-      "medianMs": 1196.4752,
-      "iqrMs": 75.3936,
-      "minMs": 1166.672,
-      "maxMs": 1242.0656,
-      "throughputMBs": 11.28,
+      "medianMs": 1198.9229,
+      "iqrMs": 38.0676,
+      "minMs": 1162.5796,
+      "maxMs": 1200.6472,
+      "throughputMBs": 11.12,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -173,19 +175,19 @@
     {
       "label": "bcf-to-vcf baseline (4T, `bcftools view -O v --threads 3`)",
       "actor": "bcftools 1.19",
-      "inputBytes": 14153869,
+      "inputBytes": 13976396,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        1155.1932,
-        1346.6037,
-        1153.931
+        1173.3581,
+        1178.3625,
+        1165.3632
       ],
-      "medianMs": 1155.1932,
-      "iqrMs": 192.6727,
-      "minMs": 1153.931,
-      "maxMs": 1346.6037,
-      "throughputMBs": 11.68,
+      "medianMs": 1173.3581,
+      "iqrMs": 12.9993,
+      "minMs": 1165.3632,
+      "maxMs": 1178.3625,
+      "throughputMBs": 11.36,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -197,15 +199,15 @@
       "binaryBytes": 653384,
       "wasmBytes": 158382,
       "samplesMs": [
-        540.5018,
-        532.6563,
-        520.7156
+        535.4739,
+        520.0304,
+        527.4181
       ],
-      "medianMs": 532.6563,
-      "iqrMs": 19.7862,
-      "minMs": 520.7156,
-      "maxMs": 540.5018,
-      "throughputMBs": 201.21,
+      "medianMs": 527.4181,
+      "iqrMs": 15.4435,
+      "minMs": 520.0304,
+      "maxMs": 535.4739,
+      "throughputMBs": 203.21,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -217,15 +219,15 @@
       "binaryBytes": 653384,
       "wasmBytes": 158382,
       "samplesMs": [
-        446.2161,
-        436.8527,
-        437.4426
+        459.3655,
+        505.938,
+        447.2914
       ],
-      "medianMs": 437.4426,
-      "iqrMs": 9.3634,
-      "minMs": 436.8527,
-      "maxMs": 446.2161,
-      "throughputMBs": 245.01,
+      "medianMs": 459.3655,
+      "iqrMs": 58.6466,
+      "minMs": 447.2914,
+      "maxMs": 505.938,
+      "throughputMBs": 233.32,
       "medianPeakRssBytes": 10878976,
       "maxPeakRssBytes": 10878976,
       "stdoutSha256": null
@@ -237,17 +239,17 @@
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        1134.9807,
-        1211.339,
-        1126.195
+        1104.6933,
+        1089.6664,
+        1085.1066
       ],
-      "medianMs": 1134.9807,
-      "iqrMs": 85.144,
-      "minMs": 1126.195,
-      "maxMs": 1211.339,
-      "throughputMBs": 94.43,
-      "medianPeakRssBytes": 10878976,
-      "maxPeakRssBytes": 10878976,
+      "medianMs": 1089.6664,
+      "iqrMs": 19.5867,
+      "minMs": 1085.1066,
+      "maxMs": 1104.6933,
+      "throughputMBs": 98.36,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
     },
     {
@@ -257,15 +259,135 @@
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        1132.401,
-        1189.2112,
-        1133.4808
+        1176.9007,
+        1103.1908,
+        1109.8737
       ],
-      "medianMs": 1133.4808,
-      "iqrMs": 56.8102,
-      "minMs": 1132.401,
-      "maxMs": 1189.2112,
-      "throughputMBs": 94.56,
+      "medianMs": 1109.8737,
+      "iqrMs": 73.7099,
+      "minMs": 1103.1908,
+      "maxMs": 1176.9007,
+      "throughputMBs": 96.57,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-filter (1T, PASS & QUAL>=40)",
+      "actor": "moonwater-vcf-filter",
+      "inputBytes": 112383627,
+      "binaryBytes": 654984,
+      "wasmBytes": 154366,
+      "samplesMs": [
+        479.2348,
+        470.1154,
+        475.1051
+      ],
+      "medianMs": 475.1051,
+      "iqrMs": 9.1194,
+      "minMs": 470.1154,
+      "maxMs": 479.2348,
+      "throughputMBs": 225.59,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-filter (auto/4T, PASS & QUAL>=40)",
+      "actor": "moonwater-vcf-filter",
+      "inputBytes": 112383627,
+      "binaryBytes": 654984,
+      "wasmBytes": 154366,
+      "samplesMs": [
+        503.2263,
+        472.9308,
+        497.1828
+      ],
+      "medianMs": 497.1828,
+      "iqrMs": 30.2955,
+      "minMs": 472.9308,
+      "maxMs": 503.2263,
+      "throughputMBs": 215.57,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-filter baseline (1T, `bcftools view -f PASS -i QUAL>=40`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 112383627,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        2189.988,
+        2183.3767,
+        2172.0916
+      ],
+      "medianMs": 2183.3767,
+      "iqrMs": 17.8964,
+      "minMs": 2172.0916,
+      "maxMs": 2189.988,
+      "throughputMBs": 49.09,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-filter baseline (4T, `bcftools view --threads 3`)",
+      "actor": "bcftools 1.19",
+      "inputBytes": 112383627,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        2162.3422,
+        2173.8887,
+        2201.5386
+      ],
+      "medianMs": 2173.8887,
+      "iqrMs": 39.1964,
+      "minMs": 2162.3422,
+      "maxMs": 2201.5386,
+      "throughputMBs": 49.3,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-bed-intersect (1T, VCF x 2k BED panel)",
+      "actor": "moonwater-vcf-bed-intersect",
+      "inputBytes": 112427395,
+      "binaryBytes": 516040,
+      "wasmBytes": 190428,
+      "samplesMs": [
+        495.2657,
+        489.5645,
+        525.3342
+      ],
+      "medianMs": 495.2657,
+      "iqrMs": 35.7697,
+      "minMs": 489.5645,
+      "maxMs": 525.3342,
+      "throughputMBs": 216.49,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "vcf-bed-intersect baseline (1T, `bedtools intersect -header`)",
+      "actor": "bedtools v2.31.1",
+      "inputBytes": 112427395,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1968.1714,
+        1300.8302,
+        1193.8139
+      ],
+      "medianMs": 1300.8302,
+      "iqrMs": 774.3575,
+      "minMs": 1193.8139,
+      "maxMs": 1968.1714,
+      "throughputMBs": 82.42,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -273,19 +395,19 @@
     {
       "label": "bam-stats (1T, read-only BAM QC)",
       "actor": "moonwater-bam-stats",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": 724760,
       "wasmBytes": 214695,
       "samplesMs": [
-        1774.3957,
-        1757.454,
-        1772.7679
+        1739.3511,
+        1729.1301,
+        1699.263
       ],
-      "medianMs": 1772.7679,
-      "iqrMs": 16.9417,
-      "minMs": 1757.454,
-      "maxMs": 1774.3957,
-      "throughputMBs": 58.74,
+      "medianMs": 1729.1301,
+      "iqrMs": 40.0881,
+      "minMs": 1699.263,
+      "maxMs": 1739.3511,
+      "throughputMBs": 60.0,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -293,19 +415,19 @@
     {
       "label": "bam-stats (auto/4T, read-only BAM QC)",
       "actor": "moonwater-bam-stats",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": 724760,
       "wasmBytes": 214695,
       "samplesMs": [
-        549.2273,
-        506.3387,
-        518.7999
+        520.7133,
+        540.1676,
+        513.8139
       ],
-      "medianMs": 518.7999,
-      "iqrMs": 42.8886,
-      "minMs": 506.3387,
-      "maxMs": 549.2273,
-      "throughputMBs": 200.7,
+      "medianMs": 520.7133,
+      "iqrMs": 26.3537,
+      "minMs": 513.8139,
+      "maxMs": 540.1676,
+      "throughputMBs": 199.23,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -313,19 +435,19 @@
     {
       "label": "BAM scan-floor ref (1T, `samtools view -c`)",
       "actor": "samtools 1.19.2",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        798.8091,
-        822.2893,
-        801.8564
+        816.8096,
+        790.8703,
+        804.1319
       ],
-      "medianMs": 801.8564,
-      "iqrMs": 23.4802,
-      "minMs": 798.8091,
-      "maxMs": 822.2893,
-      "throughputMBs": 129.85,
+      "medianMs": 804.1319,
+      "iqrMs": 25.9393,
+      "minMs": 790.8703,
+      "maxMs": 816.8096,
+      "throughputMBs": 129.01,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -333,19 +455,19 @@
     {
       "label": "BAM scan-floor ref (4T, `samtools view -c -@ 3`)",
       "actor": "samtools 1.19.2",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        304.5977,
-        287.8888,
-        286.2747
+        287.0506,
+        287.7412,
+        291.7061
       ],
-      "medianMs": 287.8888,
-      "iqrMs": 18.323,
-      "minMs": 286.2747,
-      "maxMs": 304.5977,
-      "throughputMBs": 361.68,
+      "medianMs": 287.7412,
+      "iqrMs": 4.6555,
+      "minMs": 287.0506,
+      "maxMs": 291.7061,
+      "throughputMBs": 360.54,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -353,19 +475,19 @@
     {
       "label": "BAM QC baseline (1T, `samtools flagstat`)",
       "actor": "samtools 1.19.2",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        795.4412,
-        792.3928,
-        797.3364
+        807.3606,
+        806.9338,
+        818.8872
       ],
-      "medianMs": 795.4412,
-      "iqrMs": 4.9436,
-      "minMs": 792.3928,
-      "maxMs": 797.3364,
-      "throughputMBs": 130.9,
+      "medianMs": 807.3606,
+      "iqrMs": 11.9534,
+      "minMs": 806.9338,
+      "maxMs": 818.8872,
+      "throughputMBs": 128.5,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -373,19 +495,79 @@
     {
       "label": "BAM QC baseline (4T, `samtools flagstat -@ 3`)",
       "actor": "samtools 1.19.2",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        291.1418,
-        313.697,
-        315.4636
+        296.6116,
+        294.3605,
+        287.0288
       ],
-      "medianMs": 313.697,
-      "iqrMs": 24.3218,
-      "minMs": 291.1418,
-      "maxMs": 315.4636,
-      "throughputMBs": 331.93,
+      "medianMs": 294.3605,
+      "iqrMs": 9.5828,
+      "minMs": 287.0288,
+      "maxMs": 296.6116,
+      "throughputMBs": 352.44,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-depth (1T, BAM x 400 BED targets)",
+      "actor": "moonwater-bam-depth",
+      "inputBytes": 108796017,
+      "binaryBytes": 802280,
+      "wasmBytes": 288656,
+      "samplesMs": [
+        1727.6279,
+        1727.1533,
+        1739.8792
+      ],
+      "medianMs": 1727.6279,
+      "iqrMs": 12.7259,
+      "minMs": 1727.1533,
+      "maxMs": 1739.8792,
+      "throughputMBs": 60.06,
+      "medianPeakRssBytes": 11382784,
+      "maxPeakRssBytes": 11382784,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-depth (auto/4T, BAM x 400 BED targets)",
+      "actor": "moonwater-bam-depth",
+      "inputBytes": 108796017,
+      "binaryBytes": 802280,
+      "wasmBytes": 288656,
+      "samplesMs": [
+        598.1271,
+        622.6311,
+        609.1039
+      ],
+      "medianMs": 609.1039,
+      "iqrMs": 24.504,
+      "minMs": 598.1271,
+      "maxMs": 622.6311,
+      "throughputMBs": 170.34,
+      "medianPeakRssBytes": 13283328,
+      "maxPeakRssBytes": 13357056,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bam-depth baseline (1T, `samtools depth -b`)",
+      "actor": "samtools 1.19.2",
+      "inputBytes": 108796017,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        3294.4818,
+        3217.5338,
+        3195.5594
+      ],
+      "medianMs": 3217.5338,
+      "iqrMs": 98.9224,
+      "minMs": 3195.5594,
+      "maxMs": 3294.4818,
+      "throughputMBs": 32.25,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -393,19 +575,19 @@
     {
       "label": "bam-filter (1T, MAPQ>=20, primary)",
       "actor": "moonwater-bam-filter",
-      "inputBytes": 109181931,
-      "binaryBytes": 904056,
+      "inputBytes": 108782933,
+      "binaryBytes": 904104,
       "wasmBytes": 293486,
       "samplesMs": [
-        11133.1752,
-        11101.9895,
-        12469.5932
+        10598.2328,
+        10689.6522,
+        10783.7608
       ],
-      "medianMs": 11133.1752,
-      "iqrMs": 1367.6037,
-      "minMs": 11101.9895,
-      "maxMs": 12469.5932,
-      "throughputMBs": 9.35,
+      "medianMs": 10689.6522,
+      "iqrMs": 185.528,
+      "minMs": 10598.2328,
+      "maxMs": 10783.7608,
+      "throughputMBs": 9.71,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -413,19 +595,19 @@
     {
       "label": "bam-filter (auto/4T, MAPQ>=20, primary)",
       "actor": "moonwater-bam-filter",
-      "inputBytes": 109181931,
-      "binaryBytes": 904056,
+      "inputBytes": 108782933,
+      "binaryBytes": 904104,
       "wasmBytes": 293486,
       "samplesMs": [
-        2963.3235,
-        2864.319,
-        2927.2844
+        2813.294,
+        2810.1055,
+        2806.2385
       ],
-      "medianMs": 2927.2844,
-      "iqrMs": 99.0045,
-      "minMs": 2864.319,
-      "maxMs": 2963.3235,
-      "throughputMBs": 35.57,
+      "medianMs": 2810.1055,
+      "iqrMs": 7.0555,
+      "minMs": 2806.2385,
+      "maxMs": 2813.294,
+      "throughputMBs": 36.92,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -433,19 +615,19 @@
     {
       "label": "bam-filter baseline (1T, `samtools view -b -q 20 -F 2308`)",
       "actor": "samtools 1.19.2",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        4395.3174,
-        4465.5224,
-        4358.8659
+        4138.0976,
+        4150.1661,
+        4136.4902
       ],
-      "medianMs": 4395.3174,
-      "iqrMs": 106.6565,
-      "minMs": 4358.8659,
-      "maxMs": 4465.5224,
-      "throughputMBs": 23.69,
+      "medianMs": 4138.0976,
+      "iqrMs": 13.6759,
+      "minMs": 4136.4902,
+      "maxMs": 4150.1661,
+      "throughputMBs": 25.07,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -453,19 +635,19 @@
     {
       "label": "bam-filter baseline (4T, `samtools view -b -@ 3 -q 20 -F 2308`)",
       "actor": "samtools 1.19.2",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        1498.5552,
-        1516.84,
-        1504.8224
+        1401.9428,
+        1402.7196,
+        1438.1341
       ],
-      "medianMs": 1504.8224,
-      "iqrMs": 18.2848,
-      "minMs": 1498.5552,
-      "maxMs": 1516.84,
-      "throughputMBs": 69.19,
+      "medianMs": 1402.7196,
+      "iqrMs": 36.1913,
+      "minMs": 1401.9428,
+      "maxMs": 1438.1341,
+      "throughputMBs": 73.96,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -473,19 +655,19 @@
     {
       "label": "bam-redact (1T, SplitMix64 headers+qname+seq)",
       "actor": "moonwater-bam-redact",
-      "inputBytes": 109181931,
-      "binaryBytes": 977704,
+      "inputBytes": 108782933,
+      "binaryBytes": 977768,
       "wasmBytes": 263913,
       "samplesMs": [
-        14057.5888,
-        14318.1748,
-        14479.8314
+        13595.1772,
+        13633.651,
+        13445.5228
       ],
-      "medianMs": 14318.1748,
-      "iqrMs": 422.2426,
-      "minMs": 14057.5888,
-      "maxMs": 14479.8314,
-      "throughputMBs": 7.27,
+      "medianMs": 13595.1772,
+      "iqrMs": 188.1282,
+      "minMs": 13445.5228,
+      "maxMs": 13633.651,
+      "throughputMBs": 7.63,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -493,39 +675,39 @@
     {
       "label": "bam-redact (auto/4T, SplitMix64 headers+qname+seq)",
       "actor": "moonwater-bam-redact",
-      "inputBytes": 109181931,
-      "binaryBytes": 977704,
+      "inputBytes": 108782933,
+      "binaryBytes": 977768,
       "wasmBytes": 263913,
       "samplesMs": [
-        3654.5465,
-        3592.2445,
-        3635.9617
+        3513.7371,
+        3569.177,
+        3729.1062
       ],
-      "medianMs": 3635.9617,
-      "iqrMs": 62.302,
-      "minMs": 3592.2445,
-      "maxMs": 3654.5465,
-      "throughputMBs": 28.64,
-      "medianPeakRssBytes": 12644352,
-      "maxPeakRssBytes": 12689408,
+      "medianMs": 3569.177,
+      "iqrMs": 215.3691,
+      "minMs": 3513.7371,
+      "maxMs": 3729.1062,
+      "throughputMBs": 29.07,
+      "medianPeakRssBytes": 12718080,
+      "maxPeakRssBytes": 12849152,
       "stdoutSha256": null
     },
     {
       "label": "bam-umi-stats (1T, RX tag family QC)",
       "actor": "moonwater-bam-umi-stats",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": 744056,
       "wasmBytes": 239607,
       "samplesMs": [
-        1978.1148,
-        1997.4381,
-        2076.9881
+        1851.2724,
+        1874.0299,
+        1854.0934
       ],
-      "medianMs": 1997.4381,
-      "iqrMs": 98.8733,
-      "minMs": 1978.1148,
-      "maxMs": 2076.9881,
-      "throughputMBs": 52.13,
+      "medianMs": 1854.0934,
+      "iqrMs": 22.7575,
+      "minMs": 1851.2724,
+      "maxMs": 1874.0299,
+      "throughputMBs": 55.95,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -533,19 +715,19 @@
     {
       "label": "bam-umi-stats (auto/4T, RX tag family QC)",
       "actor": "moonwater-bam-umi-stats",
-      "inputBytes": 109181931,
+      "inputBytes": 108782933,
       "binaryBytes": 744056,
       "wasmBytes": 239607,
       "samplesMs": [
-        646.344,
-        607.967,
-        630.301
+        617.6003,
+        673.4876,
+        614.7553
       ],
-      "medianMs": 630.301,
-      "iqrMs": 38.377,
-      "minMs": 607.967,
-      "maxMs": 646.344,
-      "throughputMBs": 165.2,
+      "medianMs": 617.6003,
+      "iqrMs": 58.7323,
+      "minMs": 614.7553,
+      "maxMs": 673.4876,
+      "throughputMBs": 167.98,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -553,19 +735,19 @@
     {
       "label": "bam-chimeric (1T, SA x 400 BED6 genes)",
       "actor": "moonwater-bam-chimeric",
-      "inputBytes": 109195033,
+      "inputBytes": 108796017,
       "binaryBytes": 878312,
       "wasmBytes": 356695,
       "samplesMs": [
-        2173.7124,
-        1701.8721,
-        1793.2675
+        1676.3784,
+        1689.6079,
+        1651.2666
       ],
-      "medianMs": 1793.2675,
-      "iqrMs": 471.8403,
-      "minMs": 1701.8721,
-      "maxMs": 2173.7124,
-      "throughputMBs": 58.07,
+      "medianMs": 1676.3784,
+      "iqrMs": 38.3413,
+      "minMs": 1651.2666,
+      "maxMs": 1689.6079,
+      "throughputMBs": 61.89,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -573,19 +755,19 @@
     {
       "label": "bam-chimeric (auto/4T, SA x 400 BED6 genes)",
       "actor": "moonwater-bam-chimeric",
-      "inputBytes": 109195033,
+      "inputBytes": 108796017,
       "binaryBytes": 878312,
       "wasmBytes": 356695,
       "samplesMs": [
-        505.6615,
-        527.1921,
-        512.071
+        522.7608,
+        508.5555,
+        498.6778
       ],
-      "medianMs": 512.071,
-      "iqrMs": 21.5306,
-      "minMs": 505.6615,
-      "maxMs": 527.1921,
-      "throughputMBs": 203.36,
+      "medianMs": 508.5555,
+      "iqrMs": 24.083,
+      "minMs": 498.6778,
+      "maxMs": 522.7608,
+      "throughputMBs": 204.02,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -597,15 +779,15 @@
       "binaryBytes": 694640,
       "wasmBytes": 117080,
       "samplesMs": [
-        113.5263,
-        111.0378,
-        111.3326
+        108.5506,
+        109.8241,
+        108.5331
       ],
-      "medianMs": 111.3326,
-      "iqrMs": 2.4885,
-      "minMs": 111.0378,
-      "maxMs": 113.5263,
-      "throughputMBs": 953.4,
+      "medianMs": 108.5506,
+      "iqrMs": 1.291,
+      "minMs": 108.5331,
+      "maxMs": 109.8241,
+      "throughputMBs": 977.83,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -617,17 +799,57 @@
       "binaryBytes": 694640,
       "wasmBytes": 117080,
       "samplesMs": [
-        109.3633,
-        110.7337,
-        112.1053
+        108.2168,
+        110.6506,
+        118.9251
       ],
-      "medianMs": 110.7337,
-      "iqrMs": 2.742,
-      "minMs": 109.3633,
-      "maxMs": 112.1053,
-      "throughputMBs": 958.55,
+      "medianMs": 110.6506,
+      "iqrMs": 10.7083,
+      "minMs": 108.2168,
+      "maxMs": 118.9251,
+      "throughputMBs": 959.27,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-stats FASTQ baseline (1T, `seqkit stats -j 1`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        275.5939,
+        270.8172,
+        280.2223
+      ],
+      "medianMs": 275.5939,
+      "iqrMs": 9.4051,
+      "minMs": 270.8172,
+      "maxMs": 280.2223,
+      "throughputMBs": 385.15,
+      "medianPeakRssBytes": 25038848,
+      "maxPeakRssBytes": 27074560,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-stats FASTQ baseline (4T, `seqkit stats -j 4`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        284.3195,
+        282.948,
+        271.4992
+      ],
+      "medianMs": 282.948,
+      "iqrMs": 12.8203,
+      "minMs": 271.4992,
+      "maxMs": 284.3195,
+      "throughputMBs": 375.14,
+      "medianPeakRssBytes": 26914816,
+      "maxPeakRssBytes": 26947584,
       "stdoutSha256": null
     },
     {
@@ -637,15 +859,15 @@
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        26.8551,
-        27.0654,
-        27.5339
+        26.7103,
+        26.3585,
+        25.2023
       ],
-      "medianMs": 27.0654,
-      "iqrMs": 0.6788,
-      "minMs": 26.8551,
-      "maxMs": 27.5339,
-      "throughputMBs": 3921.76,
+      "medianMs": 26.3585,
+      "iqrMs": 1.508,
+      "minMs": 25.2023,
+      "maxMs": 26.7103,
+      "throughputMBs": 4026.93,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -657,15 +879,15 @@
       "binaryBytes": 614280,
       "wasmBytes": 104887,
       "samplesMs": [
-        112.3886,
-        114.4748,
-        114.5228
+        104.1584,
+        103.8853,
+        104.7478
       ],
-      "medianMs": 114.4748,
-      "iqrMs": 2.1342,
-      "minMs": 112.3886,
-      "maxMs": 114.5228,
-      "throughputMBs": 927.23,
+      "medianMs": 104.1584,
+      "iqrMs": 0.8625,
+      "minMs": 103.8853,
+      "maxMs": 104.7478,
+      "throughputMBs": 1019.06,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -677,15 +899,15 @@
       "binaryBytes": 614280,
       "wasmBytes": 104887,
       "samplesMs": [
-        113.636,
-        112.4957,
-        107.712
+        120.3136,
+        106.1458,
+        143.606
       ],
-      "medianMs": 112.4957,
-      "iqrMs": 5.924,
-      "minMs": 107.712,
-      "maxMs": 113.636,
-      "throughputMBs": 943.54,
+      "medianMs": 120.3136,
+      "iqrMs": 37.4602,
+      "minMs": 106.1458,
+      "maxMs": 143.606,
+      "throughputMBs": 882.23,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -697,15 +919,15 @@
       "binaryBytes": 642952,
       "wasmBytes": 114997,
       "samplesMs": [
-        120.6895,
-        116.0157,
-        113.0671
+        109.6334,
+        111.9527,
+        116.6644
       ],
-      "medianMs": 116.0157,
-      "iqrMs": 7.6224,
-      "minMs": 113.0671,
-      "maxMs": 120.6895,
-      "throughputMBs": 914.91,
+      "medianMs": 111.9527,
+      "iqrMs": 7.031,
+      "minMs": 109.6334,
+      "maxMs": 116.6644,
+      "throughputMBs": 948.11,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -717,15 +939,215 @@
       "binaryBytes": 642952,
       "wasmBytes": 114997,
       "samplesMs": [
-        100.9679,
-        105.2974,
-        100.9357
+        104.197,
+        98.8591,
+        101.8472
       ],
-      "medianMs": 100.9679,
-      "iqrMs": 4.3617,
-      "minMs": 100.9357,
-      "maxMs": 105.2974,
-      "throughputMBs": 1051.26,
+      "medianMs": 101.8472,
+      "iqrMs": 5.3379,
+      "minMs": 98.8591,
+      "maxMs": 104.197,
+      "throughputMBs": 1042.19,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-filter FASTQ baseline (1T, `seqkit seq -m 120 -j 1`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        300.0496,
+        298.629,
+        300.6611
+      ],
+      "medianMs": 300.0496,
+      "iqrMs": 2.0321,
+      "minMs": 298.629,
+      "maxMs": 300.6611,
+      "throughputMBs": 353.75,
+      "medianPeakRssBytes": 26025984,
+      "maxPeakRssBytes": 26304512,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-filter FASTQ baseline (4T, `seqkit seq -m 120 -j 4`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        313.4822,
+        293.1923,
+        301.9068
+      ],
+      "medianMs": 301.9068,
+      "iqrMs": 20.2899,
+      "minMs": 293.1923,
+      "maxMs": 313.4822,
+      "throughputMBs": 351.58,
+      "medianPeakRssBytes": 25747456,
+      "maxPeakRssBytes": 26886144,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-revcomp FASTQ (1T)",
+      "actor": "moonwater-seq-revcomp",
+      "inputBytes": 111300000,
+      "binaryBytes": 644856,
+      "wasmBytes": 115642,
+      "samplesMs": [
+        178.0195,
+        175.2946,
+        173.1744
+      ],
+      "medianMs": 175.2946,
+      "iqrMs": 4.8451,
+      "minMs": 173.1744,
+      "maxMs": 178.0195,
+      "throughputMBs": 605.52,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-revcomp FASTQ (auto/4T)",
+      "actor": "moonwater-seq-revcomp",
+      "inputBytes": 111300000,
+      "binaryBytes": 644856,
+      "wasmBytes": 115642,
+      "samplesMs": [
+        145.1602,
+        128.4599,
+        99.693
+      ],
+      "medianMs": 128.4599,
+      "iqrMs": 45.4672,
+      "minMs": 99.693,
+      "maxMs": 145.1602,
+      "throughputMBs": 826.28,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-revcomp FASTQ baseline (1T, `seqkit seq -r -p -j 1`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        591.7342,
+        599.9182,
+        580.6787
+      ],
+      "medianMs": 591.7342,
+      "iqrMs": 19.2395,
+      "minMs": 580.6787,
+      "maxMs": 599.9182,
+      "throughputMBs": 179.38,
+      "medianPeakRssBytes": 24281088,
+      "maxPeakRssBytes": 26488832,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-revcomp FASTQ baseline (4T, `seqkit seq -r -p -j 4`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        586.6181,
+        607.4311,
+        605.0822
+      ],
+      "medianMs": 605.0822,
+      "iqrMs": 20.813,
+      "minMs": 586.6181,
+      "maxMs": 607.4311,
+      "throughputMBs": 175.42,
+      "medianPeakRssBytes": 26071040,
+      "maxPeakRssBytes": 26157056,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bgzf-compress FASTQ (1T, level 6)",
+      "actor": "moonwater-bgzf-compress",
+      "inputBytes": 111300000,
+      "binaryBytes": 657904,
+      "wasmBytes": 115558,
+      "samplesMs": [
+        10799.6708,
+        12113.8544,
+        10698.4262
+      ],
+      "medianMs": 10799.6708,
+      "iqrMs": 1415.4282,
+      "minMs": 10698.4262,
+      "maxMs": 12113.8544,
+      "throughputMBs": 9.83,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bgzf-compress FASTQ (auto/4T, level 6)",
+      "actor": "moonwater-bgzf-compress",
+      "inputBytes": 111300000,
+      "binaryBytes": 657904,
+      "wasmBytes": 115558,
+      "samplesMs": [
+        2764.4556,
+        2790.9487,
+        2712.7497
+      ],
+      "medianMs": 2764.4556,
+      "iqrMs": 78.199,
+      "minMs": 2712.7497,
+      "maxMs": 2790.9487,
+      "throughputMBs": 38.4,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bgzf-compress baseline (1T, `bgzip -c`)",
+      "actor": "bgzip (htslib) 1.19",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        4644.9093,
+        4725.8612,
+        4708.434
+      ],
+      "medianMs": 4708.434,
+      "iqrMs": 80.9519,
+      "minMs": 4644.9093,
+      "maxMs": 4725.8612,
+      "throughputMBs": 22.54,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bgzf-compress baseline (4T, `bgzip -c -@ 4`)",
+      "actor": "bgzip (htslib) 1.19",
+      "inputBytes": 111300000,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1240.7423,
+        1223.4335,
+        1256.0077
+      ],
+      "medianMs": 1240.7423,
+      "iqrMs": 32.5742,
+      "minMs": 1223.4335,
+      "maxMs": 1256.0077,
+      "throughputMBs": 85.55,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -737,15 +1159,15 @@
       "binaryBytes": 479816,
       "wasmBytes": 151165,
       "samplesMs": [
-        1719.8008,
-        1744.3181,
-        1740.8979
+        1691.2215,
+        1684.0435,
+        1760.9742
       ],
-      "medianMs": 1740.8979,
-      "iqrMs": 24.5173,
-      "minMs": 1719.8008,
-      "maxMs": 1744.3181,
-      "throughputMBs": 65.12,
+      "medianMs": 1691.2215,
+      "iqrMs": 76.9307,
+      "minMs": 1684.0435,
+      "maxMs": 1760.9742,
+      "throughputMBs": 67.04,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -757,15 +1179,15 @@
       "binaryBytes": null,
       "wasmBytes": null,
       "samplesMs": [
-        2675.2309,
-        2693.4239,
-        2655.9397
+        2675.6801,
+        2694.2492,
+        2769.9874
       ],
-      "medianMs": 2675.2309,
-      "iqrMs": 37.4842,
-      "minMs": 2655.9397,
-      "maxMs": 2693.4239,
-      "throughputMBs": 42.38,
+      "medianMs": 2694.2492,
+      "iqrMs": 94.3073,
+      "minMs": 2675.6801,
+      "maxMs": 2769.9874,
+      "throughputMBs": 42.08,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -774,18 +1196,238 @@
       "label": "seq-stats FASTQ.gz (auto/4T, `--decompress gzip`)",
       "actor": "moonwater seq-stats",
       "inputBytes": 118878472,
-      "binaryBytes": 27516360,
+      "binaryBytes": 27547288,
       "wasmBytes": null,
       "samplesMs": [
-        2169.5271,
-        2258.0537,
-        2137.3085
+        2054.2745,
+        2138.251,
+        2076.1545
       ],
-      "medianMs": 2169.5271,
-      "iqrMs": 120.7452,
-      "minMs": 2137.3085,
-      "maxMs": 2258.0537,
-      "throughputMBs": 52.26,
+      "medianMs": 2076.1545,
+      "iqrMs": 83.9765,
+      "minMs": 2054.2745,
+      "maxMs": 2138.251,
+      "throughputMBs": 54.61,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "seq-stats FASTQ.gz baseline (4T, `seqkit stats -j 4`)",
+      "actor": "seqkit v2.3.0",
+      "inputBytes": 118878472,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        3866.2753,
+        3833.5319,
+        3669.407
+      ],
+      "medianMs": 3833.5319,
+      "iqrMs": 196.8683,
+      "minMs": 3669.407,
+      "maxMs": 3866.2753,
+      "throughputMBs": 29.57,
+      "medianPeakRssBytes": 52129792,
+      "maxPeakRssBytes": 52199424,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-merge (1T, sorted BED4)",
+      "actor": "moonwater-bed-merge",
+      "inputBytes": 107086244,
+      "binaryBytes": 480392,
+      "wasmBytes": 93799,
+      "samplesMs": [
+        936.2597,
+        909.8292,
+        904.4478
+      ],
+      "medianMs": 909.8292,
+      "iqrMs": 31.8119,
+      "minMs": 904.4478,
+      "maxMs": 936.2597,
+      "throughputMBs": 112.25,
+      "medianPeakRssBytes": 68919296,
+      "maxPeakRssBytes": 68919296,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-merge baseline (1T, `bedtools merge`)",
+      "actor": "bedtools v2.31.1",
+      "inputBytes": 107086244,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1833.9198,
+        1799.1064,
+        1837.1683
+      ],
+      "medianMs": 1833.9198,
+      "iqrMs": 38.0619,
+      "minMs": 1799.1064,
+      "maxMs": 1837.1683,
+      "throughputMBs": 55.69,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-intersect (1T, keep-a vs 2k panel)",
+      "actor": "moonwater-bed-intersect",
+      "inputBytes": 107130012,
+      "binaryBytes": 502872,
+      "wasmBytes": 104848,
+      "samplesMs": [
+        782.8497,
+        773.0862,
+        792.9879
+      ],
+      "medianMs": 782.8497,
+      "iqrMs": 19.9017,
+      "minMs": 773.0862,
+      "maxMs": 792.9879,
+      "throughputMBs": 130.51,
+      "medianPeakRssBytes": 68870144,
+      "maxPeakRssBytes": 68870144,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-intersect baseline (1T, `bedtools intersect -wa`)",
+      "actor": "bedtools v2.31.1",
+      "inputBytes": 107130012,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        1974.1293,
+        2038.0365,
+        1998.8346
+      ],
+      "medianMs": 1998.8346,
+      "iqrMs": 63.9072,
+      "minMs": 1974.1293,
+      "maxMs": 2038.0365,
+      "throughputMBs": 51.11,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-complement (1T, sorted BED4)",
+      "actor": "moonwater-bed-complement",
+      "inputBytes": 107086304,
+      "binaryBytes": 516440,
+      "wasmBytes": 121183,
+      "samplesMs": [
+        993.0014,
+        965.4101,
+        1224.1077
+      ],
+      "medianMs": 993.0014,
+      "iqrMs": 258.6976,
+      "minMs": 965.4101,
+      "maxMs": 1224.1077,
+      "throughputMBs": 102.85,
+      "medianPeakRssBytes": 69009408,
+      "maxPeakRssBytes": 69009408,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-complement baseline (1T, `bedtools complement`)",
+      "actor": "bedtools v2.31.1",
+      "inputBytes": 107086304,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        2849.7827,
+        3035.8535,
+        2937.3368
+      ],
+      "medianMs": 2937.3368,
+      "iqrMs": 186.0708,
+      "minMs": 2849.7827,
+      "maxMs": 3035.8535,
+      "throughputMBs": 34.77,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-slop (1T, +/-50 bp)",
+      "actor": "moonwater-bed-slop",
+      "inputBytes": 107086304,
+      "binaryBytes": 487496,
+      "wasmBytes": 96022,
+      "samplesMs": [
+        1192.6732,
+        1162.2608,
+        1149.7497
+      ],
+      "medianMs": 1162.2608,
+      "iqrMs": 42.9235,
+      "minMs": 1149.7497,
+      "maxMs": 1192.6732,
+      "throughputMBs": 87.87,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-slop baseline (1T, `bedtools slop -b 50`)",
+      "actor": "bedtools v2.31.1",
+      "inputBytes": 107086304,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        4559.104,
+        4176.9572,
+        4279.9603
+      ],
+      "medianMs": 4279.9603,
+      "iqrMs": 382.1468,
+      "minMs": 4176.9572,
+      "maxMs": 4559.104,
+      "throughputMBs": 23.86,
+      "medianPeakRssBytes": 11010048,
+      "maxPeakRssBytes": 11010048,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-map (1T, 2k panel x BED4 sum)",
+      "actor": "moonwater-bed-map",
+      "inputBytes": 107130012,
+      "binaryBytes": 522496,
+      "wasmBytes": 209196,
+      "samplesMs": [
+        1257.0198,
+        1255.4481,
+        1516.9151
+      ],
+      "medianMs": 1257.0198,
+      "iqrMs": 261.467,
+      "minMs": 1255.4481,
+      "maxMs": 1516.9151,
+      "throughputMBs": 81.28,
+      "medianPeakRssBytes": 270331904,
+      "maxPeakRssBytes": 270331904,
+      "stdoutSha256": null
+    },
+    {
+      "label": "bed-map baseline (1T, `bedtools map -c 4 -o sum`)",
+      "actor": "bedtools v2.31.1",
+      "inputBytes": 107130012,
+      "binaryBytes": null,
+      "wasmBytes": null,
+      "samplesMs": [
+        996.956,
+        1010.9402,
+        1134.6608
+      ],
+      "medianMs": 1010.9402,
+      "iqrMs": 137.7048,
+      "minMs": 996.956,
+      "maxMs": 1134.6608,
+      "throughputMBs": 101.06,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -797,15 +1439,15 @@
       "binaryBytes": 520080,
       "wasmBytes": 166592,
       "samplesMs": [
-        68.0599,
-        67.0847,
-        67.1889
+        70.1829,
+        66.5014,
+        67.3018
       ],
-      "medianMs": 67.1889,
-      "iqrMs": 0.9752,
-      "minMs": 67.0847,
-      "maxMs": 68.0599,
-      "throughputMBs": 45.83,
+      "medianMs": 67.3018,
+      "iqrMs": 3.6815,
+      "minMs": 66.5014,
+      "maxMs": 70.1829,
+      "throughputMBs": 45.76,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -817,17 +1459,17 @@
       "binaryBytes": 518400,
       "wasmBytes": 170030,
       "samplesMs": [
-        443.8435,
-        436.3856,
-        433.0033
+        442.2916,
+        449.2366,
+        456.9269
       ],
-      "medianMs": 436.3856,
-      "iqrMs": 10.8402,
-      "minMs": 433.0033,
-      "maxMs": 443.8435,
-      "throughputMBs": 15.76,
-      "medianPeakRssBytes": 29433856,
-      "maxPeakRssBytes": 29458432,
+      "medianMs": 449.2366,
+      "iqrMs": 14.6353,
+      "minMs": 442.2916,
+      "maxMs": 456.9269,
+      "throughputMBs": 15.31,
+      "medianPeakRssBytes": 29417472,
+      "maxPeakRssBytes": 29474816,
       "stdoutSha256": null
     },
     {
@@ -837,15 +1479,15 @@
       "binaryBytes": 475256,
       "wasmBytes": 154091,
       "samplesMs": [
-        25.2411,
-        23.4894,
-        24.0111
+        23.5916,
+        25.5718,
+        22.8455
       ],
-      "medianMs": 24.0111,
-      "iqrMs": 1.7517,
-      "minMs": 23.4894,
-      "maxMs": 25.2411,
-      "throughputMBs": 44.93,
+      "medianMs": 23.5916,
+      "iqrMs": 2.7263,
+      "minMs": 22.8455,
+      "maxMs": 25.5718,
+      "throughputMBs": 45.73,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -857,15 +1499,15 @@
       "binaryBytes": 655424,
       "wasmBytes": 253395,
       "samplesMs": [
-        199.0685,
-        197.6017,
-        203.5106
+        200.6547,
+        194.323,
+        196.3335
       ],
-      "medianMs": 199.0685,
-      "iqrMs": 5.9089,
-      "minMs": 197.6017,
-      "maxMs": 203.5106,
-      "throughputMBs": 23.31,
+      "medianMs": 196.3335,
+      "iqrMs": 6.3317,
+      "minMs": 194.323,
+      "maxMs": 200.6547,
+      "throughputMBs": 23.63,
       "medianPeakRssBytes": 11010048,
       "maxPeakRssBytes": 11010048,
       "stdoutSha256": null
@@ -875,61 +1517,61 @@
     {
       "mode": "unfused run-recipe",
       "compileSeconds": null,
-      "artifactBytes": 27516360,
+      "artifactBytes": 27547288,
       "inputBytes": 111300000,
       "parityMatch": true,
       "samplesMs": [
-        704.1224,
-        539.6113,
-        525.6751
+        564.4193,
+        530.1399,
+        517.6056
       ],
-      "medianMs": 539.6113,
-      "iqrMs": 178.4473,
-      "minMs": 525.6751,
-      "maxMs": 704.1224,
-      "throughputMBs": 196.7,
-      "medianPeakRssBytes": 11460608,
-      "maxPeakRssBytes": 11534336,
+      "medianMs": 530.1399,
+      "iqrMs": 46.8137,
+      "minMs": 517.6056,
+      "maxMs": 564.4193,
+      "throughputMBs": 200.22,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
       "stdoutSha256": "38ca1eb820aca02b25380b5bf16b39379336aa50f725ffd85031a0343426213c"
     },
     {
       "mode": "compile-recipe (native)",
-      "compileSeconds": 42.158,
+      "compileSeconds": 40.856,
       "artifactBytes": 1483688,
       "inputBytes": 111300000,
       "parityMatch": true,
       "samplesMs": [
-        238.5598,
-        196.3114,
-        199.2179
+        224.8378,
+        204.0637,
+        216.1231
       ],
-      "medianMs": 199.2179,
-      "iqrMs": 42.2484,
-      "minMs": 196.3114,
-      "maxMs": 238.5598,
-      "throughputMBs": 532.8,
-      "medianPeakRssBytes": 11010048,
-      "maxPeakRssBytes": 11010048,
+      "medianMs": 216.1231,
+      "iqrMs": 20.7741,
+      "minMs": 204.0637,
+      "maxMs": 224.8378,
+      "throughputMBs": 491.13,
+      "medianPeakRssBytes": 10878976,
+      "maxPeakRssBytes": 10878976,
       "stdoutSha256": "38ca1eb820aca02b25380b5bf16b39379336aa50f725ffd85031a0343426213c"
     },
     {
       "mode": "compile-recipe (wasm32-wasip1)",
-      "compileSeconds": 10.285,
+      "compileSeconds": 10.094,
       "artifactBytes": 461392,
       "inputBytes": 111300000,
       "parityMatch": true,
       "samplesMs": [
-        1042.3147,
-        1030.1352,
-        1047.3806
+        982.9737,
+        987.1231,
+        1043.9173
       ],
-      "medianMs": 1042.3147,
-      "iqrMs": 17.2454,
-      "minMs": 1030.1352,
-      "maxMs": 1047.3806,
-      "throughputMBs": 101.83,
-      "medianPeakRssBytes": 38367232,
-      "maxPeakRssBytes": 38637568,
+      "medianMs": 987.1231,
+      "iqrMs": 60.9436,
+      "minMs": 982.9737,
+      "maxMs": 1043.9173,
+      "throughputMBs": 107.53,
+      "medianPeakRssBytes": 38662144,
+      "maxPeakRssBytes": 38727680,
       "stdoutSha256": "38ca1eb820aca02b25380b5bf16b39379336aa50f725ffd85031a0343426213c"
     }
   ]
