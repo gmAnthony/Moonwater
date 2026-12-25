@@ -1,1 +1,1 @@
-export { IncrementalSha256 } from '../../../packages/moonwater-wasm/src/sha256.ts';
+export { IncrementalSha256, isSha256WasmActive } from '../../../packages/moonwater-wasm/src/sha256.ts';

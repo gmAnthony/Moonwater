@@ -1,11 +1,19 @@
+import { getSha256WasmAccelerator, type Sha256WasmAccelerator } from './sha256Wasm.js';
+
 /**
  * Zero-dependency incremental FIPS 180-4 SHA-256 implementation.
  *
  * Web Crypto's `crypto.subtle.digest` requires materializing the entire input
  * into a single `ArrayBuffer` and is asynchronous. `IncrementalSha256` and
  * `sha256Hex` hash arbitrary-length `File.slice()` / `Blob.slice()` and WASM
- * streams in ~400 bytes of fixed memory with 64-bit `BigInt` length padding
- * (safe beyond 4 GiB) in both browsers and Node 22+ without requiring WebCrypto.
+ * streams in fixed memory with 64-bit `BigInt` length padding (safe beyond
+ * 4 GiB) in both browsers and Node 22+ without requiring WebCrypto.
+ *
+ * Under ADR-0030 (Issue #141 Option B), multi-block updates (`>= 256` bytes)
+ * automatically accelerate via the embedded 2.8 KiB zero-host-import Rust
+ * `moonwater-sha256-wasm` helper (~2x faster than pure JS), falling back
+ * transparently to the pure-TypeScript block compressor if WebAssembly is
+ * unavailable or disabled.
  *
  * License: MIT OR Apache-2.0
  */
@@ -25,6 +33,9 @@ const SHA256_H0 = new Int32Array([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ]);
+
+/** Minimum contiguous 64-byte blocks before dispatching to the WASM helper. */
+const WASM_MIN_BLOCKS = 4;
 
 function compressBlock(state: Int32Array, w: Int32Array, data: Uint8Array, offset: number): void {
   for (let i = 0; i < 16; i += 1) {
@@ -76,12 +87,31 @@ function compressBlock(state: Int32Array, w: Int32Array, data: Uint8Array, offse
   state[7] = (state[7] + h) | 0;
 }
 
+export interface IncrementalSha256Options {
+  /** Use the embedded standalone zero-import WASM accelerator when available (default `true`). */
+  useWasm?: boolean;
+}
+
+/**
+ * Returns `true` when the embedded standalone zero-import SHA-256 WASM
+ * accelerator (`moonwater-sha256-wasm`, ADR-0030) is instantiated and active.
+ */
+export function isSha256WasmActive(): boolean {
+  return getSha256WasmAccelerator() !== null;
+}
+
 export class IncrementalSha256 {
   private readonly state = new Int32Array(SHA256_H0);
   private readonly buffer = new Uint8Array(64);
   private readonly w = new Int32Array(64);
+  private readonly wasm: Sha256WasmAccelerator | null;
   private bufferLen = 0;
   private bytes = 0;
+
+  constructor(options?: IncrementalSha256Options) {
+    const useWasm = options?.useWasm !== false;
+    this.wasm = useWasm ? getSha256WasmAccelerator() : null;
+  }
 
   update(chunk: Uint8Array): this {
     const len = chunk.byteLength;
@@ -102,9 +132,15 @@ export class IncrementalSha256 {
       offset = needed;
     }
 
-    while (offset + 64 <= len) {
-      compressBlock(this.state, this.w, chunk, offset);
-      offset += 64;
+    const fullBlocks = (len - offset) >>> 6;
+    if (fullBlocks >= WASM_MIN_BLOCKS && this.wasm !== null) {
+      this.wasm.compressBlocks(this.state, chunk, offset, fullBlocks);
+      offset += fullBlocks << 6;
+    } else {
+      while (offset + 64 <= len) {
+        compressBlock(this.state, this.w, chunk, offset);
+        offset += 64;
+      }
     }
 
     if (offset < len) {

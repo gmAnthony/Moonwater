@@ -24,6 +24,7 @@ import {
   hexOfBytes,
   inspectMoonwaterModule,
   isDigest,
+  isSha256WasmActive,
   parseReceiptJson,
   resolveBrowserExecutionProfile,
   runMoonwaterRecipe,
@@ -93,6 +94,24 @@ describe('@moonwater/wasm core primitives', () => {
       million.digestHex(),
       'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0',
     );
+
+    assert.equal(isSha256WasmActive(), true);
+    // Verify WASM accelerator vs pure-TS fallback vs OpenSSL node:crypto across >256 KiB transfer chunks.
+    const big = new Uint8Array(600 * 1024 + 29);
+    for (let i = 0; i < big.byteLength; i += 1) {
+      big[i] = (i * 37 + 13) & 0xff;
+    }
+    const bigExpected = createHash('sha256').update(big).digest('hex');
+    const bigWasm = new IncrementalSha256({ useWasm: true });
+    const bigTs = new IncrementalSha256({ useWasm: false });
+    bigWasm.update(big.subarray(0, 17));
+    bigTs.update(big.subarray(0, 17));
+    bigWasm.update(big.subarray(17, 400_000));
+    bigTs.update(big.subarray(17, 400_000));
+    bigWasm.update(big.subarray(400_000));
+    bigTs.update(big.subarray(400_000));
+    assert.equal(bigWasm.digestHex(), bigExpected);
+    assert.equal(bigTs.digestHex(), bigExpected);
 
     // Block-padding boundary lengths (1, 55, 56, 57, 63, 64, 65, 119, 120, 128) cross-checked
     // against Node/OpenSSL node:crypto and 13-byte incremental chunking.
