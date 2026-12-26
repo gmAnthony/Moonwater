@@ -168,6 +168,68 @@ impl ExactDecimal {
         if bytes.is_empty() {
             return None;
         }
+
+        // Fast single-pass path for plain integers and simple fixed-point decimals
+        // (<= 18 digits, no exponent) that cover the vast majority of BED signal values.
+        if bytes.len() <= 19 {
+            let mut idx = 0usize;
+            let neg = match bytes[0] {
+                b'-' => {
+                    idx = 1;
+                    true
+                }
+                b'+' => {
+                    idx = 1;
+                    false
+                }
+                _ => false,
+            };
+            if idx < bytes.len() {
+                let mut mag: u64 = 0;
+                let mut digits: usize = 0;
+                let mut seen_dot = false;
+                let mut frac_digits: u8 = 0;
+                let mut fast_ok = true;
+                while idx < bytes.len() {
+                    let b = bytes[idx];
+                    if b.is_ascii_digit() {
+                        digits += 1;
+                        if digits > 18 {
+                            fast_ok = false;
+                            break;
+                        }
+                        mag = mag * 10 + u64::from(b - b'0');
+                        if seen_dot {
+                            frac_digits += 1;
+                        }
+                        idx += 1;
+                    } else if b == b'.' && !seen_dot {
+                        seen_dot = true;
+                        idx += 1;
+                    } else {
+                        fast_ok = false;
+                        break;
+                    }
+                }
+                if fast_ok && digits > 0 {
+                    if mag == 0 {
+                        return Some(Self::ZERO);
+                    }
+                    let mut scale = frac_digits;
+                    while scale > 0 && mag.is_multiple_of(10) {
+                        mag /= 10;
+                        scale -= 1;
+                    }
+                    let mantissa = if neg {
+                        -i128::from(mag)
+                    } else {
+                        i128::from(mag)
+                    };
+                    return Some(Self { mantissa, scale });
+                }
+            }
+        }
+
         let mut i = 0usize;
         let negative = match bytes[i] {
             b'-' => {
@@ -699,71 +761,6 @@ impl std::error::Error for Error {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ValueEntry {
-    start: u64,
-    end: u64,
-    subtree_max_end: u64,
-    value: ExactDecimal,
-}
-
-/// Build an implicit static augmented interval tree over `entries` (sorted by `(start, end)`).
-///
-/// Each midpoint `mid = len / 2` stores the maximum `end` across its entire subrange,
-/// enabling `O((k + 1) log M)` overlap queries with zero extra heap allocations.
-fn build_interval_tree(entries: &mut [ValueEntry]) -> u64 {
-    if entries.is_empty() {
-        return 0;
-    }
-    let mid = entries.len() / 2;
-    let left_max = build_interval_tree(&mut entries[..mid]);
-    let right_max = build_interval_tree(&mut entries[mid + 1..]);
-    let max_end = entries[mid].end.max(left_max).max(right_max);
-    entries[mid].subtree_max_end = max_end;
-    max_end
-}
-
-/// Visit every entry in the implicit interval tree overlapping half-open `[t_start, t_end)`.
-fn query_overlaps(
-    entries: &[ValueEntry],
-    t_start: u64,
-    t_end: u64,
-    mut visit: impl FnMut(ExactDecimal),
-) {
-    if entries.is_empty() {
-        return;
-    }
-    // Depth of balanced midpoint binary tree over <= usize::MAX elements is <= 64.
-    let mut stack: [(usize, usize); 65] = [(0, 0); 65];
-    let mut sp = 0usize;
-    stack[sp] = (0, entries.len());
-    sp += 1;
-
-    while sp > 0 {
-        sp -= 1;
-        let (lo, hi) = stack[sp];
-        if lo >= hi {
-            continue;
-        }
-        let mid = lo + (hi - lo) / 2;
-        let node = &entries[mid];
-        if node.subtree_max_end <= t_start {
-            continue;
-        }
-        if node.start < t_end && mid + 1 < hi {
-            stack[sp] = (mid + 1, hi);
-            sp += 1;
-        }
-        if node.start < t_end && t_start < node.end {
-            visit(node.value);
-        }
-        if lo < mid {
-            stack[sp] = (lo, mid);
-            sp += 1;
-        }
-    }
-}
-
 fn extract_value_column(extra_fields: Option<&[u8]>, value_column: usize) -> Result<&[u8], usize> {
     let Some(extra) = extra_fields else {
         return Err(3);
@@ -826,8 +823,9 @@ fn update_min_mismatch(
 ///
 /// Both streams are always completely parsed and validated against `limits`.
 ///
-/// Time: `O(B_t + B_v + M log M + sum_i ((k_i + 1) log M_c))` (plus `O(k_i log k_i)` for `median`).
-/// Space: `O(M + L_max + k_max)` bounded by `limits`.
+/// Indexes `targets` in per-chromosome static augmented interval trees and
+/// streams `values` in a single pass with `O(|targets|)` working memory for
+/// all non-`median` operations.
 pub fn map_intervals<RT: BufRead, RV: BufRead, W: Write>(
     targets_reader: RT,
     values_reader: RV,
@@ -838,11 +836,17 @@ pub fn map_intervals<RT: BufRead, RV: BufRead, W: Write>(
     let threshold = config.validate()?;
     let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
 
-    // 1. Parse, validate, and index all `values` records per chromosome.
+    // 1. Parse, validate, and index `targets` into per-chromosome interval trees.
+    let mut acc = TargetAccumulationState::from_targets_reader(
+        targets_reader,
+        config.clone(),
+        threshold,
+        bed_limits,
+    )?;
+
+    // 2. Stream `values` in a single pass without buffering all value rows in RAM.
     let mut values_bed = BedReader::with_limits(values_reader, bed_limits);
     let mut record = BedRecord::default();
-    let mut values_by_chrom: HashMap<String, Vec<ValueEntry>> = HashMap::new();
-
     while values_bed
         .read_record(&mut record)
         .map_err(|source| Error::BedIo {
@@ -852,204 +856,21 @@ pub fn map_intervals<RT: BufRead, RV: BufRead, W: Write>(
     {
         let line = values_bed.lines_read();
         let rec_idx = values_bed.records_read() - 1;
-        let value = parse_value_field(values_bed.current_extra_fields(), config, line, rec_idx)?;
-
-        let entry = ValueEntry {
-            start: record.start,
-            end: record.end,
-            subtree_max_end: record.end,
-            value,
-        };
-        if let Some(vec) = values_by_chrom.get_mut(record.chrom.as_str()) {
-            vec.push(entry);
-        } else {
-            values_by_chrom.insert(record.chrom.clone(), vec![entry]);
-        }
+        acc.observe_value(&record, values_bed.current_extra_fields(), line, rec_idx)?;
     }
     let values_read = values_bed.records_read();
 
-    // Sort and build implicit static augmented interval tree per chromosome.
-    for entries in values_by_chrom.values_mut() {
-        entries.sort_unstable_by_key(|e| (e.start, e.end));
-        build_interval_tree(entries);
-    }
-
-    // Build deterministic normalized -> lexicographically smallest raw `values` chrom index
-    // only when the silent-mismatch guardrail is active and `values` is non-empty.
-    let check_mismatch =
-        config.chrom_mismatch_policy == ChromMismatchPolicy::Reject && values_read > 0;
-    let mut values_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
-    if check_mismatch {
-        for chrom in values_by_chrom.keys() {
-            let norm = normalize_chrom(chrom);
-            match values_norm_to_min_chrom.get_mut(&norm) {
-                Some(existing) => {
-                    if chrom.as_bytes() < existing.as_bytes() {
-                        existing.clear();
-                        existing.push_str(chrom);
-                    }
-                }
-                None => {
-                    values_norm_to_min_chrom.insert(norm, chrom.clone());
-                }
-            }
-        }
-    }
-
-    // 2. Stream `targets` in exact input order. While `check_mismatch && !shared_exact`,
-    //    defer emitted rows so a fail-closed `ChromNamingMismatch` writes 0 output bytes.
-    let mut targets_bed = BedReader::with_limits(targets_reader, bed_limits);
-    let mut shared_exact = !check_mismatch;
-    let mut min_mismatch: Option<(String, String)> = None;
-    let mut deferred_out: Vec<u8> = Vec::new();
-    let mut overlaps_buf: Vec<ExactDecimal> = Vec::new();
-    let mut agg_buf = String::with_capacity(32);
-
-    let mut emitted_records: u64 = 0;
-    let mut covered_targets: u64 = 0;
-    let mut uncovered_targets: u64 = 0;
-
-    while targets_bed
-        .read_record(&mut record)
-        .map_err(|source| Error::BedIo {
-            port: "targets",
-            source,
-        })?
-    {
-        overlaps_buf.clear();
-        let mut hit_count: u64 = 0;
-
-        match values_by_chrom.get(record.chrom.as_str()) {
-            Some(entries) => {
-                if !shared_exact {
-                    shared_exact = true;
-                    min_mismatch = None;
-                    if !deferred_out.is_empty() {
-                        writer.write_all(&deferred_out).map_err(Error::Io)?;
-                        deferred_out.clear();
-                        deferred_out.shrink_to_fit();
-                    }
-                }
-                if config.operation == Operation::Count {
-                    query_overlaps(entries, record.start, record.end, |_| {
-                        hit_count += 1;
-                    });
-                } else {
-                    query_overlaps(entries, record.start, record.end, |val| {
-                        hit_count += 1;
-                        overlaps_buf.push(val);
-                    });
-                }
-            }
-            None => {
-                if check_mismatch && !shared_exact {
-                    let norm = normalize_chrom(&record.chrom);
-                    if let Some(val_chrom) = values_norm_to_min_chrom.get(&norm) {
-                        update_min_mismatch(&mut min_mismatch, &record.chrom, val_chrom);
-                    }
-                }
-            }
-        }
-
-        if hit_count == 0 {
-            uncovered_targets += 1;
-            if config.drop_empty {
-                continue;
-            }
-            agg_buf.clear();
-            if config.operation == Operation::Count {
-                agg_buf.push('0');
-            } else {
-                agg_buf.push_str(&config.empty_value);
-            }
-        } else {
-            covered_targets += 1;
-            agg_buf.clear();
-            match config.operation {
-                Operation::Count => {
-                    let _ = write!(agg_buf, "{hit_count}");
-                }
-                Operation::Min => {
-                    let min_val = *overlaps_buf.iter().min().expect("non-empty overlaps");
-                    format_ratio_fixed6(min_val.mantissa, 1, min_val.scale, &mut agg_buf)?;
-                }
-                Operation::Max => {
-                    let max_val = *overlaps_buf.iter().max().expect("non-empty overlaps");
-                    format_ratio_fixed6(max_val.mantissa, 1, max_val.scale, &mut agg_buf)?;
-                }
-                Operation::Sum => {
-                    let sum = sum_exact(&overlaps_buf)?;
-                    format_ratio_fixed6(sum.mantissa, 1, sum.scale, &mut agg_buf)?;
-                }
-                Operation::Mean => {
-                    let sum = sum_exact(&overlaps_buf)?;
-                    format_ratio_fixed6(
-                        sum.mantissa,
-                        u128::from(hit_count),
-                        sum.scale,
-                        &mut agg_buf,
-                    )?;
-                }
-                Operation::Median => {
-                    overlaps_buf.sort_unstable();
-                    let len = overlaps_buf.len();
-                    if len % 2 == 1 {
-                        let med = overlaps_buf[len / 2];
-                        format_ratio_fixed6(med.mantissa, 1, med.scale, &mut agg_buf)?;
-                    } else {
-                        let pair_sum =
-                            sum_exact(&[overlaps_buf[len / 2 - 1], overlaps_buf[len / 2]])?;
-                        format_ratio_fixed6(pair_sum.mantissa, 2, pair_sum.scale, &mut agg_buf)?;
-                    }
-                }
-                Operation::ThresholdCall => {
-                    let sum = sum_exact(&overlaps_buf)?;
-                    let called = mean_ge_threshold(sum, hit_count, threshold)?;
-                    agg_buf.push(if called { '1' } else { '0' });
-                }
-            }
-        }
-
-        emitted_records += 1;
-        let target_line = targets_bed.current_line();
-        if shared_exact {
-            writer.write_all(target_line).map_err(Error::Io)?;
-            writer.write_all(b"\t").map_err(Error::Io)?;
-            writer.write_all(agg_buf.as_bytes()).map_err(Error::Io)?;
-            writer.write_all(b"\n").map_err(Error::Io)?;
-        } else {
-            deferred_out.extend_from_slice(target_line);
-            deferred_out.push(b'\t');
-            deferred_out.extend_from_slice(agg_buf.as_bytes());
-            deferred_out.push(b'\n');
-        }
-    }
-
-    let targets_read = targets_bed.records_read();
-
-    // 3. Finalize mismatch check before writing any deferred rows (0 bytes leaked on error).
-    if check_mismatch && targets_read > 0 && !shared_exact {
-        if let Some((targets_chrom, values_chrom)) = min_mismatch {
-            return Err(Error::ChromNamingMismatch {
-                targets_chrom,
-                values_chrom,
-            });
-        }
-    }
-
-    if !deferred_out.is_empty() {
-        writer.write_all(&deferred_out).map_err(Error::Io)?;
-    }
-
-    writer.flush().map_err(Error::Io)?;
-
-    Ok(MapReport {
-        targets_read,
+    // 3. Enforce `chromMismatchPolicy` before writing any bytes, then emit in target order.
+    emit_targets_to_writer(
+        acc.targets,
         values_read,
-        emitted_records,
-        covered_targets,
-        uncovered_targets,
-    })
+        &acc.config,
+        acc.threshold,
+        acc.check_mismatch,
+        acc.shared_exact,
+        acc.min_mismatch,
+        &mut writer,
+    )
 }
 
 fn add_exact(a: ExactDecimal, b: ExactDecimal) -> Result<ExactDecimal, Error> {
@@ -1058,6 +879,13 @@ fn add_exact(a: ExactDecimal, b: ExactDecimal) -> Result<ExactDecimal, Error> {
     }
     if b.mantissa == 0 {
         return Ok(a);
+    }
+    if a.scale == 0 && b.scale == 0 {
+        let total = a.mantissa.checked_add(b.mantissa).ok_or(Error::Overflow)?;
+        return Ok(ExactDecimal {
+            mantissa: total,
+            scale: 0,
+        });
     }
     let max_scale = a.scale.max(b.scale);
     let a_scaled = if a.scale == max_scale {
@@ -1476,7 +1304,11 @@ struct TargetAccumulationState {
     config: Config,
     threshold: ExactDecimal,
     targets: Vec<TargetRow>,
-    targets_by_chrom: HashMap<String, Vec<TargetIndexEntry>>,
+    chrom_to_id: HashMap<String, usize>,
+    chrom_trees: Vec<Vec<TargetIndexEntry>>,
+    last_chrom: String,
+    last_chrom_valid: bool,
+    last_chrom_id: Option<usize>,
     check_mismatch: bool,
     targets_norm_to_min_chrom: HashMap<String, String>,
     shared_exact: bool,
@@ -1484,6 +1316,86 @@ struct TargetAccumulationState {
 }
 
 impl TargetAccumulationState {
+    fn from_targets_reader<R: BufRead>(
+        targets_reader: R,
+        config: Config,
+        threshold: ExactDecimal,
+        bed_limits: BedIoLimits,
+    ) -> Result<Self, Error> {
+        let mut targets_bed = BedReader::with_limits(targets_reader, bed_limits);
+        let mut record = BedRecord::default();
+        let mut targets: Vec<TargetRow> = Vec::new();
+        let mut chrom_to_id: HashMap<String, usize> = HashMap::new();
+        let mut chrom_trees: Vec<Vec<TargetIndexEntry>> = Vec::new();
+
+        while targets_bed
+            .read_record(&mut record)
+            .map_err(|source| Error::BedIo {
+                port: "targets",
+                source,
+            })?
+        {
+            let idx = targets.len();
+            targets.push(TargetRow {
+                raw_line: targets_bed.current_line().to_vec(),
+                acc: TargetAccumulator::new(config.operation),
+            });
+            let entry = TargetIndexEntry {
+                start: record.start,
+                end: record.end,
+                subtree_max_end: record.end,
+                target_idx: idx,
+            };
+            if let Some(&cid) = chrom_to_id.get(record.chrom.as_str()) {
+                chrom_trees[cid].push(entry);
+            } else {
+                let cid = chrom_trees.len();
+                chrom_to_id.insert(record.chrom.clone(), cid);
+                chrom_trees.push(vec![entry]);
+            }
+        }
+
+        for entries in &mut chrom_trees {
+            entries.sort_unstable_by_key(|e| (e.start, e.end));
+            build_target_interval_tree(entries);
+        }
+
+        let check_mismatch =
+            config.chrom_mismatch_policy == ChromMismatchPolicy::Reject && !targets.is_empty();
+        let mut targets_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
+        if check_mismatch {
+            for chrom in chrom_to_id.keys() {
+                let norm = normalize_chrom(chrom);
+                match targets_norm_to_min_chrom.get_mut(&norm) {
+                    Some(existing) => {
+                        if chrom.as_bytes() < existing.as_bytes() {
+                            existing.clear();
+                            existing.push_str(chrom);
+                        }
+                    }
+                    None => {
+                        targets_norm_to_min_chrom.insert(norm, chrom.clone());
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            config,
+            threshold,
+            targets,
+            chrom_to_id,
+            chrom_trees,
+            last_chrom: String::new(),
+            last_chrom_valid: false,
+            last_chrom_id: None,
+            check_mismatch,
+            targets_norm_to_min_chrom,
+            shared_exact: !check_mismatch,
+            min_mismatch: None,
+        })
+    }
+
     fn observe_value(
         &mut self,
         record: &BedRecord,
@@ -1492,15 +1404,28 @@ impl TargetAccumulationState {
         rec_idx: u64,
     ) -> Result<(), Error> {
         let value = parse_value_field(extra_fields, &self.config, line, rec_idx)?;
-        match self.targets_by_chrom.get(record.chrom.as_str()) {
-            Some(entries) => {
+        let chrom_id = if self.last_chrom_valid && self.last_chrom == record.chrom {
+            self.last_chrom_id
+        } else {
+            let cid = self.chrom_to_id.get(record.chrom.as_str()).copied();
+            self.last_chrom.clear();
+            self.last_chrom.push_str(&record.chrom);
+            self.last_chrom_valid = true;
+            self.last_chrom_id = cid;
+            cid
+        };
+        match chrom_id {
+            Some(cid) => {
                 if self.check_mismatch && !self.shared_exact {
                     self.shared_exact = true;
                     self.min_mismatch = None;
                 }
-                query_target_overlaps(entries, record.start, record.end, |target_idx| {
-                    self.targets[target_idx].acc.observe(value)
-                })?;
+                let entries = &self.chrom_trees[cid];
+                if !entries.is_empty() && record.end > entries[0].start {
+                    query_target_overlaps(entries, record.start, record.end, |target_idx| {
+                        self.targets[target_idx].acc.observe(value)
+                    })?;
+                }
             }
             None => {
                 if self.check_mismatch && !self.shared_exact {
@@ -1513,6 +1438,67 @@ impl TargetAccumulationState {
         }
         Ok(())
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_targets_to_writer<W: Write>(
+    targets: Vec<TargetRow>,
+    values_read: u64,
+    config: &Config,
+    threshold: ExactDecimal,
+    check_mismatch: bool,
+    shared_exact: bool,
+    min_mismatch: Option<(String, String)>,
+    writer: &mut W,
+) -> Result<MapReport, Error> {
+    let targets_read = targets.len() as u64;
+    if check_mismatch && values_read > 0 && !shared_exact {
+        if let Some((targets_chrom, values_chrom)) = min_mismatch {
+            return Err(Error::ChromNamingMismatch {
+                targets_chrom,
+                values_chrom,
+            });
+        }
+    }
+
+    let mut agg_buf = String::with_capacity(32);
+    let mut emitted_records: u64 = 0;
+    let mut covered_targets: u64 = 0;
+    let mut uncovered_targets: u64 = 0;
+
+    for mut target in targets {
+        let hit_count = target.acc.hit_count();
+        if hit_count == 0 {
+            uncovered_targets += 1;
+            if config.drop_empty {
+                continue;
+            }
+            agg_buf.clear();
+            if config.operation == Operation::Count {
+                agg_buf.push('0');
+            } else {
+                agg_buf.push_str(&config.empty_value);
+            }
+        } else {
+            covered_targets += 1;
+            target.acc.format(config, threshold, &mut agg_buf)?;
+        }
+
+        emitted_records += 1;
+        writer.write_all(&target.raw_line).map_err(Error::Io)?;
+        writer.write_all(b"\t").map_err(Error::Io)?;
+        writer.write_all(agg_buf.as_bytes()).map_err(Error::Io)?;
+        writer.write_all(b"\n").map_err(Error::Io)?;
+    }
+
+    writer.flush().map_err(Error::Io)?;
+    Ok(MapReport {
+        targets_read,
+        values_read,
+        emitted_records,
+        covered_targets,
+        uncovered_targets,
+    })
 }
 
 struct StreamingValuesState {
@@ -1592,73 +1578,16 @@ impl BedMapStream {
                 targets_buf,
             } => {
                 let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
-                let mut targets_bed = BedReader::with_limits(targets_buf.as_slice(), bed_limits);
-                let mut record = BedRecord::default();
-                let mut targets: Vec<TargetRow> = Vec::new();
-                let mut targets_by_chrom: HashMap<String, Vec<TargetIndexEntry>> = HashMap::new();
-
-                while targets_bed
-                    .read_record(&mut record)
-                    .map_err(|source| Error::BedIo {
-                        port: "targets",
-                        source,
-                    })?
-                {
-                    let idx = targets.len();
-                    targets.push(TargetRow {
-                        raw_line: targets_bed.current_line().to_vec(),
-                        acc: TargetAccumulator::new(config.operation),
-                    });
-                    let entry = TargetIndexEntry {
-                        start: record.start,
-                        end: record.end,
-                        subtree_max_end: record.end,
-                        target_idx: idx,
-                    };
-                    if let Some(vec) = targets_by_chrom.get_mut(record.chrom.as_str()) {
-                        vec.push(entry);
-                    } else {
-                        targets_by_chrom.insert(record.chrom.clone(), vec![entry]);
-                    }
-                }
+                let acc = TargetAccumulationState::from_targets_reader(
+                    targets_buf.as_slice(),
+                    config,
+                    threshold,
+                    bed_limits,
+                )?;
                 drop(targets_buf);
 
-                for entries in targets_by_chrom.values_mut() {
-                    entries.sort_unstable_by_key(|e| (e.start, e.end));
-                    build_target_interval_tree(entries);
-                }
-
-                let check_mismatch = config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
-                    && !targets.is_empty();
-                let mut targets_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
-                if check_mismatch {
-                    for chrom in targets_by_chrom.keys() {
-                        let norm = normalize_chrom(chrom);
-                        match targets_norm_to_min_chrom.get_mut(&norm) {
-                            Some(existing) => {
-                                if chrom.as_bytes() < existing.as_bytes() {
-                                    existing.clear();
-                                    existing.push_str(chrom);
-                                }
-                            }
-                            None => {
-                                targets_norm_to_min_chrom.insert(norm, chrom.clone());
-                            }
-                        }
-                    }
-                }
-
                 self.phase = BedMapStreamPhase::StreamingValues(Box::new(StreamingValuesState {
-                    acc: TargetAccumulationState {
-                        config,
-                        threshold,
-                        targets,
-                        targets_by_chrom,
-                        check_mismatch,
-                        targets_norm_to_min_chrom,
-                        shared_exact: !check_mismatch,
-                        min_mismatch: None,
-                    },
+                    acc,
                     values_feed: PushBedValues::new(bed_limits),
                 }));
                 Ok(())
@@ -1725,56 +1654,16 @@ impl BedMapStream {
             ));
         };
 
-        let targets_read = state.targets.len() as u64;
-        if state.check_mismatch && state.values_read > 0 && !state.shared_exact {
-            if let Some((targets_chrom, values_chrom)) = state.min_mismatch {
-                return Err(Error::ChromNamingMismatch {
-                    targets_chrom,
-                    values_chrom,
-                });
-            }
-        }
-
-        let mut agg_buf = String::with_capacity(32);
-        let mut emitted_records: u64 = 0;
-        let mut covered_targets: u64 = 0;
-        let mut uncovered_targets: u64 = 0;
-
-        for mut target in state.targets {
-            let hit_count = target.acc.hit_count();
-            if hit_count == 0 {
-                uncovered_targets += 1;
-                if state.config.drop_empty {
-                    continue;
-                }
-                agg_buf.clear();
-                if state.config.operation == Operation::Count {
-                    agg_buf.push('0');
-                } else {
-                    agg_buf.push_str(&state.config.empty_value);
-                }
-            } else {
-                covered_targets += 1;
-                target
-                    .acc
-                    .format(&state.config, state.threshold, &mut agg_buf)?;
-            }
-
-            emitted_records += 1;
-            writer.write_all(&target.raw_line).map_err(Error::Io)?;
-            writer.write_all(b"\t").map_err(Error::Io)?;
-            writer.write_all(agg_buf.as_bytes()).map_err(Error::Io)?;
-            writer.write_all(b"\n").map_err(Error::Io)?;
-        }
-
-        writer.flush().map_err(Error::Io)?;
-        Ok(MapReport {
-            targets_read,
-            values_read: state.values_read,
-            emitted_records,
-            covered_targets,
-            uncovered_targets,
-        })
+        emit_targets_to_writer(
+            state.targets,
+            state.values_read,
+            &state.config,
+            state.threshold,
+            state.check_mismatch,
+            state.shared_exact,
+            state.min_mismatch,
+            &mut writer,
+        )
     }
 }
 
