@@ -1041,7 +1041,8 @@ def main(argv: list[str] | None = None) -> int:
             add_row("bed-liftover (UCSC chain, liftOver absent)", "moonwater-bed-liftover", [str(native_dir / "moonwater-bed-liftover"), "--chains", str(chain_p), "--intervals", str(bed_p)], len(chain_b) + len(bed_b), "moonwater-bed-liftover", "moonwater_bed_liftover_wasm.wasm")
             add_row("mod-pileup-merge (paired 8-col CpG pileups)", "moonwater-mod-pileup-merge", [str(native_dir / "moonwater-mod-pileup-merge"), str(lp_p), str(rp_p)], len(lp_b) + len(rp_b), "moonwater-mod-pileup-merge", "moonwater_mod_pileup_merge_wasm.wasm")
             add_row("allele-concordance (SNP Tumor-Normal pair)", "moonwater-allele-concordance", [str(native_dir / "moonwater-allele-concordance"), str(ac_ap), str(ac_bp)], len(ac_a) + len(ac_b), "moonwater-allele-concordance", "moonwater_allele_concordance_wasm.wasm")
-            add_row("mlp-infer (F32 128->64->8, GELU+LayerNorm, TSV)", "moonwater-mlp-infer", [str(native_dir / "moonwater-mlp-infer"), "--model", str(mlp_mp), "--features", str(mlp_fp), "--config", mlp_cfg], len(mlp_m) + len(mlp_f), "moonwater-mlp-infer", "moonwater_mlp_infer_wasm.wasm")
+            add_row("mlp-infer (1T, F32 128->64->8, GELU+LayerNorm, TSV)", "moonwater-mlp-infer", [str(native_dir / "moonwater-mlp-infer"), "--threads", "1", "--model", str(mlp_mp), "--features", str(mlp_fp), "--config", mlp_cfg], len(mlp_m) + len(mlp_f), "moonwater-mlp-infer", "moonwater_mlp_infer_wasm.wasm")
+            add_row(f"mlp-infer (auto/{avail_cpus}T, F32 128->64->8, GELU+LayerNorm, TSV)", "moonwater-mlp-infer", [str(native_dir / "moonwater-mlp-infer"), "--threads", "auto", "--model", str(mlp_mp), "--features", str(mlp_fp), "--config", mlp_cfg], len(mlp_m) + len(mlp_f), "moonwater-mlp-infer", "moonwater_mlp_infer_wasm.wasm")
 
         if run_compiled:
             # Compiled-recipe vs unfused `run-recipe` on `recipes/fastq-qc-bundle.json`

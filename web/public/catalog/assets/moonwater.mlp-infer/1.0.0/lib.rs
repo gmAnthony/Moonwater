@@ -1991,11 +1991,17 @@ struct TensorEntry {
 }
 
 #[derive(Debug, Clone)]
+enum WeightData {
+    F32(Vec<f32>),
+    F64(Vec<f64>),
+}
+
+#[derive(Debug, Clone)]
 enum CompiledLayer {
     Linear {
         in_features: usize,
         out_features: usize,
-        weight: Vec<f64>,
+        weight: WeightData,
         bias: Option<Vec<f64>>,
     },
     LayerNorm {
@@ -2007,8 +2013,9 @@ enum CompiledLayer {
         weight: Option<Vec<f64>>,
         bias: Option<Vec<f64>>,
         running_mean: Vec<f64>,
-        running_var: Vec<f64>,
-        eps: f64,
+        /// Precomputed `(running_var[i] + eps).sqrt()` so division stays bit-identical
+        /// to `(*v - running_mean[i]) / (running_var[i] + eps).sqrt()` without repeating `sqrt`.
+        denom: Vec<f64>,
     },
     Activation {
         function: ActivationFn,
@@ -2066,6 +2073,24 @@ fn decode_tensor_f64(entry: &TensorEntry, payload: &[u8]) -> Vec<f64> {
             .chunks_exact(8)
             .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
             .collect(),
+    }
+}
+
+fn decode_weight_data(entry: &TensorEntry, payload: &[u8]) -> WeightData {
+    let slice = &payload[entry.start..entry.end];
+    match entry.dtype {
+        TensorDtype::F32 => WeightData::F32(
+            slice
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+        ),
+        TensorDtype::F64 => WeightData::F64(
+            slice
+                .chunks_exact(8)
+                .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                .collect(),
+        ),
     }
 }
 
@@ -2310,7 +2335,7 @@ fn compile_layer_stack(
                 } else {
                     input_dim = Some(in_features);
                 }
-                let weight_vec = decode_tensor_f64(w_entry, payload);
+                let weight_vec = decode_weight_data(w_entry, payload);
                 let bias_vec = if let Some(b_name) = bias {
                     let (_, bv) = require_1d_tensor(tensors, payload, b_name, Some(out_features))?;
                     Some(bv)
@@ -2366,12 +2391,14 @@ fn compile_layer_stack(
                     current_dim = Some(dim);
                 }
                 let (_, var_vec) = require_1d_tensor(tensors, payload, running_var, Some(dim))?;
+                let mut denom = Vec::with_capacity(var_vec.len());
                 for (i, &v) in var_vec.iter().enumerate() {
                     if v < 0.0 {
                         return Err(Error::InvalidBatchNormVar(format!(
                             "{prefix}[{idx}] batch_norm `{running_var}` has negative variance {v} at index {i}"
                         )));
                     }
+                    denom.push((v + *eps).sqrt());
                 }
                 let w_vec = if let Some(w_name) = weight {
                     Some(require_1d_tensor(tensors, payload, w_name, Some(dim))?.1)
@@ -2387,8 +2414,7 @@ fn compile_layer_stack(
                     weight: w_vec,
                     bias: b_vec,
                     running_mean: mean_vec,
-                    running_var: var_vec,
-                    eps: *eps,
+                    denom,
                 });
             }
             LayerSpec::Activation { function } => {
@@ -2487,13 +2513,20 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
     })
 }
 
-fn forward_stack(
+#[derive(Debug, Default)]
+struct ForwardScratch {
+    cur: Vec<f64>,
+    next: Vec<f64>,
+}
+
+fn forward_stack_into(
     layers: &[CompiledLayer],
     input: &[f64],
     record_idx: u64,
-) -> Result<Vec<f64>, Error> {
-    let mut cur = input.to_vec();
-    let mut next = Vec::new();
+    scratch: &mut ForwardScratch,
+) -> Result<(), Error> {
+    scratch.cur.clear();
+    scratch.cur.extend_from_slice(input);
     for layer in layers {
         match layer {
             CompiledLayer::Linear {
@@ -2502,43 +2535,71 @@ fn forward_stack(
                 weight,
                 bias,
             } => {
-                next.clear();
-                next.reserve(*out_features);
-                for o in 0..*out_features {
-                    let row = &weight[o * *in_features..(o + 1) * *in_features];
-                    let mut acc = 0.0_f64;
-                    for i in 0..*in_features {
-                        acc += row[i] * cur[i];
+                let in_f = *in_features;
+                let out_f = *out_features;
+                scratch.next.clear();
+                scratch.next.reserve(out_f);
+                let cur = scratch.cur.as_slice();
+                match weight {
+                    WeightData::F32(w) => {
+                        for o in 0..out_f {
+                            let row = &w[o * in_f..(o + 1) * in_f];
+                            let mut acc = 0.0_f64;
+                            for (&wij, &xj) in row.iter().zip(cur.iter()) {
+                                acc += f64::from(wij) * xj;
+                            }
+                            if let Some(ref b) = bias {
+                                acc += b[o];
+                            }
+                            if !acc.is_finite() {
+                                return Err(Error::NonFiniteOutput {
+                                    record: record_idx,
+                                    message: format!(
+                                        "non-finite activation produced during linear layer at sample record {record_idx}"
+                                    ),
+                                });
+                            }
+                            scratch.next.push(acc);
+                        }
                     }
-                    if let Some(ref b) = bias {
-                        acc += b[o];
+                    WeightData::F64(w) => {
+                        for o in 0..out_f {
+                            let row = &w[o * in_f..(o + 1) * in_f];
+                            let mut acc = 0.0_f64;
+                            for (&wij, &xj) in row.iter().zip(cur.iter()) {
+                                acc += wij * xj;
+                            }
+                            if let Some(ref b) = bias {
+                                acc += b[o];
+                            }
+                            if !acc.is_finite() {
+                                return Err(Error::NonFiniteOutput {
+                                    record: record_idx,
+                                    message: format!(
+                                        "non-finite activation produced during linear layer at sample record {record_idx}"
+                                    ),
+                                });
+                            }
+                            scratch.next.push(acc);
+                        }
                     }
-                    if !acc.is_finite() {
-                        return Err(Error::NonFiniteOutput {
-                            record: record_idx,
-                            message: format!(
-                                "non-finite activation produced during linear layer at sample record {record_idx}"
-                            ),
-                        });
-                    }
-                    next.push(acc);
                 }
-                std::mem::swap(&mut cur, &mut next);
+                std::mem::swap(&mut scratch.cur, &mut scratch.next);
             }
             CompiledLayer::LayerNorm { weight, bias, eps } => {
-                let d = cur.len() as f64;
+                let d = scratch.cur.len() as f64;
                 let mut sum = 0.0_f64;
-                for &v in &cur {
+                for &v in &scratch.cur {
                     sum += v;
                 }
                 let mean = sum / d;
                 let mut var_sum = 0.0_f64;
-                for &v in &cur {
+                for &v in &scratch.cur {
                     let diff = v - mean;
                     var_sum += diff * diff;
                 }
                 let inv_std = 1.0_f64 / (var_sum / d + *eps).sqrt();
-                for (i, v) in cur.iter_mut().enumerate() {
+                for (i, v) in scratch.cur.iter_mut().enumerate() {
                     let mut y = (*v - mean) * inv_std;
                     if let Some(ref w) = weight {
                         y *= w[i];
@@ -2561,11 +2622,10 @@ fn forward_stack(
                 weight,
                 bias,
                 running_mean,
-                running_var,
-                eps,
+                denom,
             } => {
-                for (i, v) in cur.iter_mut().enumerate() {
-                    let mut y = (*v - running_mean[i]) / (running_var[i] + *eps).sqrt();
+                for (i, v) in scratch.cur.iter_mut().enumerate() {
+                    let mut y = (*v - running_mean[i]) / denom[i];
                     if let Some(ref w) = weight {
                         y *= w[i];
                     }
@@ -2584,7 +2644,7 @@ fn forward_stack(
                 }
             }
             CompiledLayer::Activation { function } => {
-                for v in &mut cur {
+                for v in &mut scratch.cur {
                     let y = apply_activation(*v, *function);
                     if !y.is_finite() {
                         return Err(Error::NonFiniteOutput {
@@ -2600,7 +2660,7 @@ fn forward_stack(
             }
         }
     }
-    Ok(cur)
+    Ok(())
 }
 
 // ============================================================================
@@ -2821,6 +2881,7 @@ fn apply_output_activation(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn predict_sample(
     model: &CompiledModel,
     config: &Config,
@@ -2828,9 +2889,12 @@ fn predict_sample(
     features: &[f64],
     covered_feature_count: usize,
     record_idx: u64,
+    scratch: &mut ForwardScratch,
+    ensemble_threads: usize,
 ) -> Result<SamplePrediction, Error> {
     let (logits, probabilities) = if model.submodels.len() == 1 {
-        let logits = forward_stack(&model.submodels[0], features, record_idx)?;
+        forward_stack_into(&model.submodels[0], features, record_idx, scratch)?;
+        let logits = scratch.cur.clone();
         let probs = apply_output_activation(
             &logits,
             config.output_activation,
@@ -2841,29 +2905,93 @@ fn predict_sample(
     } else {
         let m = model.submodels.len() as f64;
         let out_d = model.output_dim;
+        let want_mean_probs = config.ensemble_aggregation == EnsembleAggregation::MeanProbabilities
+            && config.output_activation != OutputActivation::None;
         let mut sum_logits = vec![0.0_f64; out_d];
-        let mut sum_probs = if config.ensemble_aggregation == EnsembleAggregation::MeanProbabilities
-            && config.output_activation != OutputActivation::None
-        {
+        let mut sum_probs = if want_mean_probs {
             Some(vec![0.0_f64; out_d])
         } else {
             None
         };
 
-        for stack in &model.submodels {
-            let l_k = forward_stack(stack, features, record_idx)?;
-            for i in 0..out_d {
-                sum_logits[i] += l_k[i];
+        #[cfg(not(target_arch = "wasm32"))]
+        let parallel_ensemble = ensemble_threads > 1 && model.submodels.len() >= 2;
+        #[cfg(target_arch = "wasm32")]
+        let parallel_ensemble = false;
+
+        if parallel_ensemble {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                type SubmodelEval = (Vec<f64>, Option<Vec<f64>>);
+                let n_sub = model.submodels.len();
+                let workers = ensemble_threads.min(n_sub);
+                let chunk_size = n_sub.div_ceil(workers);
+                let sub_outputs: Vec<Result<Vec<SubmodelEval>, Error>> =
+                    std::thread::scope(|scope| {
+                        let mut handles = Vec::with_capacity(workers);
+                        for chunk in model.submodels.chunks(chunk_size) {
+                            handles.push(scope.spawn(move || {
+                                let mut local_scratch = ForwardScratch::default();
+                                let mut out = Vec::with_capacity(chunk.len());
+                                for stack in chunk {
+                                    forward_stack_into(
+                                        stack,
+                                        features,
+                                        record_idx,
+                                        &mut local_scratch,
+                                    )?;
+                                    let l_k = local_scratch.cur.clone();
+                                    let p_k = if want_mean_probs {
+                                        apply_output_activation(
+                                            &l_k,
+                                            config.output_activation,
+                                            config.temperature,
+                                            record_idx,
+                                        )?
+                                    } else {
+                                        None
+                                    };
+                                    out.push((l_k, p_k));
+                                }
+                                Ok(out)
+                            }));
+                        }
+                        handles
+                            .into_iter()
+                            .map(|h| h.join().expect("mlp-infer ensemble worker panicked"))
+                            .collect()
+                    });
+                // Accumulate strictly in submodel order 0..n_sub for bit-identical f64 summation.
+                for chunk_res in sub_outputs {
+                    for (l_k, p_k) in chunk_res? {
+                        for (dst, &src) in sum_logits.iter_mut().zip(l_k.iter()) {
+                            *dst += src;
+                        }
+                        if let (Some(ref mut acc_p), Some(p_vec)) = (&mut sum_probs, p_k) {
+                            for (dst, &src) in acc_p.iter_mut().zip(p_vec.iter()) {
+                                *dst += src;
+                            }
+                        }
+                    }
+                }
             }
-            if let Some(ref mut acc_p) = sum_probs {
-                if let Some(p_k) = apply_output_activation(
-                    &l_k,
-                    config.output_activation,
-                    config.temperature,
-                    record_idx,
-                )? {
-                    for i in 0..out_d {
-                        acc_p[i] += p_k[i];
+        } else {
+            let _ = ensemble_threads;
+            for stack in &model.submodels {
+                forward_stack_into(stack, features, record_idx, scratch)?;
+                for (dst, &src) in sum_logits.iter_mut().zip(scratch.cur.iter()) {
+                    *dst += src;
+                }
+                if let Some(ref mut acc_p) = sum_probs {
+                    if let Some(p_k) = apply_output_activation(
+                        &scratch.cur,
+                        config.output_activation,
+                        config.temperature,
+                        record_idx,
+                    )? {
+                        for (dst, &src) in acc_p.iter_mut().zip(p_k.iter()) {
+                            *dst += src;
+                        }
                     }
                 }
             }
@@ -3033,7 +3161,10 @@ enum FeatureState {
         header_parsed: bool,
         header_col_count: usize,
         selected_cols: Vec<usize>,
+        col_spans: Vec<(usize, usize)>,
         scratch: Vec<f64>,
+        pending_meta: Vec<(String, u64)>,
+        pending_features: Vec<f64>,
         sample_records: u64,
     },
     BedValues {
@@ -3045,6 +3176,19 @@ enum FeatureState {
     },
 }
 
+fn split_tab_spans(line: &str, spans: &mut Vec<(usize, usize)>) {
+    spans.clear();
+    let bytes = line.as_bytes();
+    let mut start = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'\t' {
+            spans.push((start, idx));
+            start = idx + 1;
+        }
+    }
+    spans.push((start, bytes.len()));
+}
+
 /// Incremental push-based streaming inference engine (`moonwater-stream-v1`).
 ///
 /// Port order: `["model", "features"]`.
@@ -3054,6 +3198,7 @@ enum FeatureState {
 pub struct MlpInferStream {
     config: Config,
     limits: Limits,
+    threads: usize,
     model_hasher: Option<Sha256>,
     model_buf: Vec<u8>,
     model_sha256: Option<String>,
@@ -3065,15 +3210,17 @@ pub struct MlpInferStream {
     line_buf: Vec<u8>,
     line_num: u64,
     feature_state: Option<FeatureState>,
+    forward_scratch: ForwardScratch,
     predictions: Vec<SamplePrediction>,
 }
 
 impl MlpInferStream {
-    /// Initialize a new push streaming inference session.
+    /// Initialize a new push streaming inference session (single-threaded).
     pub fn new(config: Config, limits: Limits) -> Self {
         Self {
             config,
             limits,
+            threads: 1,
             model_hasher: Some(Sha256::new()),
             model_buf: Vec::new(),
             model_sha256: None,
@@ -3085,8 +3232,27 @@ impl MlpInferStream {
             line_buf: Vec::new(),
             line_num: 0,
             feature_state: None,
+            forward_scratch: ForwardScratch::default(),
             predictions: Vec::new(),
         }
+    }
+
+    /// Initialize a new push streaming inference session with an explicit
+    /// worker-thread count (`>= 1`; always clamped to `1` on `wasm32`).
+    ///
+    /// Thread count is strictly an execution setting and never alters valid
+    /// scientific outputs, `modelSha256`, or error precedence.
+    pub fn with_threads(config: Config, limits: Limits, threads: usize) -> Result<Self, Error> {
+        if threads == 0 {
+            return Err(Error::InvalidConfig("`threads` must be >= 1".to_string()));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let effective_threads = 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        let effective_threads = threads;
+        let mut s = Self::new(config, limits);
+        s.threads = effective_threads;
+        Ok(s)
     }
 
     /// Push a chunk of raw `safetensors` bytes for the `model` port.
@@ -3137,7 +3303,10 @@ impl MlpInferStream {
                 header_parsed: false,
                 header_col_count: 0,
                 selected_cols: Vec::with_capacity(compiled.input_dim),
+                col_spans: Vec::with_capacity(compiled.input_dim + 1),
                 scratch: Vec::with_capacity(compiled.input_dim),
+                pending_meta: Vec::new(),
+                pending_features: Vec::new(),
                 sample_records: 0,
             },
             FeatureFormat::BedValues => {
@@ -3211,7 +3380,7 @@ impl MlpInferStream {
     }
 
     /// Signal EOF on the `features` port, flushing any final line and evaluating
-    /// the assembled feature vector in `bed_values` mode.
+    /// any queued TSV batch or the assembled feature vector in `bed_values` mode.
     pub fn end_features(&mut self) -> Result<(), Error> {
         if self.model.is_none() {
             return Err(Error::InvalidConfig(
@@ -3246,6 +3415,8 @@ impl MlpInferStream {
             self.line_num += 1;
             self.process_line(&line)?;
         }
+
+        self.flush_pending_tsv()?;
 
         let model = self
             .model
@@ -3302,6 +3473,8 @@ impl MlpInferStream {
                     values,
                     covered_count,
                     0,
+                    &mut self.forward_scratch,
+                    self.threads,
                 )?;
                 self.predictions.push(pred);
             }
@@ -3343,32 +3516,145 @@ impl MlpInferStream {
         Ok((report, json))
     }
 
+    fn flush_pending_tsv(&mut self) -> Result<(), Error> {
+        let Some(FeatureState::Tsv {
+            pending_meta,
+            pending_features,
+            ..
+        }) = self.feature_state.as_mut()
+        else {
+            return Ok(());
+        };
+        if pending_meta.is_empty() {
+            return Ok(());
+        }
+        let model = self.model.as_ref().expect("model compiled before features");
+        let in_dim = model.input_dim;
+        #[cfg(not(target_arch = "wasm32"))]
+        let count = pending_meta.len();
+        let meta = std::mem::take(pending_meta);
+        let feats = std::mem::take(pending_features);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let use_parallel = self.threads > 1 && count >= 2;
+        #[cfg(target_arch = "wasm32")]
+        let use_parallel = false;
+
+        if use_parallel {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let workers = self.threads.min(count);
+                let chunk_size = count.div_ceil(workers);
+                let config = &self.config;
+                let worker_results: Vec<Result<Vec<SamplePrediction>, Error>> =
+                    std::thread::scope(|scope| {
+                        let mut handles = Vec::with_capacity(workers);
+                        let mut meta_iter = meta.into_iter();
+                        for w_idx in 0..workers {
+                            let start = w_idx * chunk_size;
+                            if start >= count {
+                                break;
+                            }
+                            let end = (start + chunk_size).min(count);
+                            let sub_meta: Vec<(String, u64)> =
+                                (&mut meta_iter).take(end - start).collect();
+                            let sub_feats = &feats[start * in_dim..end * in_dim];
+                            handles.push(scope.spawn(move || {
+                                let mut local_scratch = ForwardScratch::default();
+                                let mut out = Vec::with_capacity(sub_meta.len());
+                                for (local_i, (sample_id, rec_idx)) in
+                                    sub_meta.into_iter().enumerate()
+                                {
+                                    let row = &sub_feats[local_i * in_dim..(local_i + 1) * in_dim];
+                                    let pred = predict_sample(
+                                        model,
+                                        config,
+                                        sample_id,
+                                        row,
+                                        in_dim,
+                                        rec_idx,
+                                        &mut local_scratch,
+                                        1,
+                                    )?;
+                                    out.push(pred);
+                                }
+                                Ok(out)
+                            }));
+                        }
+                        handles
+                            .into_iter()
+                            .map(|h| h.join().expect("mlp-infer worker thread panicked"))
+                            .collect()
+                    });
+                // Check errors and push outputs strictly in worker / record order.
+                for res in worker_results {
+                    self.predictions.extend(res?);
+                }
+            }
+        } else {
+            for (i, (sample_id, rec_idx)) in meta.into_iter().enumerate() {
+                let row = &feats[i * in_dim..(i + 1) * in_dim];
+                let pred = predict_sample(
+                    model,
+                    &self.config,
+                    sample_id,
+                    row,
+                    in_dim,
+                    rec_idx,
+                    &mut self.forward_scratch,
+                    self.threads,
+                )?;
+                self.predictions.push(pred);
+            }
+        }
+        Ok(())
+    }
+
     fn feed_feature_bytes(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
         while !bytes.is_empty() {
             if let Some(nl_pos) = bytes.iter().position(|&b| b == b'\n') {
                 let seg = &bytes[..nl_pos];
                 let allowed = self.limits.max_line_bytes.saturating_add(1);
-                if self.line_buf.len().saturating_add(seg.len()) > allowed {
-                    return Err(Error::LineTooLong(format!(
-                        "line {} exceeds max_line_bytes ({})",
-                        self.line_num + 1,
-                        self.limits.max_line_bytes
-                    )));
+                if self.line_buf.is_empty() {
+                    let trimmed = if seg.last() == Some(&b'\r') {
+                        &seg[..seg.len() - 1]
+                    } else {
+                        seg
+                    };
+                    if trimmed.len() > self.limits.max_line_bytes {
+                        return Err(Error::LineTooLong(format!(
+                            "line {} exceeds max_line_bytes ({})",
+                            self.line_num + 1,
+                            self.limits.max_line_bytes
+                        )));
+                    }
+                    self.line_num += 1;
+                    self.process_line(trimmed)?;
+                } else {
+                    if self.line_buf.len().saturating_add(seg.len()) > allowed {
+                        return Err(Error::LineTooLong(format!(
+                            "line {} exceeds max_line_bytes ({})",
+                            self.line_num + 1,
+                            self.limits.max_line_bytes
+                        )));
+                    }
+                    self.line_buf.extend_from_slice(seg);
+                    let mut line = std::mem::take(&mut self.line_buf);
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+                    if line.len() > self.limits.max_line_bytes {
+                        return Err(Error::LineTooLong(format!(
+                            "line {} exceeds max_line_bytes ({})",
+                            self.line_num + 1,
+                            self.limits.max_line_bytes
+                        )));
+                    }
+                    self.line_num += 1;
+                    self.process_line(&line)?;
+                    line.clear();
+                    self.line_buf = line;
                 }
-                self.line_buf.extend_from_slice(seg);
-                let mut line = std::mem::take(&mut self.line_buf);
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
-                if line.len() > self.limits.max_line_bytes {
-                    return Err(Error::LineTooLong(format!(
-                        "line {} exceeds max_line_bytes ({})",
-                        self.line_num + 1,
-                        self.limits.max_line_bytes
-                    )));
-                }
-                self.line_num += 1;
-                self.process_line(&line)?;
                 bytes = &bytes[nl_pos + 1..];
             } else {
                 let allowed = self.limits.max_line_bytes.saturating_add(1);
@@ -3399,290 +3685,340 @@ impl MlpInferStream {
             message: format!("invalid UTF-8 on line {line_num} of features input"),
         })?;
 
-        let model = self.model.as_ref().expect("model compiled before features");
-        let state = self
-            .feature_state
-            .as_mut()
-            .expect("feature state initialized before features");
+        let mut should_flush_tsv = false;
+        let threads = self.threads;
 
-        match state {
-            FeatureState::Tsv {
-                header_parsed,
-                header_col_count,
-                selected_cols,
-                scratch,
-                sample_records,
-            } => {
-                if !*header_parsed {
-                    if line.is_empty() {
-                        return Err(Error::MalformedHeader {
-                            line: line_num,
-                            message: format!(
-                                "expected non-empty TSV header row on line {line_num}"
-                            ),
-                        });
-                    }
-                    let cols: Vec<&str> = line.split('\t').collect();
-                    if cols.len() < 2 {
-                        return Err(Error::MalformedHeader {
-                            line: line_num,
-                            message: format!(
-                                "TSV header on line {line_num} must have at least 2 tab-separated columns"
-                            ),
-                        });
-                    }
-                    if cols[0].is_empty() {
-                        return Err(Error::MalformedHeader {
-                            line: line_num,
-                            message: format!(
-                                "TSV header sample_id column name on line {line_num} must be non-empty"
-                            ),
-                        });
-                    }
-                    let mut col_map: HashMap<&str, usize> = HashMap::with_capacity(cols.len() - 1);
-                    for (idx, &col_name) in cols.iter().enumerate().skip(1) {
-                        if col_name.is_empty() {
+        {
+            let model = self.model.as_ref().expect("model compiled before features");
+            let state = self
+                .feature_state
+                .as_mut()
+                .expect("feature state initialized before features");
+
+            match state {
+                FeatureState::Tsv {
+                    header_parsed,
+                    header_col_count,
+                    selected_cols,
+                    col_spans,
+                    scratch,
+                    pending_meta,
+                    pending_features,
+                    sample_records,
+                } => {
+                    if !*header_parsed {
+                        if line.is_empty() {
                             return Err(Error::MalformedHeader {
                                 line: line_num,
                                 message: format!(
-                                    "empty feature column name at column {} on line {line_num}",
-                                    idx + 1
+                                    "expected non-empty TSV header row on line {line_num}"
                                 ),
                             });
                         }
-                        if let Some(first_idx) = col_map.insert(col_name, idx) {
-                            return Err(Error::DuplicateFeatureColumn {
+                        split_tab_spans(line, col_spans);
+                        if col_spans.len() < 2 {
+                            return Err(Error::MalformedHeader {
                                 line: line_num,
                                 message: format!(
-                                    "duplicate feature column at column {} (matches column {}) in TSV header at line {line_num}",
-                                    idx + 1,
-                                    first_idx + 1
+                                    "TSV header on line {line_num} must have at least 2 tab-separated columns"
                                 ),
                             });
                         }
-                    }
-
-                    selected_cols.clear();
-                    if let Some(ref req_names) = self.config.feature_names {
-                        for name in req_names {
-                            let Some(&col_idx) = col_map.get(name.as_str()) else {
-                                return Err(Error::MissingFeature {
-                                    line: Some(line_num),
+                        let (s0, e0) = col_spans[0];
+                        if s0 == e0 {
+                            return Err(Error::MalformedHeader {
+                                line: line_num,
+                                message: format!(
+                                    "TSV header sample_id column name on line {line_num} must be non-empty"
+                                ),
+                            });
+                        }
+                        let mut col_map: HashMap<&str, usize> =
+                            HashMap::with_capacity(col_spans.len() - 1);
+                        for (idx, &(cs, ce)) in col_spans.iter().enumerate().skip(1) {
+                            let col_name = &line[cs..ce];
+                            if col_name.is_empty() {
+                                return Err(Error::MalformedHeader {
+                                    line: line_num,
                                     message: format!(
-                                        "required feature column `{name}` missing from TSV header at line {line_num}"
+                                        "empty feature column name at column {} on line {line_num}",
+                                        idx + 1
                                     ),
                                 });
-                            };
-                            selected_cols.push(col_idx);
-                        }
-                    } else {
-                        let avail = cols.len() - 1;
-                        if avail != model.input_dim {
-                            return Err(Error::FeatureDimMismatch(format!(
-                                "TSV header has {avail} feature column(s), but model expects inputDim={}",
-                                model.input_dim
-                            )));
-                        }
-                        for idx in 1..cols.len() {
-                            selected_cols.push(idx);
-                        }
-                    }
-                    *header_col_count = cols.len();
-                    *header_parsed = true;
-                    return Ok(());
-                }
-
-                // Skip empty lines after header.
-                if line.is_empty() {
-                    return Ok(());
-                }
-                let rec_idx = *sample_records;
-                if (*sample_records as usize) >= self.limits.max_records {
-                    return Err(Error::TooManyRecords(format!(
-                        "sample record count exceeds max_records ({})",
-                        self.limits.max_records
-                    )));
-                }
-                let cols: Vec<&str> = line.split('\t').collect();
-                if cols.len() != *header_col_count {
-                    return Err(Error::MalformedRow {
-                        line: line_num,
-                        record: rec_idx,
-                        message: format!(
-                            "TSV row at line {line_num} has {} column(s), expected {}",
-                            cols.len(),
-                            *header_col_count
-                        ),
-                    });
-                }
-                if cols[0].is_empty() {
-                    return Err(Error::MalformedRow {
-                        line: line_num,
-                        record: rec_idx,
-                        message: format!("empty sample_id at line {line_num}"),
-                    });
-                }
-                scratch.clear();
-                for &col_idx in selected_cols.iter() {
-                    let raw_v = parse_finite_f64(
-                        cols[col_idx],
-                        line_num,
-                        Some(rec_idx),
-                        &format!("column {}", col_idx + 1),
-                    )?;
-                    let encoded = match self.config.feature_encoding {
-                        FeatureEncoding::Raw => raw_v,
-                        FeatureEncoding::BipolarThreshold => {
-                            if raw_v >= self.config.bipolar_threshold {
-                                1.0
-                            } else {
-                                -1.0
+                            }
+                            if let Some(first_idx) = col_map.insert(col_name, idx) {
+                                return Err(Error::DuplicateFeatureColumn {
+                                    line: line_num,
+                                    message: format!(
+                                        "duplicate feature column at column {} (matches column {}) in TSV header at line {line_num}",
+                                        idx + 1,
+                                        first_idx + 1
+                                    ),
+                                });
                             }
                         }
-                    };
-                    scratch.push(encoded);
-                }
-                let covered_count = scratch.len();
-                let pred = predict_sample(
-                    model,
-                    &self.config,
-                    cols[0].to_string(),
-                    scratch,
-                    covered_count,
-                    rec_idx,
-                )?;
-                self.predictions.push(pred);
-                *sample_records += 1;
-                Ok(())
-            }
-            FeatureState::BedValues {
-                name_to_idx,
-                values,
-                seen,
-                covered,
-                bed_records,
-            } => {
-                if line.is_empty() || is_ucsc_bed_header(line) {
-                    return Ok(());
-                }
-                let rec_idx = *bed_records;
-                if (*bed_records as usize) >= self.limits.max_records {
-                    return Err(Error::TooManyRecords(format!(
-                        "BED record count exceeds max_records ({})",
-                        self.limits.max_records
-                    )));
-                }
-                let cols: Vec<&str> = line.split('\t').collect();
-                let min_cols = 3
-                    .max(self.config.feature_name_column)
-                    .max(self.config.value_column);
-                if cols.len() < min_cols {
-                    return Err(Error::MalformedBed {
-                        line: line_num,
-                        record: rec_idx,
-                        message: format!(
-                            "BED row at line {line_num} has {} column(s), need at least {min_cols}",
-                            cols.len()
-                        ),
-                    });
-                }
-                if !is_printable_non_ws_ascii(cols[0]) {
-                    return Err(Error::MalformedBed {
-                        line: line_num,
-                        record: rec_idx,
-                        message: format!("invalid BED chrom at line {line_num}"),
-                    });
-                }
-                let start = cols[1].parse::<u64>().map_err(|_| Error::MalformedBed {
-                    line: line_num,
-                    record: rec_idx,
-                    message: format!("invalid BED start at line {line_num}"),
-                })?;
-                let end = cols[2].parse::<u64>().map_err(|_| Error::MalformedBed {
-                    line: line_num,
-                    record: rec_idx,
-                    message: format!("invalid BED end at line {line_num}"),
-                })?;
-                if start >= end {
-                    return Err(Error::MalformedBed {
-                        line: line_num,
-                        record: rec_idx,
-                        message: format!(
-                            "invalid BED interval [{start}, {end}) (start >= end) at line {line_num}"
-                        ),
-                    });
-                }
 
-                let feat_name = cols[self.config.feature_name_column - 1];
-                let raw_val = cols[self.config.value_column - 1];
+                        selected_cols.clear();
+                        if let Some(ref req_names) = self.config.feature_names {
+                            for name in req_names {
+                                let Some(&col_idx) = col_map.get(name.as_str()) else {
+                                    return Err(Error::MissingFeature {
+                                        line: Some(line_num),
+                                        message: format!(
+                                            "required feature column `{name}` missing from TSV header at line {line_num}"
+                                        ),
+                                    });
+                                };
+                                selected_cols.push(col_idx);
+                            }
+                        } else {
+                            let avail = col_spans.len() - 1;
+                            if avail != model.input_dim {
+                                return Err(Error::FeatureDimMismatch(format!(
+                                    "TSV header has {avail} feature column(s), but model expects inputDim={}",
+                                    model.input_dim
+                                )));
+                            }
+                            for idx in 1..col_spans.len() {
+                                selected_cols.push(idx);
+                            }
+                        }
+                        *header_col_count = col_spans.len();
+                        *header_parsed = true;
+                        return Ok(());
+                    }
 
-                if let Some(&idx) = name_to_idx.get(feat_name) {
-                    if seen[idx]
-                        && self.config.duplicate_feature_policy == DuplicateFeaturePolicy::Reject
-                    {
-                        return Err(Error::DuplicateFeature {
+                    // Skip empty lines after header.
+                    if line.is_empty() {
+                        return Ok(());
+                    }
+                    let rec_idx = *sample_records;
+                    if (*sample_records as usize) >= self.limits.max_records {
+                        return Err(Error::TooManyRecords(format!(
+                            "sample record count exceeds max_records ({})",
+                            self.limits.max_records
+                        )));
+                    }
+                    split_tab_spans(line, col_spans);
+                    if col_spans.len() != *header_col_count {
+                        return Err(Error::MalformedRow {
                             line: line_num,
                             record: rec_idx,
                             message: format!(
-                                "duplicate feature `{feat_name}` at BED line {line_num}"
+                                "TSV row at line {line_num} has {} column(s), expected {}",
+                                col_spans.len(),
+                                *header_col_count
                             ),
                         });
                     }
-                    let (val, is_observed) = if raw_val == "." {
-                        match self.config.missing_feature_policy {
-                            MissingFeaturePolicy::Reject => {
-                                return Err(Error::MissingFeatureValue {
-                                    line: line_num,
-                                    record: rec_idx,
-                                    message: format!(
-                                        "missing value `.` for feature `{feat_name}` at BED line {line_num}"
-                                    ),
-                                });
-                            }
-                            MissingFeaturePolicy::Zero => (0.0, false),
-                        }
-                    } else {
-                        let parsed = parse_finite_f64(
-                            raw_val,
+                    let (s0, e0) = col_spans[0];
+                    if s0 == e0 {
+                        return Err(Error::MalformedRow {
+                            line: line_num,
+                            record: rec_idx,
+                            message: format!("empty sample_id at line {line_num}"),
+                        });
+                    }
+                    let sample_id = &line[s0..e0];
+                    scratch.clear();
+                    for &col_idx in selected_cols.iter() {
+                        let (cs, ce) = col_spans[col_idx];
+                        let raw_v = parse_finite_f64(
+                            &line[cs..ce],
                             line_num,
                             Some(rec_idx),
-                            &format!("feature `{feat_name}`"),
+                            &format!("column {}", col_idx + 1),
                         )?;
                         let encoded = match self.config.feature_encoding {
-                            FeatureEncoding::Raw => parsed,
+                            FeatureEncoding::Raw => raw_v,
                             FeatureEncoding::BipolarThreshold => {
-                                if parsed >= self.config.bipolar_threshold {
+                                if raw_v >= self.config.bipolar_threshold {
                                     1.0
                                 } else {
                                     -1.0
                                 }
                             }
                         };
-                        (encoded, true)
-                    };
-                    values[idx] = val;
-                    seen[idx] = true;
-                    covered[idx] = is_observed;
-                }
+                        scratch.push(encoded);
+                    }
+                    *sample_records += 1;
 
-                *bed_records += 1;
-                Ok(())
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let batch_parallel = threads > 1;
+                    #[cfg(target_arch = "wasm32")]
+                    let batch_parallel = false;
+
+                    if batch_parallel {
+                        pending_meta.push((sample_id.to_string(), rec_idx));
+                        pending_features.extend_from_slice(scratch);
+                        let batch_cap = (threads * 64).max(256);
+                        if pending_meta.len() >= batch_cap {
+                            should_flush_tsv = true;
+                        }
+                    } else {
+                        let covered_count = scratch.len();
+                        let pred = predict_sample(
+                            model,
+                            &self.config,
+                            sample_id.to_string(),
+                            scratch,
+                            covered_count,
+                            rec_idx,
+                            &mut self.forward_scratch,
+                            1,
+                        )?;
+                        self.predictions.push(pred);
+                    }
+                }
+                FeatureState::BedValues {
+                    name_to_idx,
+                    values,
+                    seen,
+                    covered,
+                    bed_records,
+                } => {
+                    if line.is_empty() || is_ucsc_bed_header(line) {
+                        return Ok(());
+                    }
+                    let rec_idx = *bed_records;
+                    if (*bed_records as usize) >= self.limits.max_records {
+                        return Err(Error::TooManyRecords(format!(
+                            "BED record count exceeds max_records ({})",
+                            self.limits.max_records
+                        )));
+                    }
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    let min_cols = 3
+                        .max(self.config.feature_name_column)
+                        .max(self.config.value_column);
+                    if cols.len() < min_cols {
+                        return Err(Error::MalformedBed {
+                            line: line_num,
+                            record: rec_idx,
+                            message: format!(
+                                "BED row at line {line_num} has {} column(s), need at least {min_cols}",
+                                cols.len()
+                            ),
+                        });
+                    }
+                    if !is_printable_non_ws_ascii(cols[0]) {
+                        return Err(Error::MalformedBed {
+                            line: line_num,
+                            record: rec_idx,
+                            message: format!("invalid BED chrom at line {line_num}"),
+                        });
+                    }
+                    let start = cols[1].parse::<u64>().map_err(|_| Error::MalformedBed {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!("invalid BED start at line {line_num}"),
+                    })?;
+                    let end = cols[2].parse::<u64>().map_err(|_| Error::MalformedBed {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!("invalid BED end at line {line_num}"),
+                    })?;
+                    if start >= end {
+                        return Err(Error::MalformedBed {
+                            line: line_num,
+                            record: rec_idx,
+                            message: format!(
+                                "invalid BED interval [{start}, {end}) (start >= end) at line {line_num}"
+                            ),
+                        });
+                    }
+
+                    let feat_name = cols[self.config.feature_name_column - 1];
+                    let raw_val = cols[self.config.value_column - 1];
+
+                    if let Some(&idx) = name_to_idx.get(feat_name) {
+                        if seen[idx]
+                            && self.config.duplicate_feature_policy
+                                == DuplicateFeaturePolicy::Reject
+                        {
+                            return Err(Error::DuplicateFeature {
+                                line: line_num,
+                                record: rec_idx,
+                                message: format!(
+                                    "duplicate feature `{feat_name}` at BED line {line_num}"
+                                ),
+                            });
+                        }
+                        let (val, is_observed) = if raw_val == "." {
+                            match self.config.missing_feature_policy {
+                                MissingFeaturePolicy::Reject => {
+                                    return Err(Error::MissingFeatureValue {
+                                        line: line_num,
+                                        record: rec_idx,
+                                        message: format!(
+                                            "missing value `.` for feature `{feat_name}` at BED line {line_num}"
+                                        ),
+                                    });
+                                }
+                                MissingFeaturePolicy::Zero => (0.0, false),
+                            }
+                        } else {
+                            let parsed = parse_finite_f64(
+                                raw_val,
+                                line_num,
+                                Some(rec_idx),
+                                &format!("feature `{feat_name}`"),
+                            )?;
+                            let encoded = match self.config.feature_encoding {
+                                FeatureEncoding::Raw => parsed,
+                                FeatureEncoding::BipolarThreshold => {
+                                    if parsed >= self.config.bipolar_threshold {
+                                        1.0
+                                    } else {
+                                        -1.0
+                                    }
+                                }
+                            };
+                            (encoded, true)
+                        };
+                        values[idx] = val;
+                        seen[idx] = true;
+                        covered[idx] = is_observed;
+                    }
+
+                    *bed_records += 1;
+                }
             }
         }
+
+        if should_flush_tsv {
+            self.flush_pending_tsv()?;
+        }
+        Ok(())
     }
 }
 
 /// Run deterministic frozen-model MLP inference reading `model_reader` and
 /// `features_reader` and writing canonical JSON predictions to `output`.
 pub fn infer<RM: Read, RF: Read, W: Write>(
+    model_reader: RM,
+    features_reader: RF,
+    output: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<InferenceReport, Error> {
+    infer_with_threads(model_reader, features_reader, output, config, limits, 1)
+}
+
+/// Run deterministic frozen-model MLP inference using `threads` (`>= 1`; always
+/// clamped to `1` on `wasm32`) worker threads on native multi-sample TSV batches
+/// and multi-submodel ensembles. Outputs and errors are bit-for-bit identical to
+/// single-threaded [`infer`].
+pub fn infer_with_threads<RM: Read, RF: Read, W: Write>(
     mut model_reader: RM,
     mut features_reader: RF,
     mut output: W,
     config: &Config,
     limits: &Limits,
+    threads: usize,
 ) -> Result<InferenceReport, Error> {
     config.validate()?;
-    let mut stream = MlpInferStream::new(config.clone(), *limits);
+    let mut stream = MlpInferStream::with_threads(config.clone(), *limits, threads)?;
     let mut buf = [0u8; 64 * 1024];
 
     loop {
@@ -4193,5 +4529,185 @@ mod tests {
                 "leaked sentinel in error: {err}"
             );
         }
+    }
+
+    #[test]
+    fn parallel_threads_and_f32_compact_weights_match_single_thread_bit_for_bit() {
+        // 1. Verify compact F32 linear weights produce bit-identical predictions to F64-promoted weights.
+        let w1_f32: Vec<f32> = (0..64)
+            .map(|i| ((i as f32) * 0.137 - 4.25).sin() * 0.5)
+            .collect();
+        let b1_f32: Vec<f32> = (0..8).map(|i| (i as f32) * 0.05 - 0.15).collect();
+        let bn_m_f32: Vec<f32> = (0..8).map(|i| (i as f32) * 0.02).collect();
+        let bn_v_f32: Vec<f32> = (0..8).map(|i| 0.5 + (i as f32) * 0.1).collect();
+        let w2_f32: Vec<f32> = (0..24)
+            .map(|i| ((i as f32) * 0.271 - 2.0).cos() * 0.4)
+            .collect();
+        let b2_f32: Vec<f32> = vec![0.1, -0.2, 0.05];
+
+        let model_f32 = build_safetensors_f32(&[
+            ("fc1.weight", &[8, 8], &w1_f32),
+            ("fc1.bias", &[8], &b1_f32),
+            ("bn1.mean", &[8], &bn_m_f32),
+            ("bn1.var", &[8], &bn_v_f32),
+            ("fc2.weight", &[3, 8], &w2_f32),
+            ("fc2.bias", &[3], &b2_f32),
+        ]);
+        let w1_f64: Vec<f64> = w1_f32.iter().map(|&v| f64::from(v)).collect();
+        let b1_f64: Vec<f64> = b1_f32.iter().map(|&v| f64::from(v)).collect();
+        let bn_m_f64: Vec<f64> = bn_m_f32.iter().map(|&v| f64::from(v)).collect();
+        let bn_v_f64: Vec<f64> = bn_v_f32.iter().map(|&v| f64::from(v)).collect();
+        let w2_f64: Vec<f64> = w2_f32.iter().map(|&v| f64::from(v)).collect();
+        let b2_f64: Vec<f64> = b2_f32.iter().map(|&v| f64::from(v)).collect();
+        let model_f64 = build_safetensors_f64(&[
+            ("fc1.weight", &[8, 8], &w1_f64),
+            ("fc1.bias", &[8], &b1_f64),
+            ("bn1.mean", &[8], &bn_m_f64),
+            ("bn1.var", &[8], &bn_v_f64),
+            ("fc2.weight", &[3, 8], &w2_f64),
+            ("fc2.bias", &[3], &b2_f64),
+        ]);
+
+        let cfg = parse_config(
+            br#"{
+                "format": "tsv",
+                "layers": [
+                    {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"},
+                    {"type": "batch_norm", "runningMean": "bn1.mean", "runningVar": "bn1.var", "eps": 1e-5},
+                    {"type": "activation", "fn": "gelu"},
+                    {"type": "linear", "weight": "fc2.weight", "bias": "fc2.bias"}
+                ],
+                "outputActivation": "softmax",
+                "classLabels": ["c0", "c1", "c2"]
+            }"#,
+        )
+        .unwrap();
+
+        let mut tsv = String::from("sample_id\tf0\tf1\tf2\tf3\tf4\tf5\tf6\tf7\n");
+        for s in 0..600usize {
+            tsv.push_str(&format!("s{s}"));
+            for f in 0..8usize {
+                let val = ((s * 7 + f * 13) % 97) as f64 / 31.0 - 1.5;
+                tsv.push_str(&format!("\t{val:.6}"));
+            }
+            tsv.push('\n');
+        }
+
+        let mut out_1t = Vec::new();
+        let rep_1t = infer_with_threads(
+            model_f32.as_slice(),
+            tsv.as_bytes(),
+            &mut out_1t,
+            &cfg,
+            &Limits::default(),
+            1,
+        )
+        .unwrap();
+        let mut out_f64 = Vec::new();
+        let rep_f64 = infer_with_threads(
+            model_f64.as_slice(),
+            tsv.as_bytes(),
+            &mut out_f64,
+            &cfg,
+            &Limits::default(),
+            1,
+        )
+        .unwrap();
+        assert_eq!(rep_1t.predictions, rep_f64.predictions);
+
+        for threads in [2usize, 4usize] {
+            let mut out_mt = Vec::new();
+            let rep_mt = infer_with_threads(
+                model_f32.as_slice(),
+                tsv.as_bytes(),
+                &mut out_mt,
+                &cfg,
+                &Limits::default(),
+                threads,
+            )
+            .unwrap();
+            assert_eq!(out_1t, out_mt, "threads={threads} diverged from 1T");
+            assert_eq!(rep_1t, rep_mt);
+        }
+
+        // 2. Verify multi-submodel ensemble parity across 1T vs 4T on bed_values.
+        let ens_model = build_safetensors_f32(&[
+            ("m0.w", &[2, 3], &[0.5, -0.3, 0.8, -0.2, 0.7, 0.1]),
+            ("m1.w", &[2, 3], &[0.2, 0.6, -0.4, 0.9, -0.5, 0.3]),
+            ("m2.w", &[2, 3], &[-0.1, 0.4, 0.7, 0.3, 0.2, -0.6]),
+            ("m3.w", &[2, 3], &[0.8, -0.1, 0.2, -0.4, 0.5, 0.9]),
+        ]);
+        let ens_cfg = parse_config(
+            br#"{
+                "format": "bed_values",
+                "featureNames": ["p0", "p1", "p2"],
+                "ensembleModels": [
+                    [{"type": "linear", "weight": "m0.w"}],
+                    [{"type": "linear", "weight": "m1.w"}],
+                    [{"type": "linear", "weight": "m2.w"}],
+                    [{"type": "linear", "weight": "m3.w"}]
+                ],
+                "ensembleAggregation": "mean_probabilities",
+                "outputActivation": "softmax",
+                "temperature": 1.5
+            }"#,
+        )
+        .unwrap();
+        let bed = b"chr1\t0\t10\tp0\t0.25\nchr1\t20\t30\tp1\t0.75\nchr1\t40\t50\tp2\t0.50\n";
+        let mut ens_1t = Vec::new();
+        let mut ens_4t = Vec::new();
+        infer_with_threads(
+            ens_model.as_slice(),
+            bed.as_slice(),
+            &mut ens_1t,
+            &ens_cfg,
+            &Limits::default(),
+            1,
+        )
+        .unwrap();
+        infer_with_threads(
+            ens_model.as_slice(),
+            bed.as_slice(),
+            &mut ens_4t,
+            &ens_cfg,
+            &Limits::default(),
+            4,
+        )
+        .unwrap();
+        assert_eq!(ens_1t, ens_4t);
+
+        // 3. Verify deterministic earliest-record error reporting across threads.
+        let overflow_model = build_safetensors_f64(&[("w", &[1, 1], &[1e308])]);
+        let overflow_cfg = parse_config(
+            br#"{"format":"tsv","layers":[{"type":"linear","weight":"w"}],"outputActivation":"none"}"#,
+        )
+        .unwrap();
+        let mut bad_tsv = String::from("sample_id\tx\n");
+        for i in 0..300usize {
+            let v = if i == 3 || i == 250 { "1e10" } else { "1.0" };
+            bad_tsv.push_str(&format!("s{i}\t{v}\n"));
+        }
+        let mut scratch_out = Vec::new();
+        let err_1t = infer_with_threads(
+            overflow_model.as_slice(),
+            bad_tsv.as_bytes(),
+            &mut scratch_out,
+            &overflow_cfg,
+            &Limits::default(),
+            1,
+        )
+        .unwrap_err();
+        let err_4t = infer_with_threads(
+            overflow_model.as_slice(),
+            bad_tsv.as_bytes(),
+            &mut scratch_out,
+            &overflow_cfg,
+            &Limits::default(),
+            4,
+        )
+        .unwrap_err();
+        assert_eq!(err_1t.record(), Some(3));
+        assert_eq!(err_4t.record(), Some(3));
+        assert_eq!(err_1t.to_string(), err_4t.to_string());
     }
 }
