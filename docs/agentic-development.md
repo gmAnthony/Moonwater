@@ -1,7 +1,7 @@
 # Project Moonwater
 ## Agentic Development Guide
 
-Version 0.2 | 7 December 2026 | Companion to [Constitution 0.4](../CONSTITUTION.md)
+Version 0.3 | 26 December 2026 | Companion to [CONSTITUTION.md](../CONSTITUTION.md)
 
 This guide defines the operating model for AI-assisted development in Project
 Moonwater. [Anthony Miller](https://github.com/gmAnthony) is the initial human decision owner. Read
@@ -27,6 +27,7 @@ rather than code volume, number of agents, or number of completed tickets.
 | Implement inside an approved contract and zero/approved dependency set | Agent |
 | Add tests that strengthen checks without changing protected expectations | Agent |
 | Refactor internal code while preserving approved behavior | Agent, with normal review and checks |
+| Add a new public component (microtool, shared crate, or curated recipe) | Human approval + ADR or rationale doc in `docs/decisions/` |
 | Resolve conflicting scientific references or ambiguous semantics | Human scientific review required |
 | Set or change numerical tolerances, reference versions, goldens, or accepted divergences | Human approval required |
 | Add dependencies, unsafe boundaries, or supported scientific variants | Human approval required |
@@ -34,10 +35,13 @@ rather than code volume, number of agents, or number of completed tickets.
 | Merge a PR | Human by default; bounded automation may be authorized later |
 | Publish packages, tags, or releases | Human approval required |
 
-Document approval once in `docs/decisions/` and reuse it within its scope. Do
-not repeatedly ask about routine implementation choices. If a decision blocks
-one task, preserve its evidence and continue unrelated approved work. Never
-infer approval from silence or elapsed time.
+Document approval once in `docs/decisions/` and reuse it within its scope. When
+adding a new public component to the library, record its problem statement,
+thought process, scope, trade-offs, and justification in an ADR (or equivalent
+rationale document) under `docs/decisions/` rather than amending
+`CONSTITUTION.md`. Do not repeatedly ask about routine implementation choices.
+If a decision blocks one task, preserve its evidence and continue unrelated
+approved work. Never infer approval from silence or elapsed time.
 
 ## 3. Roles and independence
 
