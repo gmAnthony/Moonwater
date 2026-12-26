@@ -1,29 +1,20 @@
 # Project Moonwater Constitution
 
-Version 0.8 | 20 December 2026 | Founding maintainer: [Anthony Miller](https://github.com/gmAnthony)
+Version 0.9 | 26 December 2026 | Founding maintainer: [Anthony Miller](https://github.com/gmAnthony)
 
-This edition amends Moonwater Constitution 0.7 (20 December 2026). It is a
-governing design policy, not a claim of biological or clinical validation.
-Project Moonwater ships zero-dependency shared format crates (`seqio`, `bedio`,
-`vcfio`, `gffio`), optional pure-Rust BAM (`bamio`) and BCF2 (`bcfio`) crates
-(reusing the ADR-0004 `flate2` boundary), 42 microtools across nine domains and
-16 curated recipes — all **42/42 microtools and 16/16 recipes frozen at `1.0.0`
-`released`** (`0` `experimental`) under ADR-0015, ADR-0023, and ADR-0024 —
-placement-aware wave streaming and deterministic multi-threading, 32 streaming
-zero-host-import WebAssembly modules (`moonwater-stream-v1`) plus compiled
-browser WASM (`moonwater-stream-v1` + `moonwater-abi-v2`), self-certifying NIST
-FIPS 180-4 SHA-256 provenance receipts, 40 Lean 4 specification proofs, Article
-13 Phase D local recipe compilation (`moonwater compile-recipe`, ADR-0022), a
-zero-network offline MCP stdio server (`moonwater mcp`, ADR-0022) with client
-templates (`examples/mcp/`), a zero-third-party composite GitHub Action
-(`action.yml`, ADR-0024), a typed Python SDK (`moonwater` on PyPI,
-`Development Status :: 5 - Production/Stable`), an embeddable JS/TS SDK
-(`@moonwater/wasm` on npm), 4-target prebuilt native CLI archives, signed OCI
-images, and LMIC air-gapped offline bundles on GitHub Releases, and the local
-WebAssembly catalog ([moonwater.dev](https://www.moonwater.dev)). Every shipped
-tool and recipe retains `scientificValidation: "not-provided"`. This Markdown
-file in the public repository ([github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater))
-is the authoritative editable source.
+This edition amends Moonwater Constitution 0.8 (20 December 2026). It is a
+governing design policy, not a claim of biological or clinical validation. Every
+shipped tool and recipe retains an explicit validation status (currently
+`scientificValidation: "not-provided"` unless independently validated and
+documented under Article 2). Live catalog inventories, component and recipe
+versions, architecture decisions, verification reports, and benchmark results
+live in the repository ([`README.md`](README.md), [`CHANGELOG.md`](CHANGELOG.md),
+[`docs/roadmap.md`](docs/roadmap.md), [`docs/decisions/`](docs/decisions/), and
+[`benchmarks/results/`](benchmarks/results/)) and the sealed companion catalog
+([moonwater.dev](https://www.moonwater.dev)), rather than in this document. This
+Markdown file in the public repository
+([github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)) is
+the authoritative editable source.
 
 ## Purpose
 
@@ -460,6 +451,13 @@ Until roles are assigned, [Anthony](https://github.com/gmAnthony) coordinates th
 implementation work inside an approved contract does not require repeated
 permission.
 
+Adding a new public component to the library (microtool, shared crate, or
+curated recipe) is recorded in an architecture decision record (ADR) or
+equivalent rationale document under `docs/decisions/` describing the problem
+statement, thought process, scope, trade-offs, reference or contract basis, and
+justification for inclusion. Routine component additions, releases, and
+inventory updates do not require amending this constitution.
+
 ## Article 13. Compiled recipes and the evidence catalog
 
 The catalog presents microtools and curated recipes as reusable, inspectable
@@ -536,55 +534,55 @@ from shipped scientific-core dependencies, with the review rules of Article 10.
 Optional private extensions or restricted assets keep explicit distribution
 rights without undermining the inspectability of public core microtools.
 
-## Adoption notes and first milestones
+## Adoption notes
 
-This constitution supersedes conflicting rules in earlier editions. The
-historical Initial release inventory remains a candidate backlog, not a
-commitment to 21 tools, five foundations, four adapters, custom DEFLATE, or a
-custom ONNX engine.
+This constitution supersedes conflicting rules in earlier editions. Historical
+release inventories remain background context, not permanent commitments to
+specific tool counts, formats, or internal implementations.
 
-Current sequence:
+Strategic sequence:
 
-1. **Core microtools, shared plumbing, local recipe compilation & public distribution (in place)**: public
-   Cargo workspace ([github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater))
-   with zero-dependency format crates (`seqio`, `bedio`, `vcfio`, `gffio`),
-   optional pure-Rust `bamio` and `bcfio` (reusing ADR-0004 `flate2`), 42
-   microtools across nine domains and 16 curated recipes — all **42/42 microtools
-   and 16/16 recipes frozen at `1.0.0` `released`** (`0` `experimental`) under
-   ADR-0015, ADR-0023, and ADR-0024 — placement-aware wave streaming and
-   deterministic `--threads`, 32 streaming zero-host-import WebAssembly modules
-   (`moonwater-stream-v1`) plus compiled browser WASM (`moonwater-stream-v1` +
-   `moonwater-abi-v2`), NIST FIPS 180-4 SHA-256 provenance receipts, 40 Lean 4
-   specification proofs, Article 13 Phase D local recipe compilation
-   (`moonwater compile-recipe`, ADR-0022), zero-network offline MCP stdio server
-   (`moonwater mcp`, ADR-0022) with client templates (`examples/mcp/`),
-   zero-third-party composite GitHub Action (`action.yml`, ADR-0024), typed
-   Python (`moonwater` on PyPI, `Development Status :: 5 - Production/Stable`) and
-   JS/TS (`@moonwater/wasm` on npm) SDKs, 4-target prebuilt CLI + signed OCI
-   containers + LMIC offline bundles on GitHub Releases, and the companion WASM
+1. **Core microtools, shared plumbing, local recipe compilation & public distribution**:
+   maintain zero-dependency scientific-core crates, explicit adapters,
+   inspectable microtools and curated recipes, streaming and compiled
+   WebAssembly targets, self-certifying provenance receipts, offline interfaces
+   (CLI, SDKs, MCP, CI actions, and air-gapped bundles), and the companion
    catalog ([moonwater.dev](https://www.moonwater.dev)).
-2. **Verification depth & workflow ecosystem integration (active)**:
-   differential characterization and randomized fuzzing against established
-   community tools (`seqkit`, `bedtools`, `bcftools`, `samtools`, `tabix`,
-   `bgzip`), reproducible Lab IQ/OQ reports
-   (`validation/tier2b/run_conformance.py --report-md`), signed multi-arch OCI
-   containers and Nextflow/Snakemake/WDL Pre-Flight QC subworkflows
-   (`examples/workflows/`), composite GitHub Action (`action.yml`), and
-   `v1.7.0` cohort/compiled-recipe benchmarks
-   (`benchmarks/results/v1.7.0-cohort-and-compiled-quick.md`).
+2. **Verification depth & workflow ecosystem integration**: expand differential
+   characterization, fuzzing, formal specifications, reproducible Lab IQ/OQ
+   conformance reports, reproducible large-scale benchmarks against established
+   community tools, and thin integrations for workflow engines.
 3. **Composable substrate for larger tools**: supply auditable microtools,
    explicit contracts, and verification primitives that domain experts,
    clinical labs, LMIC researchers, and AI agents can compose into larger tools
    and workflows—integrating with or contributing upstream to established
    domain engines rather than creating unvalidated lookalike forks.
 
-The companion [Roadmap](docs/roadmap.md) records current priorities and scope
-boundaries, the [Agentic Development Guide](docs/agentic-development.md) turns
-this policy into task and review procedures, and the
+Current inventories, release versions, priorities, and recorded decisions live
+in [`README.md`](README.md), [`CHANGELOG.md`](CHANGELOG.md), the
+[Roadmap](docs/roadmap.md), and [`docs/decisions/`](docs/decisions/); the
+[Agentic Development Guide](docs/agentic-development.md) turns this policy into
+task and review procedures, and the
 [Catalog Specification](docs/catalog-specification.md) defines the companion
 catalog website.
 
 ## Amendment summary
+
+### Version 0.9 (26 December 2026)
+
+- Removes volatile catalog counts (microtools, recipes, streaming WASM modules,
+  proof counts), release version numbers, and specific ADR/benchmark file
+  enumerations from the preamble and adoption notes so this constitution stays
+  durable and changes only when governing policy changes. Delegates live
+  inventories and status snapshots to `README.md`, `CHANGELOG.md`,
+  `docs/roadmap.md`, `docs/decisions/`, `benchmarks/results/`, and the sealed
+  catalog.
+- Adds to Article 12 that adding any new public component to the library
+  (microtool, shared crate, or curated recipe) is documented in an ADR or
+  equivalent rationale document under `docs/decisions/` explaining the thought
+  process, scope, trade-offs, and justification—without requiring an amendment
+  to this constitution.
+- Leaves Articles 1–11 and 13 unchanged.
 
 ### Version 0.8 (20 December 2026)
 
