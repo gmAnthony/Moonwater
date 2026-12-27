@@ -7,70 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-26
+
+Consolidated **`v1.7.0`** release (**ADR-0024** – **ADR-0030**), shipping **44
+microtools across 9 domains** (**42 `released` frozen at `1.0.0`** under
+ADR-0015, ADR-0023, and ADR-0024 Gate 6 sign-off + **2 `experimental` at
+`0.1.0`** under ADR-0026: `moonwater.bam-cat` and `moonwater.bam-index`) and
+**17 curated recipes** (**16 `released` at `1.0.0`** +
+`bam-cat-and-index@0.1.0`), with **34 zero-host-import streaming WebAssembly
+modules** (`moonwater-stream-v1` + variadic `moonwater-stream-v2`). Adds
+default-on Phase E recipe fusion (`moonwater compile-recipe`), compiled browser
+WASM (`moonwater-stream-v1` + `abi-v2`), crash-resumable opt-in OPFS `StageCut`
++ disk-sink Recipe Runner with route code-splitting, an embedded `2,889 B`
+zero-import WASM SHA-256 helper (`crates/sha256-wasm`), the evidence-bound home
+page & design system (`docs/design-system.md`), Goal 1 `>= 100 MiB`
+reference-paired benchmarks (`benchmarks/results/v1.7.0-large.md`), the
+zero-third-party composite GitHub Action (`action.yml`), offline MCP client
+templates (`examples/mcp/`), the pure-Python BYOW MLP `.safetensors` exporter
+(`examples/byow-mlp-export/`), Constitution `v0.9`, and byte-identical native
+and WASM hot-path speedups across text parsers, BCF codecs, `bed-map`, and
+`mlp-infer`. Retains **40 Lean 4 theorems** (zero `sorry`), **0 new external
+dependencies**, **0 third-party GitHub Actions in `action.yml`**,
+`#![forbid(unsafe_code)]`, **0 browser WASM host imports**, **0 network
+capability**, and `scientificValidation: "not-provided"` everywhere.
+
 ### Added
-- **Architecture Decision Records (`ADR-0025` – `ADR-0030`):**
+- **Architecture Decision Records (`ADR-0024` – `ADR-0030`, published on `/about/decisions`):**
+  - `docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md` (**Accepted**): full-catalog `1.0.0` freeze across the 42 baseline microtools and 16 curated recipes, compiled browser WASM, OPFS `StageCut` + disk-sink Recipe Runner, composite GitHub Action, and offline MCP templates.
   - `docs/decisions/0025-phase-e-bioinformatics-fusion-compiler.md` (**Accepted**): default-on Phase E.1–E.4 fusion in `moonwater compile-recipe` (`BamFanout`, `SeqFilterFanout`, `VcfPipeline`) across native, `wasm32-wasip1`, and browser streaming `CompiledRecipeStream` (`--no-fuse` opt-out), beating `samtools`+`bedtools`+`bcftools` by `2.45×–14.89×` on `>= 100 MB` workloads (`benchmarks/results/v1.7.0-phase-e-large-fusion.md`).
   - `docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md` (**Accepted**): additive variadic streaming ABI (`moonwater-stream-v2`), named binary recipe outputs, zero-recompression `moonwater.bam-cat@0.1.0`, single-pass streaming `.bai`/`.csi` indexer `moonwater.bam-index@0.1.0`, and `recipes/bam-cat-and-index.json` (bringing catalog totals to **44 microtools** — 42 `released` at `1.0.0`, 2 `experimental` at `0.1.0` — and **17 recipes**, with **34 streaming WASM modules**).
   - `docs/decisions/0027-lazy-bam-record-view-spike.md` (**Accepted**): empirical `#135` decision dropping Tier 2 deferred BAM verification and retaining Tier 1 synchronous zero-copy `BamRecordView` as an optional follow-up.
   - `docs/decisions/0028-host-profiling-and-non-core-dependencies.md` (**Accepted**): pre-approved host profiling & reference oracle tools (`perf`, `valgrind`, `samtools`, `bcftools`, `bedtools`, `seqkit`, `bgzip`, etc.) while keeping shipped scientific-core crates strictly zero-dependency.
   - `docs/decisions/0029-bgzf-default-compression-level-policy.md` (**Accepted — Issue #139 Option 1**): keeps `1.0.0` default BGZF `compressionLevel = 6` frozen (zero SemVer or receipt churn), documents opt-in `--compression-level 1` for BAM (`~3×` faster 1T, `+2.4–2.6%` size) and `--compression-level 3` for BCF (`~1.6×` faster 1T, `+5.1%` size), and directs ongoing speedups to strictly byte-identical non-DEFLATE hot paths.
   - `docs/decisions/0030-standalone-wasm-sha256-helper.md` (**Accepted — Issue #141 Option B**): new zero-dependency, zero-host-import `crates/sha256-wasm` (`2,889 B` raw `.wasm`, `<= 4 KiB` browser sync-compile limit) embedded directly inside `@moonwater/wasm` (`packages/moonwater-wasm/src/sha256Wasm.ts`, re-exported by `web/src/workbench/sha256.ts`), accelerating `IncrementalSha256` (`121 MiB/s`, `1.63×–2.08×` faster than pure TS) with automatic pure-TS fallback and zero ABI or catalog churn.
-- **Evidence-bound home page & design system:** added `/` home page (`web/src/pages/HomePage.tsx`), documented `docs/design-system.md`, and aligned all catalog/recipe/about pages to the shared design system.
-- **Goal 1 large-scale benchmark infrastructure (`#134`, `#135`, `#137`, `#139`):** added `--preset large` (`>= 100 MiB` BAM, VCF, BCF, FASTQ, FASTQ.gz, and sorted BED4 corpora vs live `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `seqkit v2.3.0`, `bgzip 1.19`, `gzip 1.12`), BYO multi-GB benchmarker (`benchmarks/run_byo_large_bench.py`), BGZF level `0..=6` sweep (`benchmarks/run_bgzf_level_sweep.py`), and per-stage 1T profiler reports under `benchmarks/results/`.
+- **Compiled browser WASM (`moonwater-stream-v1` + `abi-v2`):** compiled recipes support streaming zero-host-import browser WASM emission targeting `moonwater-stream-v1` + `moonwater-abi-v2` alongside native and WASI targets.
+- **OPFS `StageCut` & disk-sink Recipe Runner + evidence-bound home page & design system:** browser Recipe Runner integrates opt-in, crash-resumable OPFS `StageCut` checkpoints and streaming output-to-disk sinks alongside route-level code-splitting, the `/` home page (`web/src/pages/HomePage.tsx`), and the shared design system (`docs/design-system.md`).
+- **Composite GitHub Action (`action.yml`) & offline MCP quickstart templates (`examples/mcp/`):**
+  - Root **`action.yml`** (`uses: gmAnthony/Moonwater@v1.7.0`, `runs.using: "composite"`, **zero third-party GitHub Actions**) wrapping `scripts/packaging/install.{sh,ps1}` with fail-closed `SHA256SUMS.txt` verification and optional `doctor`, `check-recipe`, `verify-receipt`, and `run` steps (outputs: `version`, `binary-path`, `doctor-json`), validated by `scripts/ci/test-action.py`.
+  - Offline, read-only-by-default MCP templates under **`examples/mcp/`** (`claude_desktop_config.json`, `cursor_mcp.json`, `vscode_mcp.json`, `gemini_settings.json`, `README.md`) defaulting to `--root` + `--read-only` + `--max-inline-bytes 262144`, paired with pure-stdlib live stdio validator **`examples/mcp/test_mcp_configs.py`** (both self-tests wired into `.github/workflows/ci.yml`).
 - **BYOW MLP exporter & parity verifier (`examples/byow-mlp-export/`):** zero-dependency pure-Python HuggingFace `.safetensors` + `schema.moonwater.mlp-infer.v1` exporter for PyTorch `nn.Sequential` and scikit-learn `Pipeline([StandardScaler, MLPClassifier])` (mapping `StandardScaler` onto a leading `batch_norm` layer) with live CLI numerical parity verification (`test_export_mlp.py`).
+- **Cohort, compiled-recipe, and Goal 1 `>= 100 MiB` benchmark infrastructure (`#134`, `#135`, `#137`, `#139`):** recorded `quick`, `standard`, and `--preset large` (`>= 100 MiB` BAM, VCF, BCF, FASTQ, FASTQ.gz, and sorted BED4 corpora vs live `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `seqkit v2.3.0`, `bgzip 1.19`, `gzip 1.12`) reports under `benchmarks/results/`, BYO multi-GB benchmarker (`benchmarks/run_byo_large_bench.py`), and BGZF level `0..=6` sweep (`benchmarks/run_bgzf_level_sweep.py`).
 
 ### Changed
+- **Final baseline `0.1.0 → 1.0.0` contract graduation (ADR-0024, explicit Gate 6 maintainer sign-off):**
+  - Promoted **`moonwater.mlp-infer`** (plus `crates/mlp-infer-wasm` and manifest) and both Nanopore recipes (**`nanopore-intraoperative-methylation-step`**, **`nanopore-methylation-to-mlp-infer`**) from `0.1.0` (`experimental`) to **`1.0.0` (`maturity: "released"`)** — freezing all 42 baseline microtools and 16 curated recipes at `1.0.0` before ADR-0026 added the 2 `0.1.0` ONT BAM tools and 1 recipe. Zero clinical model weights shipped; `scientificValidation` remains `"not-provided"`.
 - **Constitution `v0.9` & Agentic Development Guide `v0.3`:** removed volatile catalog counts and release numbers from `CONSTITUTION.md` so it changes only when governing policy changes, and codified in Article 12 that every new public component carries an ADR or rationale document under `docs/decisions/`.
+- **Adaptive `--threads <N|auto>` default on native CLIs (ADR-0006 Amendment, 2026-12-20):** `moonwater` (`run`, shortcuts, `run-recipe`, `verify-receipt`, `slice`), compiled native recipe CLIs, all 20 thread-capable standalone CLIs (including `moonwater.mlp-infer`), and the Python SDK (`ExecLimits.threads: int | Literal["auto"] | None`) accept `auto` and default to `auto` on native (128 KiB small-file bypass; `1` on `wasm32`; Rust library `Limits::default().threads == 1` unchanged).
 - **Byte-identical parser, codec, interval, inference, and WASM speedups (0 new external crates, `#![forbid(unsafe_code)]` scientific core):**
+  - Switched native and WASM release builds (`scripts/ci/rust.sh`, `compile-recipe`, oracle scripts) to `opt-level = 3` (`1.18×–1.79×` faster WASM, smaller total raw `.wasm` footprint) and removed redundant StageCut JS SHA-256 passes.
+  - Reused `flate2::{Compress, Decompress}` states across BGZF blocks in `bamio`, `bgzf-compress`, and `bcfio`; eliminated per-record allocations via `BcfCodecScratch`, `encode_record_into`, and stack-array VCF column splitting; added bounded parallel record loops for `vcf-to-bcf`, `bcf-to-vcf`, and `bam-redact` with `1T == NT == auto` bit-for-bit identity and earliest-error precedence.
   - Safe SWAR/SIMD-friendly newline & delimiter scanning + zero-copy FASTQ/chunk-parallel stats across `vcfio`, `seqio`, `seq-stats`, `seq-qual`, `seq-filter`, `bedio`, and `gffio` (`2.8×–5.0×` native FASTQ speedup; `2.5×` WASM).
-  - Byte-identical `bcfio` / `bcf-to-vcf` decoding & formatting optimization (256-entry direct-mapped `f32` cache, 2-digit integer formatter, diploid `INT8` GT fast path, single-pass `FORMAT` header emission, zero-memset `BcfReader` fast path, and 256 KiB batched byte output): `1.58×` faster at 1T (now beating `bcftools view -O v` at both 1T and 4T) with bit-for-bit identical output.
+  - Byte-identical `bcfio` / `bcf-to-vcf` decoding & formatting optimization (256-entry direct-mapped `f32` cache, 2-digit integer formatter, diploid `INT8` GT fast path, single-pass `FORMAT` header emission, zero-memset `BcfReader` fast path, and 256 KiB batched byte output): `1.58×` faster at 1T (beating `bcftools view -O v` at both 1T and 4T) with bit-for-bit identical output.
   - Byte-identical `vcf-to-bcf` 1T codec optimization (`2.44×` faster non-DEFLATE work, `-32.1%` 1T core time).
   - Byte-identical `bed-map` target-indexed native streaming engine + single-pass `ExactDecimal` fast path + cached chrom-ID lookup: cut `102 MiB` (4.2M-interval BED4) peak RSS from `257.8 MiB` to `10.2 MiB` (`25×` lower) and latency from `1,257 ms` to `790 ms` (`1.41×` faster than `bedtools map`, flipping all 5 large-scale BED tools to wins over `bedtools v2.31.1`) while shrinking `moonwater_bed_map_wasm.wasm` by `16.7 KiB`.
   - Byte-identical `mlp-infer` compact `F32` linear weight storage (`2×` lower weight RAM in native & WASM while accumulating strictly in left-to-right `f64`), precomputed `BatchNorm` denominators, per-sample `ForwardScratch` + zero-copy line scanning, and additive deterministic `--threads <N|auto>` across native multi-sample TSV batches and multi-submodel ensembles (`196.3 ms` → `155.3 ms` at 4T on 5k-sample TSV, bit-identical output).
-  - Switched catalog & compiled WASM builds from `opt-level = "z"` to `opt-level = 3` (`1.18×–1.79×` faster, smaller total raw `.wasm` footprint) and removed redundant StageCut JS SHA-256 passes.
 - **Roadmap restructured as goals; work tracked in GitHub Issues:** `docs/roadmap.md` and `/about/roadmap` (`web/src/pages/roadmapTracks.ts`) track the North Star, scope tiers, anti-drift gates, evidence ladder, non-goals, and Goals 1–3 mapped to GitHub Milestones 1–3.
+- **Distribution & documentation bump (`1.7.0`):** bumped `crates/cli/Cargo.toml`, `python/pyproject.toml`, `python/moonwater/__init__.py`, `packages/moonwater-wasm/package.json`, `action.yml`, `scripts/seal-catalog.mjs`, `examples/workflows/**`, package READMEs, `README.md`, `skills/moonwater/SKILL.md`, `docs/roadmap.md`, `docs/for-agents.md`, `docs/distribution.md`, and `docs/ecosystem-comparison.md`. Audited `.github/workflows/{release,publish-python,publish-npm,publish-oci}.yml` (all dynamically resolve versions with zero stale pins).
 
 ### Fixed
-- Stream `--decompress gzip` in `O(1)` RAM in `moonwater` CLI and fix BGZF `BC` subfield struct packing in `benchmarks/run_v170_cohort_bench.py`.
-
-## [1.7.0] — 2026-12-20
-
-Full-catalog **`1.0.0` freeze** release (**ADR-0024**), bringing Project
-Moonwater to **42 / 42 microtools and 16 / 16 curated recipes frozen at `1.0.0`
-(`maturity: "released"`, `0` `experimental`)** under explicit human maintainer
-Gate 6 sign-off (Constitution Article 12, conditional on the soak suite passing
-Gates 1–5 with zero defects). Ships compiled browser WASM targeting
-`moonwater-stream-v1` + `abi-v2`, crash-resumable opt-in OPFS `StageCut` +
-disk-sink Recipe Runner with route code-splitting, the `bcfio` `is_limit()` I/O
-exit-code fix, `/about/roadmap` refresh, `v1.7.0` cohort/compiled-recipe quick
-benchmarks, the zero-third-party composite GitHub Action (`action.yml`), and
-copy-pasteable offline MCP client templates (`examples/mcp/`). Retains **40 Lean
-4 theorems** (zero `sorry`), **0 new external dependencies**, **0 third-party
-GitHub Actions in `action.yml`**, `#![forbid(unsafe_code)]`, **0 browser WASM
-host imports**, **0 network capability**, and `scientificValidation:
-"not-provided"` everywhere.
-
-### Added
-- **Architecture Decision Record:** `docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md` (published on `/about/decisions`).
-- **Track 1 — Compiled browser WASM (`moonwater-stream-v1` + `abi-v2`):** compiled recipes support streaming zero-host-import browser WASM emission targeting `moonwater-stream-v1` + `moonwater-abi-v2` alongside native and WASI targets.
-- **Track 2 — OPFS `StageCut` & disk-sink Recipe Runner + route code-splitting:** browser Recipe Runner integrates opt-in, crash-resumable OPFS `StageCut` checkpoints and streaming output-to-disk sinks alongside route-level code-splitting in `moonwater.dev`.
-- **Track 3 — `v1.7.0` cohort & compiled-recipe benchmarks:** recorded `quick` and `standard` benchmark artifacts (`--threads 1` and `--threads auto` vs live `samtools`/`bcftools`) in `benchmarks/results/v1.7.0-cohort-and-compiled-{quick,standard}.md` (see files and PR evidence report for exact measured values).
-- **Track 5 — Composite GitHub Action (`action.yml`) & offline MCP quickstart templates (`examples/mcp/`):**
-  - Root **`action.yml`** (`uses: gmAnthony/Moonwater@v1.7.0`, `runs.using: "composite"`, **zero third-party GitHub Actions**) wrapping `scripts/packaging/install.{sh,ps1}` with fail-closed `SHA256SUMS.txt` verification and optional `doctor`, `check-recipe`, `verify-receipt`, and `run` steps (outputs: `version`, `binary-path`, `doctor-json`).
-  - Pure-stdlib **`scripts/ci/test-action.py`** validating `action.yml` structure, local `file://` mirror `install.sh` + `doctor` + `check-recipe` + `run-recipe --receipt` + `verify-receipt --recipe --json`, and fail-closed rejection on tampered tarball bytes and tampered `SHA256SUMS.txt`.
-  - Offline, read-only-by-default MCP templates under **`examples/mcp/`** (`claude_desktop_config.json`, `cursor_mcp.json`, `vscode_mcp.json`, `gemini_settings.json`, `README.md`) defaulting to `--root` + `--read-only` + `--max-inline-bytes 262144`, paired with pure-stdlib live stdio validator **`examples/mcp/test_mcp_configs.py`** (verifying `initialize` → `tools/list` → `resources/list` → `moonwater_doctor` and confirming `--read-only` blocks `moonwater_vendor_tool`).
-  - Both self-tests wired into `.github/workflows/ci.yml`.
-
-### Changed
-- **Target-adaptive release optimization & zero-dependency hot-path speedups:** switched native `[profile.release]` to `opt-level = 3` while keeping `wasm32-*` builds at `opt-level = "z"` (`scripts/ci/rust.sh`, `compile-recipe`, oracle scripts); reused `flate2::{Compress, Decompress}` states across BGZF blocks in `bamio`, `bgzf-compress`, and `bcfio`; eliminated per-record allocations via `BcfCodecScratch`, `encode_record_into`, and stack-array VCF column splitting; added bounded parallel record loops for `vcf-to-bcf`, `bcf-to-vcf`, and `bam-redact` with `1T == NT == auto` bit-for-bit identity and earliest-error precedence.
-- **Adaptive `--threads <N|auto>` default on native CLIs (ADR-0006 Amendment, 2026-12-20):** `moonwater` (`run`, shortcuts, `run-recipe`, `verify-receipt`, `slice`), compiled native recipe CLIs, all 19 thread-capable standalone CLIs, and the Python SDK (`ExecLimits.threads: int | Literal["auto"] | None`) now accept `auto` and default to `auto` on native (128 KiB small-file bypass; `1` on `wasm32`; Rust library `Limits::default().threads == 1` unchanged).
-- **Track 4 — Final `0.1.0 → 1.0.0` contract graduation (ADR-0024, explicit Gate 6 maintainer sign-off conditional on soak Gates 1–5):**
-  - Promoted **`moonwater.mlp-infer`** (plus `crates/mlp-infer-wasm` and manifest) and both Nanopore recipes (**`nanopore-intraoperative-methylation-step`**, **`nanopore-methylation-to-mlp-infer`**) from `0.1.0` (`experimental`) to **`1.0.0` (`maturity: "released"`)** — lifting totals to **42 / 42 microtools and 16 / 16 curated recipes frozen at `1.0.0` (`0` `experimental`)**. Zero clinical model weights shipped; `scientificValidation` remains `"not-provided"`.
-- **Track 3 — `/about/roadmap` refresh:** updated roadmap surface to reflect `v1.7.0` full-catalog `1.0.0` freeze and platform tracks.
-- **Distribution & documentation bump (`1.7.0`):** bumped `crates/cli/Cargo.toml` (`1.7.0`), `examples/workflows/**` (`ghcr.io/gmanthony/moonwater:1.7.0-workflow` / `1.7.0`), `CONSTITUTION.md` (`v0.8`), `README.md`, `skills/moonwater/SKILL.md`, `docs/roadmap.md`, `docs/for-agents.md`, `docs/distribution.md`, and `docs/ecosystem-comparison.md`. Audited `.github/workflows/{release,publish-python,publish-npm,publish-oci}.yml` (all dynamically resolve versions with zero stale pins).
-
-### Fixed
-- **Track 3 — `bcfio` `is_limit()` I/O exit-code fix:** corrected `crates/bcfio` `is_limit()` classification so resource-limit errors preserve their contract exit-code boundary rather than collapsing into generic I/O errors.
+- Corrected `crates/bcfio` `is_limit()` classification so resource-limit errors preserve their contract exit-code boundary rather than collapsing into generic I/O errors.
+- Streamed `--decompress gzip` in `O(1)` RAM in `moonwater` CLI and fixed BGZF `BC` subfield struct packing in `benchmarks/run_v170_cohort_bench.py`.
 
 ## [1.6.0] — 2026-12-20
 
