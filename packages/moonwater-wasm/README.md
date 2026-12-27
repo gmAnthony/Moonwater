@@ -4,9 +4,9 @@ Zero-dependency embeddable TypeScript/JavaScript SDK for running sealed [Project
 
 ## Guarantees
 
-- **Zero runtime dependencies** — pure ESM TypeScript with built-in FIPS 180-4 `IncrementalSha256` (64-bit `BigInt` length padding, safe beyond 4 GiB, no WebCrypto requirement).
+- **Zero runtime dependencies** — pure ESM TypeScript with FIPS 180-4 `IncrementalSha256` accelerated by an embedded `2.82 KiB` (`2,889 B`) zero-host-import WASM SHA-256 helper (`isSha256WasmActive`, ADR-0030) with automatic pure-TS fallback (64-bit `BigInt` length padding, safe beyond 4 GiB, no WebCrypto requirement).
 - **Zero host imports enforced by default** — `inspectMoonwaterModule` and `runMoonwaterTool` verify `WebAssembly.Module.imports(mod).length === 0` before instantiation and strictly reject modules that declare host imports.
-- **Automatic streaming (`moonwater-stream-v1`) with transparent fallback** — streams `File`/`Blob` inputs via `Blob.slice()` (or `Uint8Array.subarray()`) in O(1) RAM when the module exports `moonwater-stream-v1`, and falls back cleanly to `moonwater-abi-v1` / `moonwater-abi-v2` otherwise.
+- **Automatic streaming (`moonwater-stream-v1` / `moonwater-stream-v2`) with transparent fallback** — streams `File`/`Blob` inputs via `Blob.slice()` (or `Uint8Array.subarray()`) in O(1) RAM when the module exports `moonwater-stream-v1` or variadic `moonwater-stream-v2`, and falls back cleanly to `moonwater-abi-v1` / `moonwater-abi-v2` otherwise.
 - **Execution-only chunking (Constitution Article 5)** — `chunkBytes` and `resolveBrowserExecutionProfile()` tune memory footprint and progress cadence only; they never alter scientific results or ADR-0008 SHA-256 receipts.
 - **CLI-identical provenance receipts (ADR-0008 / ADR-0009 / ADR-0011)** — emits canonical JSON receipts (`schemaVersion: "1"`) verifiable byte-for-byte with `moonwater verify-receipt`.
 
@@ -57,7 +57,7 @@ const recipeRun = await runMoonwaterRecipe({
 console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 ```
 
-> **Versioning (`v1.7.0`):** Across all **42** sealed microtools (**32** `moonwater-stream-v1` WASM modules, zero host imports) and **16** curated DAG recipes, **42/42 microtools and 16/16 recipes ship at `1.0.0` (`maturity: "released"`, `0` experimental)**. Compiled recipes (`moonwater compile-recipe`) emit matching `moonwater-stream-v1` / `StageCut` Rust workspaces. `scientificValidation` is `"not-provided"` for all tools and recipes.
+> **Versioning (`v1.7.0`):** Across all **44** sealed microtools (**34** streaming WASM modules across `moonwater-stream-v1` and variadic `moonwater-stream-v2`, zero host imports) and **17** curated DAG recipes, **42 microtools and 16 recipes ship at `1.0.0` (`maturity: "released"`)** plus **2 `experimental` ONT BAM tools at `0.1.0`** (`moonwater.bam-cat`, `moonwater.bam-index`) and **1 `experimental` recipe** (`bam-cat-and-index@0.1.0`). Compiled recipes (`moonwater compile-recipe`, default-on Phase E fusion under ADR-0025) emit matching `moonwater-stream-v1` / `StageCut` Rust workspaces. `scientificValidation` is `"not-provided"` for all tools and recipes.
 
 ## API Overview
 
@@ -66,7 +66,7 @@ console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 - **Recipes (DAGs, Lockstep Waves, OPFS `StageCut` Spill & Per-Port `.gz`/BGZF Streaming)**: `runMoonwaterRecipe`
 - **Random-Access Genomic Indexing (`Blob.slice()`, 0 runtime deps, ADR-0017 Pillar 5 & ADR-0020)**: `parseFaiIndex`, `sliceFastaBlob`, `parseBaiIndex`, `parseTbiIndex`, `parseCsiIndex`, `parseGenomicIndex`, `parseGenomicRegion`, `sliceIndexedBamBlob`, `sliceIndexedTabixBlob`, `runIndexedVcfNormalize`, `runIndexedBedNuc`
 - **Provenance Receipts (ADR-0008 / ADR-0011)**: `buildToolReceipt`, `buildRecipeReceipt`, `parseReceiptJson`, `compareReceiptVerification`
-- **Hashing & Canonical JSON**: `IncrementalSha256`, `sha256Hex`, `canonicalJson`, `hexOfBytes`, `isDigest`
+- **Hashing & Canonical JSON**: `IncrementalSha256`, `isSha256WasmActive`, `sha256Hex`, `canonicalJson`, `hexOfBytes`, `isDigest`
 - **Execution Profile (ADR-0013)**: `resolveBrowserExecutionProfile`, `clampStreamChunkBytes`, `formatStreamingBadge`, `formatChunkSizeLabel`, `formatByteCount`
 
 ## License
