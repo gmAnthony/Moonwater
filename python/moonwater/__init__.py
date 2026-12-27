@@ -1040,6 +1040,64 @@ def bam_filter(
     )
 
 
+def bam_cat(
+    alignments: Sequence[bytes | Path | str],
+    *,
+    header_policy: Literal["strict", "first"] = "strict",
+    verify_blocks: bool = False,
+    compression_level: int = 6,
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    output_path: str | Path | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Zero-recompression streaming concatenation of ordered BGZF SAMv1 BAM streams (ADR-0026)."""
+    return _DEFAULT_CLIENT.bam_cat(
+        alignments,
+        header_policy=header_policy,
+        verify_blocks=verify_blocks,
+        compression_level=compression_level,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        output_path=output_path,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bam_index(
+    input_data: DataInput,
+    *,
+    format: Literal["bai", "csi"] = "bai",
+    min_shift: int = 14,
+    depth: int = 5,
+    compression_level: int = 6,
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    output_path: str | Path | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Build a SAMv1 §5.2 `.bai` or CSIv1 `.csi` virtual-offset index from a BGZF BAM stream (ADR-0026)."""
+    return _DEFAULT_CLIENT.bam_index(
+        input_data,
+        format=format,
+        min_shift=min_shift,
+        depth=depth,
+        compression_level=compression_level,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        output_path=output_path,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def bcf_to_vcf(
     input_data: DataInput,
     *,
@@ -1542,9 +1600,11 @@ __all__ = [
     "__version__",
     "allele_concordance",
     "bam_allele_counts",
+    "bam_cat",
     "bam_chimeric",
     "bam_depth",
     "bam_filter",
+    "bam_index",
     "bam_mod_pileup",
     "bam_redact",
     "bam_stats",

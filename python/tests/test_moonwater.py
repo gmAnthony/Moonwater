@@ -4814,6 +4814,84 @@ class BamRedactAndFilterTests(unittest.TestCase):
             self.assertEqual(verified.tool_id, "moonwater.bam-filter")
             self.assertEqual(verified.tool_version, "1.0.0")
 
+    def test_bam_cat_fixtures_fail_closed_and_receipt(self) -> None:
+        fx = CRATES_DIR / "bam-cat" / "fixtures"
+        batch1 = fx / "dorado_batch1.bam"
+        batch2 = fx / "dorado_batch2.bam"
+        expected = (fx / "dorado_expected.bam").read_bytes()
+
+        # Path sequence + bytes sequence parity
+        out_paths = moonwater.bam_cat([batch1, batch2])
+        self.assertEqual(out_paths, expected)
+
+        out_bytes = self.client.bam_cat([batch1.read_bytes(), batch2.read_bytes()])
+        self.assertEqual(out_bytes, expected)
+
+        # Empty sequence rejected fail-closed with EXIT_CONFIG
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.bam_cat([])
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+
+        # Plain-text SAM rejected fail-closed with EXIT_INPUT
+        with self.assertRaises(MoonwaterInputError) as inp_ctx:
+            moonwater.bam_cat([CRATES_DIR / "bam-filter" / "fixtures" / "not-a-bam.sam"])
+        self.assertEqual(inp_ctx.exception.exit_code, EXIT_INPUT)
+
+        # ADR-0008 receipt round-trip over variadic input port
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-cat.receipt.json"
+            out_file = Path(tmp) / "cat.bam"
+            cat_out = moonwater.bam_cat(
+                [batch1, batch2],
+                receipt_path=receipt_file,
+            )
+            out_file.write_bytes(cat_out)
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"alignments": [batch1, batch2]},
+                output_path=out_file,
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-cat")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+    def test_bam_index_fixtures_fail_closed_and_receipt(self) -> None:
+        fx = CRATES_DIR / "bam-index" / "fixtures"
+        sample_bam = fx / "sample.bam"
+        dorado_bam = fx / "dorado_unaligned.bam"
+
+        bai_out = moonwater.bam_index(sample_bam)
+        self.assertEqual(bai_out, (fx / "sample.bam.bai").read_bytes())
+
+        csi_out = self.client.bam_index(sample_bam.read_bytes(), format="csi")
+        self.assertEqual(csi_out, (fx / "sample.bam.csi").read_bytes())
+
+        dorado_bai = moonwater.bam_index(dorado_bam)
+        self.assertEqual(dorado_bai, (fx / "dorado_unaligned.bam.bai").read_bytes())
+
+        # Plain-text SAM rejected fail-closed with EXIT_INPUT
+        with self.assertRaises(MoonwaterInputError) as inp_ctx:
+            moonwater.bam_index(CRATES_DIR / "bam-filter" / "fixtures" / "not-a-bam.sam")
+        self.assertEqual(inp_ctx.exception.exit_code, EXIT_INPUT)
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-index.receipt.json"
+            out_file = Path(tmp) / "sample.bam.bai"
+            idx_out = moonwater.bam_index(
+                sample_bam,
+                receipt_path=receipt_file,
+            )
+            out_file.write_bytes(idx_out)
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_path=sample_bam,
+                output_path=out_file,
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-index")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
     def test_bcf_to_vcf_and_vcf_to_bcf_roundtrip_and_receipt(self) -> None:
         b2v_fx = CRATES_DIR / "bcf-to-vcf" / "fixtures"
         v2b_fx = CRATES_DIR / "vcf-to-bcf" / "fixtures"

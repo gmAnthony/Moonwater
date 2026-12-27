@@ -22,7 +22,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from .errors import (
     EXIT_CONFIG,
@@ -99,7 +99,8 @@ from .types import (
 )
 
 DataInput = bytes | Path
-PortInput = bytes | Path | str
+SinglePortInput = bytes | Path | str
+PortInput = SinglePortInput | Sequence[SinglePortInput]
 
 
 def _is_explicit_path(candidate: str) -> bool:
@@ -270,18 +271,21 @@ def _prepare_input_ports(
 ) -> tuple[list[str], bytes | None]:
     """Encode named input ports as ``--input-port <name>=<path>`` CLI args.
 
-    Supports ``Path`` / ``str`` filesystem paths and in-memory ``bytes`` (using
-    stdin ``-`` when a single bytes port is passed, or automatically cleaned-up
-    temporary files inside ``stack`` when multiple bytes ports are supplied).
+    Supports ``Path`` / ``str`` filesystem paths, in-memory ``bytes`` (using
+    stdin ``-`` when a single bytes item is passed, or automatically cleaned-up
+    temporary files inside ``stack`` when multiple bytes items are supplied),
+    and variadic ``Sequence`` values (emitted as repeated ``--input-port``
+    flags in caller order per ADR-0026).
     """
     if not isinstance(input_ports, Mapping) or not input_ports:
         raise MoonwaterConfigError(
-            "`input_ports` must be a non-empty mapping of port names to Path, str, or bytes",
+            "`input_ports` must be a non-empty mapping of port names to Path, str, bytes, or sequences thereof",
             exit_code=EXIT_CONFIG,
         )
 
-    bytes_ports: list[tuple[str, bytes]] = []
-    path_ports: list[tuple[str, str]] = []
+    # Preserve sorted port-name order while keeping exact item order within variadic ports.
+    items: list[tuple[str, str, str | bytes]] = []
+    bytes_count = 0
     for port_name, value in sorted(input_ports.items()):
         if not isinstance(port_name, str) or not port_name:
             raise MoonwaterConfigError(
@@ -289,31 +293,55 @@ def _prepare_input_ports(
                 exit_code=EXIT_CONFIG,
             )
         if isinstance(value, (Path, str)):
-            path_ports.append((port_name, os.fspath(value)))
+            items.append((port_name, "path", os.fspath(value)))
         elif isinstance(value, (bytes, bytearray, memoryview)):
-            bytes_ports.append((port_name, bytes(value)))
+            items.append((port_name, "bytes", bytes(value)))
+            bytes_count += 1
+        elif isinstance(value, Sequence):
+            if not value:
+                raise MoonwaterConfigError(
+                    f"variadic input port {port_name!r} must be a non-empty sequence",
+                    exit_code=EXIT_CONFIG,
+                )
+            for idx, elem in enumerate(value):
+                if isinstance(elem, (Path, str)):
+                    items.append((port_name, "path", os.fspath(elem)))
+                elif isinstance(elem, (bytes, bytearray, memoryview)):
+                    items.append((port_name, "bytes", bytes(elem)))
+                    bytes_count += 1
+                else:
+                    raise TypeError(
+                        f"input port {port_name!r}[{idx}] must be `bytes`, `Path`, or `str`, not {type(elem).__name__}"
+                    )
         else:
             raise TypeError(
-                f"input port {port_name!r} must be `bytes`, `Path`, or `str`, not {type(value).__name__}"
+                f"input port {port_name!r} must be `bytes`, `Path`, `str`, or a sequence thereof, not {type(value).__name__}"
             )
 
-    bindings: dict[str, str] = {name: path for name, path in path_ports}
     stdin_payload: bytes | None = None
-
-    if len(bytes_ports) == 1:
-        port_name, payload = bytes_ports[0]
-        bindings[port_name] = "-"
-        stdin_payload = payload
-    elif len(bytes_ports) > 1:
-        tmp_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="moonwater-ports-")))
-        for idx, (port_name, payload) in enumerate(bytes_ports):
-            tmp_file = tmp_dir / f"port_{idx}.bin"
-            tmp_file.write_bytes(payload)
-            bindings[port_name] = os.fspath(tmp_file)
+    tmp_dir: Path | None = None
+    if bytes_count > 1:
+        tmp_dir = Path(
+            stack.enter_context(tempfile.TemporaryDirectory(prefix="moonwater-ports-"))
+        )
 
     args: list[str] = []
-    for port_name in sorted(bindings):
-        args.extend(("--input-port", f"{port_name}={bindings[port_name]}"))
+    bytes_idx = 0
+    for port_name, kind, payload in items:
+        if kind == "path":
+            assert isinstance(payload, str)
+            args.extend(("--input-port", f"{port_name}={payload}"))
+        else:
+            assert isinstance(payload, bytes)
+            if bytes_count == 1:
+                args.extend(("--input-port", f"{port_name}=-"))
+                stdin_payload = payload
+            else:
+                assert tmp_dir is not None
+                tmp_file = tmp_dir / f"port_{bytes_idx}.bin"
+                tmp_file.write_bytes(payload)
+                bytes_idx += 1
+                args.extend(("--input-port", f"{port_name}={os.fspath(tmp_file)}"))
     return args, stdin_payload
 
 
@@ -1700,6 +1728,83 @@ class Moonwater:
                 "requireBgzfEof": require_bgzf_eof,
             },
             input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def bam_cat(
+        self,
+        alignments: Sequence[SinglePortInput],
+        *,
+        header_policy: Literal["strict", "first"] = "strict",
+        verify_blocks: bool = False,
+        compression_level: int = 6,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Zero-recompression streaming concatenation of ordered BGZF SAMv1 BAM streams (ADR-0026)."""
+        if (
+            not isinstance(alignments, Sequence)
+            or isinstance(alignments, (str, bytes, bytearray, memoryview))
+            or not alignments
+        ):
+            raise MoonwaterConfigError(
+                "`alignments` must be a non-empty sequence of BAM paths or bytes",
+                exit_code=EXIT_CONFIG,
+            )
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        return self.run_multi(
+            "moonwater.bam-cat",
+            {
+                "headerPolicy": header_policy,
+                "verifyBlocks": verify_blocks,
+                "compressionLevel": compression_level,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_ports={"alignments": list(alignments)},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def bam_index(
+        self,
+        input_data: DataInput,
+        *,
+        format: Literal["bai", "csi"] = "bai",
+        min_shift: int = 14,
+        depth: int = 5,
+        compression_level: int = 6,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Build a SAMv1 §5.2 `.bai` or CSIv1 `.csi` virtual-offset index from a BGZF BAM stream (ADR-0026)."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        return self._run_data(
+            "moonwater.bam-index",
+            {
+                "format": format,
+                "minShift": min_shift,
+                "depth": depth,
+                "compressionLevel": compression_level,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_data,
+            output_path=output_path,
             receipt_path=effective_receipt,
             limits=effective_limits,
         )

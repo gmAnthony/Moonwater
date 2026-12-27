@@ -141,9 +141,9 @@ and public real-data fixtures; biological or clinical assay validation is not cl
   provides a Python 3.10+ stdlib-only, PEP 561 typed subprocess client bundling
   the native CLI binary inside 4-target wheels (including static zero-glibc musl
   Linux `manylinux_2_28_*.musllinux_1_2_*` wheels), covering all **44**
-  microtools (**42** with dedicated typed helpers plus `bam-cat`/`bam-index` via
-  `Moonwater.run(...)`), all **17** curated recipes (including
-  `run_recipe(input_ports=...)` for ADR-0011 multi-port DAGs),
+  microtools (including dedicated typed helpers for `bam_cat` and `bam_index`
+  with variadic `input_ports` support), all **17** curated recipes (including
+  `run_recipe(input_ports=...)` for ADR-0011 multi-port & ADR-0026 variadic DAGs),
   `Moonwater.doctor()`, pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` indexing
   (`faidx()`, `slice_region()`, `reference_fai`), explicit `decompress="gzip"`
   and `decompress_ports`, `ExecLimits` (including `threads`, `max_input_bytes`,
