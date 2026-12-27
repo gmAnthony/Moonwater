@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::process::ExitCode;
 
-use moonwater_mlp_infer::{infer, parse_config, Limits};
+use moonwater_mlp_infer::{infer_with_threads, parse_config, Limits};
 
 const USAGE: &str = "\
 Usage: moonwater-mlp-infer --model <SAFETENSORS> --config <JSON|@FILE> [OPTIONS]
@@ -21,6 +21,7 @@ Required options:
 I/O and execution limits:
   -f, --features <FILE>          Input features file (TSV or BED4+, default: stdin or `-`)
   -o, --output <FILE>            Output canonical JSON file (default: stdout or `-`)
+  --threads <N|auto>             Worker threads >= 1 or `auto` (default: auto on native; 1 on wasm32)
   --max-header-bytes <BYTES>     Maximum safetensors JSON header length (default: 16777216)
   --max-model-bytes <BYTES>      Maximum safetensors model file size (default: 268435456)
   --max-input-bytes <BYTES>      Maximum features input size (default: 268435456)
@@ -31,6 +32,40 @@ I/O and execution limits:
 
 Exit codes: 0=ok, 1=io_error, 2=input_error, 3=config_or_usage_error, 4=limit_exceeded.
 ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThreadsSpec {
+    Auto,
+    Fixed(usize),
+}
+
+fn parse_threads_spec(raw: &str) -> Result<ThreadsSpec, String> {
+    if raw == "auto" {
+        return Ok(ThreadsSpec::Auto);
+    }
+    let n = raw.parse::<usize>().map_err(|_| {
+        format!("invalid --threads `{raw}` (expected positive integer >= 1 or `auto`)")
+    })?;
+    if n == 0 {
+        return Err("--threads must be >= 1 or `auto`".to_string());
+    }
+    Ok(ThreadsSpec::Fixed(n))
+}
+
+fn resolve_threads(spec: ThreadsSpec) -> usize {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = spec;
+        1
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    match spec {
+        ThreadsSpec::Fixed(n) => n,
+        ThreadsSpec::Auto => std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,6 +93,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
     let mut config_arg: Option<String> = None;
     let mut output_path: Option<String> = None;
     let mut limits = Limits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -99,6 +135,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     .get(i)
                     .ok_or_else(|| (3, "--output requires a file path or `-`".to_string()))?;
                 output_path = Some(path.clone());
+            }
+            "--threads" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    (
+                        3,
+                        "--threads requires an integer >= 1 or `auto`".to_string(),
+                    )
+                })?;
+                threads_spec = parse_threads_spec(raw).map_err(|msg| (3, msg))?;
             }
             "--max-header-bytes" => {
                 limits.max_header_bytes = parse_usize_flag(args, &mut i, "--max-header-bytes")?;
@@ -169,8 +215,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         }
     };
 
-    infer(model_reader, features_reader, &mut writer, &config, &limits)
-        .map_err(|e| (e.exit_code(), e.to_string()))?;
+    let threads = resolve_threads(threads_spec);
+    infer_with_threads(
+        model_reader,
+        features_reader,
+        &mut writer,
+        &config,
+        &limits,
+        threads,
+    )
+    .map_err(|e| (e.exit_code(), e.to_string()))?;
     writer
         .flush()
         .map_err(|e| (1, format!("failed to flush output: {e}")))?;

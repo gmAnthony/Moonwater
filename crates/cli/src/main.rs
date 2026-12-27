@@ -3600,6 +3600,7 @@ I/O, provenance, and execution limits:
   -f, --features <FILE>          Input features file (TSV or BED4+, default: stdin or `-`)
   -o, --output <FILE>            Output canonical JSON file (default: stdout or `-`)
   --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --threads <N|auto>             Worker threads >= 1 or `auto` (default: auto on native; 1 on wasm32)
   --max-line-bytes <BYTES>       Maximum bytes per feature line (default: 1048576)
   --max-records <COUNT>          Maximum sample/BED records (default: 50000000)
   --max-input-bytes <BYTES>      Maximum input bytes per port (default: 268435456)
@@ -3617,6 +3618,7 @@ fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
     let mut output_path: Option<String> = None;
     let mut receipt_path: Option<String> = None;
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -3669,6 +3671,13 @@ fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
                     return Err(CliError::usage("--receipt path must be non-empty"));
                 }
                 receipt_path = Some(path.clone());
+            }
+            "--threads" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--threads requires a positive integer or `auto`")
+                })?;
+                threads_spec = parse_threads_spec(raw).map_err(CliError::config)?;
             }
             "--max-line-bytes" => {
                 i += 1;
@@ -3741,6 +3750,8 @@ fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
         )
         .with_tool(tool.id));
     }
+
+    limits.threads = resolve_threads(threads_spec, &[model_path.as_str(), features_path.as_str()]);
 
     let mut input_ports = BTreeMap::new();
     input_ports.insert("model".to_string(), model_path);

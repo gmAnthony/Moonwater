@@ -2606,12 +2606,13 @@ fn run_tool_multi_inner<W: Write>(
             let features_reader = inputs.remove("features").ok_or_else(|| {
                 CliError::usage("missing required input port `features`").with_port("features")
             })?;
-            moonwater_mlp_infer::infer(
+            moonwater_mlp_infer::infer_with_threads(
                 model_reader,
                 features_reader,
                 &mut writer,
                 &config,
                 &mlp_limits,
+                limits.threads.max(1),
             )
             .map_err(map_mlp_infer_err)?;
             writer
