@@ -163,7 +163,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-allele-counts/1.0.0/lib.rs",
-          "sha256": "6cd013723e10756966006039bfd30221319d2d9472d355a0eed62b11915d494f",
+          "sha256": "603146f0c7d4bb84582f825aa747f04236dae8f52533265929b1e98c4134f57c",
           "bytes": 68740,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -439,7 +439,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-depth/1.0.0/lib.rs",
-          "sha256": "45d1598dc70cf34c6c5243c0bac551df4fb174c9365e09b82be89d2009bfb2af",
+          "sha256": "fbdc0d8c271d2abf04b2ad9aba60d5502873b30e9cfe8fbc35aa4ddb36d6f5f7",
           "bytes": 71600,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -689,7 +689,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-mod-pileup/1.0.0/lib.rs",
-          "sha256": "8620b781cc1c902545f59c9962b5683aa6d34776b25006f315b95b5426306aaa",
+          "sha256": "0fa17d2088671172da4f6d5efb727b981c969dd137a23f6ea8afc55adddc489c",
           "bytes": 63156,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -844,7 +844,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-stats/1.0.0/lib.rs",
-          "sha256": "86730d9351cc6c7e144372ca710c0e5981b1bb803a0cbf38b65fcbd71cb98de5",
+          "sha256": "9eeacb10f422fe5ac650075eced1fc0459249b288937ee616ea8d298a7aa0e26",
           "bytes": 38622,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1079,7 +1079,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-complement/1.0.0/lib.rs",
-          "sha256": "c7be5eaade395a445e65654155245e7962be738129408638b1af83951bc4e260",
+          "sha256": "3ef20338839fb4263fe70fc4d47fcb2217b8f052cb1ed83f96e8b4cb0c7de295",
           "bytes": 22757,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1164,7 +1164,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-intersect/1.0.0/lib.rs",
-          "sha256": "b488252f18a689977751f8b644e0959d2d1eefe78164785240d586261a82346b",
+          "sha256": "248158662bb5b159e4e70ce211c618733a6feb1ed1e24a79c2649f737c95c161",
           "bytes": 18436,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1350,7 +1350,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-map/1.0.0/lib.rs",
-          "sha256": "a3f65386ca1fc0f6935462796411b4bbd7a4a4a35ae996796b5f5339afe7a69c",
+          "sha256": "14775ec580ac2bd2426a0b5f6aa996959b3a2b90fbb882a4243c04ed2d5b3082",
           "bytes": 66017,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1427,7 +1427,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-merge/1.0.0/lib.rs",
-          "sha256": "733e881299f98fb102544476dc2f64af8b27e2d9afd6a9955fbadae9aa80da6c",
+          "sha256": "4a6c55165b6e6d896fe9358e211c24f83f936529eda1a578553df466a824082d",
           "bytes": 15098,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1518,7 +1518,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-nuc/1.0.0/lib.rs",
-          "sha256": "db3c3254cb1b333e8529ad28e52c0d52ceee51e0e99970b97d13963ad6a032f9",
+          "sha256": "312225677799bc38ef6347df8ae6d048ee8838dbcf66b831460571776a1159e3",
           "bytes": 64435,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1597,7 +1597,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-sample/1.0.0/lib.rs",
-          "sha256": "620d6f97dce47edd275267c9fe19a52f03e1cfccf5659a95a9122bdd6271b931",
+          "sha256": "6cdc2e6a8a60747d1e06ec263d835aec8129a5016176fe3fdc3a956947ba0e3d",
           "bytes": 28693,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1687,7 +1687,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-slop/1.0.0/lib.rs",
-          "sha256": "ff36ec41a6601b4c1ea90f9df1b258eea2dce5b2fc42aebab06919aae033f5c3",
+          "sha256": "1bc0fee5bb6b2c32e36b3884c27b2b19b0a291625cc707f9a6dbfc0eaebab781",
           "bytes": 21532,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1762,7 +1762,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-stats/1.0.0/lib.rs",
-          "sha256": "d55a17b4d8ab636ac2075d14a3a51b4ea30a40c86c9d399af2c9ed61958d6fdc",
+          "sha256": "bdded902ba19f277f9ac066953d4fb06e0370248f04fb603a147ce375794a20c",
           "bytes": 13175,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1844,7 +1844,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bed-windows/1.0.0/lib.rs",
-          "sha256": "bf2d47c784670566999b6a0b561afb7798f3aecc180219974b24ccd7041695fb",
+          "sha256": "e75d3b72a37e898ff9b45607e8a5fd1c65b15ed0c4d5ef59541250f46998ae17",
           "bytes": 26374,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -1922,8 +1922,8 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bgzf-compress/1.0.0/lib.rs",
-          "sha256": "fb7f1619890e55c6ff10a23babb87b789964cb4724db6f7198cffe5bb25f41c9",
-          "bytes": 32973,
+          "sha256": "e48c9c60a1f650212ab4a796bf6555a5c24ee392010eb278dcab80276fc8114a",
+          "bytes": 20281,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -2105,7 +2105,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.fastq-pair-check/1.0.0/lib.rs",
-          "sha256": "5eee21e364df562ef02f85c37f5bf928d5905c2704dacfe246ea2cbe86edcde3",
+          "sha256": "1f7ef6c7a7eba780b5aa2538270e0c844f76714c456c8c413dc7bba033cb0cbb",
           "bytes": 43672,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -2183,7 +2183,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.gff-stats/1.0.0/lib.rs",
-          "sha256": "4b8d06f713e523764614587b3e904d7790b26ebc88b8112ecbeb4ea24199bb62",
+          "sha256": "4517491dca6684351da9921a77f5f02064d4d6c629d82a3a5df30ff27f0da047",
           "bytes": 16903,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -2263,7 +2263,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.gff-to-bed/1.0.0/lib.rs",
-          "sha256": "32ef99abbe692ca3a3e1c2d1590b4bf100a14fd9ac1df713da6a98785feac4b2",
+          "sha256": "0e0d6b7ff5939bf68a451dfd1c4677202979007453f22d0b7107c12aeb1ed3de",
           "bytes": 15516,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -2335,7 +2335,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.gzip-decompress/1.0.0/lib.rs",
-          "sha256": "0ed5345331207800da14fee16a33a57cde7ae8fd49f0c6348a411cde7ba6b5b0",
+          "sha256": "9f75785201b3659b43807da81d02f58622029849d31e0bd36ce0ebc17a75ac68",
           "bytes": 19386,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -2630,7 +2630,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.redact/1.0.0/lib.rs",
-          "sha256": "2ead399c79cb83718ef737d6e3a64c8c01a57669a098f33beccd165746f7ab0d",
+          "sha256": "11086a08ca2881b14bc54278a31e1c90a9adf5605d48cc691be9f458aef09425",
           "bytes": 91580,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -2710,7 +2710,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.seq-detect/1.0.0/lib.rs",
-          "sha256": "2ab413ec7e139926d7d83a3a7019e2beb6541b2bf14db7543957aeb73c65e78b",
+          "sha256": "d51e4f46ad51fdb6c1755ba93cee60c9197ad9c54936e672cb56b38d0707c14f",
           "bytes": 12423,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -3285,7 +3285,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.vcf-bed-intersect/1.0.0/lib.rs",
-          "sha256": "e0ded8df645b70b7e7f2cccec91dabe20e180cdace2400a499b6b4f46bf8dce0",
+          "sha256": "7bbc293b0e2a7c50ca9a793fd5c9d7882cf69947f7a98b1c2d105778504cf4a5",
           "bytes": 61728,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -3381,7 +3381,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.vcf-concordance/1.0.0/lib.rs",
-          "sha256": "0624ffbd12f9bc9892ed2ca9fba6e9b173fb31dc414017c0bf46bd8a1f2ffaba",
+          "sha256": "27eecc71d544317edcdc2ce4e1da484ce9be21ed20dc07b62bd9e191f2c9f3cf",
           "bytes": 115542,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -3472,7 +3472,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.vcf-filter/1.0.0/lib.rs",
-          "sha256": "4a752a62c2586b94704e92dc9858ab2dc7f3fb3750e57c5b9bd759f625a5bcf2",
+          "sha256": "039fe3eaad789b5aa7c4b28db2249c89696145945f605dca806270207c264d85",
           "bytes": 87400,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -3563,7 +3563,7 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.vcf-normalize/1.0.0/lib.rs",
-          "sha256": "1d1285d11c43a59675a7d4750a2e8e10d05cb436b498c1e8ec15341d1b22a670",
+          "sha256": "18cadb621ef1e00a8ab648853e2815254a30757f5632cb76f83419a56e9adc65",
           "bytes": 83696,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -3765,8 +3765,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.bam-allele-counts/1.0.0/moonwater_bam_allele_counts_wasm.wasm",
-        "sha256": "6de4b7353a715ab37646416cd3a01e705ac57de7af49e36c057cbacaae0880ab",
-        "bytes": 286070,
+        "sha256": "951d57ca93f796021f251aa0598fb0fcd11186ade9f81fe2dc6466dd3c748b38",
+        "bytes": 297386,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3784,8 +3784,8 @@
       "interface": "moonwater-stream-v2",
       "asset": {
         "path": "assets/moonwater.bam-cat/0.1.0/moonwater_bam_cat_wasm.wasm",
-        "sha256": "979802adf25b45dae0217a36455b5c01f3edb508390a62e89ead546bf6797b70",
-        "bytes": 196229,
+        "sha256": "edc990c79d22e0ee3960ffc923ceb1819edacabea66aa651e70473b62e6d4a4b",
+        "bytes": 196570,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3803,8 +3803,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.bam-chimeric/1.0.0/moonwater_bam_chimeric_wasm.wasm",
-        "sha256": "e9c6c43e56a78e4df6f5cecb43b28c7e0b170c6e54ea5a657d4fed6130b4beb2",
-        "bytes": 356695,
+        "sha256": "3db5697d42df9855e3f293a1bb1a3b9954bef3dbf5328ad65b8c9bd37ca2e0ac",
+        "bytes": 368004,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3822,8 +3822,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.bam-depth/1.0.0/moonwater_bam_depth_wasm.wasm",
-        "sha256": "e0048b29557059d917b52e5d85fee1698fa2eb7c543148ef087db23b8d69d1e0",
-        "bytes": 288656,
+        "sha256": "205f607e5454a8fb625b8c64c543ff8a4587d6435f83fa166ab61cd8a466bd92",
+        "bytes": 299958,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3841,8 +3841,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-filter/1.0.0/moonwater_bam_filter_wasm.wasm",
-        "sha256": "c9149f6cbe26eab60902417990935a0d4585ad15fa7185656114ac49a5a84746",
-        "bytes": 293486,
+        "sha256": "33271f33a18d66fcee2d3f58afad0554b305989273e12c3f956cad445fcb26f7",
+        "bytes": 306465,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3860,8 +3860,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-index/0.1.0/moonwater_bam_index_wasm.wasm",
-        "sha256": "ed891633989a4fb55dd0f174f7944dc4bec1936cd3385f9dd4bd77a7efc060ed",
-        "bytes": 205904,
+        "sha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
+        "bytes": 206341,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3879,8 +3879,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-mod-pileup/1.0.0/moonwater_bam_mod_pileup_wasm.wasm",
-        "sha256": "c9d23be1f25451c67fa92aab15cff47495cdff2c1baa957778af9a026e97a952",
-        "bytes": 244475,
+        "sha256": "d8f8e4bf6d2eaf0998259a40f2efeef13e58dcda223e6d5a24d678ef5881c92f",
+        "bytes": 255931,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3898,8 +3898,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-redact/1.0.0/moonwater_bam_redact_wasm.wasm",
-        "sha256": "0816511a85efa9eb8ccce3a7fa7bcb23dbf95a1731c00feae5eac805098427ff",
-        "bytes": 263913,
+        "sha256": "515a61717fc75c2597e84e5523a2ff657b7344112138b1db6f86b51e572bcf11",
+        "bytes": 277255,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3917,8 +3917,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-stats/1.0.0/moonwater_bam_stats_wasm.wasm",
-        "sha256": "dab74c8755d2a059e549b7b91f7d13fa3b1b53171d080455e3fbc03b08507d70",
-        "bytes": 214695,
+        "sha256": "2548f575d801c71e9bf6c621a4fd2312234137228b1b92a538202631884f8b02",
+        "bytes": 225531,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3936,8 +3936,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-umi-stats/1.0.0/moonwater_bam_umi_stats_wasm.wasm",
-        "sha256": "9420a786862eeea721bebbf0351530637f88320625fb02d06f508a9c4b400661",
-        "bytes": 239607,
+        "sha256": "ae8f787db26a9edd8edcbe7617e5355e38565076756adb6da91af9e96ab21f13",
+        "bytes": 250442,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3955,8 +3955,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bcf-to-vcf/1.0.0/moonwater_bcf_to_vcf_wasm.wasm",
-        "sha256": "ad22b06de8eb685f4ab356ad0b61809b8ac5544b4aaffb6c2f28462c06d246c9",
-        "bytes": 297804,
+        "sha256": "0af8178bab7bf7d8cb4104c71fe75ddf46b2ace851836a21996d8539fc70d74f",
+        "bytes": 310693,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -4164,8 +4164,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bgzf-compress/1.0.0/moonwater_bgzf_compress_wasm.wasm",
-        "sha256": "e52ff573ae005fb8c7db24ccc868553cee61cc3e7df83b34f2af6bd4027b6659",
-        "bytes": 115558,
+        "sha256": "adc3c69c5fd743333eb394bd3d322cc3ca9f0b351e9f8ad1fc875914af796b6e",
+        "bytes": 119541,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -4563,8 +4563,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.vcf-to-bcf/1.0.0/moonwater_vcf_to_bcf_wasm.wasm",
-        "sha256": "d1d8c05a5ac36c3d0fad01a659d3c31abc84bbc0526c6e42c94a2ad1fc3219a5",
-        "bytes": 286932,
+        "sha256": "441cbb8599589e963b63815be82183f83b73302b76e2657935c8e4ca3ba3e458",
+        "bytes": 286761,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -11173,7 +11173,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "6de4b7353a715ab37646416cd3a01e705ac57de7af49e36c057cbacaae0880ab",
+      "artifactSha256": "951d57ca93f796021f251aa0598fb0fcd11186ade9f81fe2dc6466dd3c748b38",
       "configSha256": "7939b703cc12a99acb5c98cbfb196efcd9f67b92905844b63673ec5736a681b5",
       "fixtureSha256": "e3b3a6d89c9c137ce88e9c570571f508f03faab338cc03e71978924c806b39e1",
       "expectedSha256": "329520e29c491280d0e4f401bf7dc459c6ccbddf957b144c111b7f698a24c30b",
@@ -11206,7 +11206,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "6de4b7353a715ab37646416cd3a01e705ac57de7af49e36c057cbacaae0880ab",
+      "artifactSha256": "951d57ca93f796021f251aa0598fb0fcd11186ade9f81fe2dc6466dd3c748b38",
       "configSha256": "42090c52e8d4e43901721a2ce04ed3a2834490ea3ec14bf45b734684ed2db0db",
       "fixtureSha256": "e3b3a6d89c9c137ce88e9c570571f508f03faab338cc03e71978924c806b39e1",
       "expectedSha256": "6e43ace39e8fc6587365b503b481f9d0cca4cff824d563c212688773e11c15ed",
@@ -11239,7 +11239,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "6de4b7353a715ab37646416cd3a01e705ac57de7af49e36c057cbacaae0880ab",
+      "artifactSha256": "951d57ca93f796021f251aa0598fb0fcd11186ade9f81fe2dc6466dd3c748b38",
       "configSha256": "4e972914f6b946857057a6e2c2070e2933a377d02033b2b7973ac440f17237cf",
       "fixtureSha256": "619697552ff06dbf0e4baa9743b2ff34f32ae4af8113bde461cc875caf5c908a",
       "expectedSha256": "3500f007a2b0cb038112474bc761f034c3ea290facde4a0276126dcd5b6ae626",
@@ -11272,7 +11272,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "6de4b7353a715ab37646416cd3a01e705ac57de7af49e36c057cbacaae0880ab",
+      "artifactSha256": "951d57ca93f796021f251aa0598fb0fcd11186ade9f81fe2dc6466dd3c748b38",
       "configSha256": "7939b703cc12a99acb5c98cbfb196efcd9f67b92905844b63673ec5736a681b5",
       "fixtureSha256": "83ddae4eb62872026b03428dd4094c6b87fbec5f10091d079b8d71931468040c",
       "expectedSha256": "c35c39659bca0176f637a5c8e72f0f77e31560d94fa85a24dd9f5131e192419b",
@@ -11305,7 +11305,7 @@
         "id": "moonwater.bam-cat",
         "version": "0.1.0"
       },
-      "artifactSha256": "979802adf25b45dae0217a36455b5c01f3edb508390a62e89ead546bf6797b70",
+      "artifactSha256": "edc990c79d22e0ee3960ffc923ceb1819edacabea66aa651e70473b62e6d4a4b",
       "configSha256": "8ac348be78c322f72ad64ba46ec7cf3dc62664a5f6e20ca2872d6efe748d7038",
       "fixtureSha256": "93ced9aabf5957806675debd03f8a30b47e07b017c378bf30250842701e8c8a0",
       "expectedSha256": "69b52c0e44fcd51fb5106e7baff5b6c4a7036ab9298f23d1d6f2abfb232425cd",
@@ -11338,7 +11338,7 @@
         "id": "moonwater.bam-chimeric",
         "version": "1.0.0"
       },
-      "artifactSha256": "e9c6c43e56a78e4df6f5cecb43b28c7e0b170c6e54ea5a657d4fed6130b4beb2",
+      "artifactSha256": "3db5697d42df9855e3f293a1bb1a3b9954bef3dbf5328ad65b8c9bd37ca2e0ac",
       "configSha256": "aa19b09f7c71e872e92aa4aeba3cdccb9a71f1f131255495d3a38a27953ab975",
       "fixtureSha256": "7ce783a2fcdb965022e0a7cd6890113daaeea71c3b78e0b4569a28d2902c703b",
       "expectedSha256": "63d3d06ae199d195f33ca1da6f9c87fc417dc6868773aa916640d051f486f501",
@@ -11371,7 +11371,7 @@
         "id": "moonwater.bam-chimeric",
         "version": "1.0.0"
       },
-      "artifactSha256": "e9c6c43e56a78e4df6f5cecb43b28c7e0b170c6e54ea5a657d4fed6130b4beb2",
+      "artifactSha256": "3db5697d42df9855e3f293a1bb1a3b9954bef3dbf5328ad65b8c9bd37ca2e0ac",
       "configSha256": "994a6cf63c4eb429f7ad5c05335c61953eba0e007f45ba238179b59654083904",
       "fixtureSha256": "7ce783a2fcdb965022e0a7cd6890113daaeea71c3b78e0b4569a28d2902c703b",
       "expectedSha256": "e165f97b344e4b8239391377faa200d2f98aaff1c5d6419c04ce8dff28dc8ea5",
@@ -11404,7 +11404,7 @@
         "id": "moonwater.bam-chimeric",
         "version": "1.0.0"
       },
-      "artifactSha256": "e9c6c43e56a78e4df6f5cecb43b28c7e0b170c6e54ea5a657d4fed6130b4beb2",
+      "artifactSha256": "3db5697d42df9855e3f293a1bb1a3b9954bef3dbf5328ad65b8c9bd37ca2e0ac",
       "configSha256": "aa19b09f7c71e872e92aa4aeba3cdccb9a71f1f131255495d3a38a27953ab975",
       "fixtureSha256": "306f38c6b5241e6e6557ca6d98eb4945392d73175c995440fbba5137dc188482",
       "expectedSha256": "1e3ae30a85155490ac35ed497becac005a49d96241350d20a5a17949576b13c5",
@@ -11437,7 +11437,7 @@
         "id": "moonwater.bam-depth",
         "version": "1.0.0"
       },
-      "artifactSha256": "e0048b29557059d917b52e5d85fee1698fa2eb7c543148ef087db23b8d69d1e0",
+      "artifactSha256": "205f607e5454a8fb625b8c64c543ff8a4587d6435f83fa166ab61cd8a466bd92",
       "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
       "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
       "expectedSha256": "7e9613877146e2ce9f076ef59e3e313b8826475b8e51b0580f5b181d757a4315",
@@ -11470,7 +11470,7 @@
         "id": "moonwater.bam-depth",
         "version": "1.0.0"
       },
-      "artifactSha256": "e0048b29557059d917b52e5d85fee1698fa2eb7c543148ef087db23b8d69d1e0",
+      "artifactSha256": "205f607e5454a8fb625b8c64c543ff8a4587d6435f83fa166ab61cd8a466bd92",
       "configSha256": "777e3ccc1c297cbf3c00e199efc29de7cb9ecd3a7f6d2fadcf2cfae75cd76612",
       "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
       "expectedSha256": "743d0365b8b707ca4a8a77f93fd91b300576f270402d7bd5bf44d979b7dc0a01",
@@ -11503,7 +11503,7 @@
         "id": "moonwater.bam-depth",
         "version": "1.0.0"
       },
-      "artifactSha256": "e0048b29557059d917b52e5d85fee1698fa2eb7c543148ef087db23b8d69d1e0",
+      "artifactSha256": "205f607e5454a8fb625b8c64c543ff8a4587d6435f83fa166ab61cd8a466bd92",
       "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
       "fixtureSha256": "7324a05db002d6d02e097688cdfe0d48110644678b696b7e6bf6598da45ea9f4",
       "expectedSha256": "14535fa2f72436466500d10073bc9f0ac7f9df386bb6036f02b973301a5acbb4",
@@ -11536,7 +11536,7 @@
         "id": "moonwater.bam-filter",
         "version": "1.0.0"
       },
-      "artifactSha256": "c9149f6cbe26eab60902417990935a0d4585ad15fa7185656114ac49a5a84746",
+      "artifactSha256": "33271f33a18d66fcee2d3f58afad0554b305989273e12c3f956cad445fcb26f7",
       "configSha256": "64dac5551106046cad535b6e31fc3ef7adc991b77d4aaf39ea1406cf52cbbf41",
       "fixtureSha256": "29193a86664dead120a69c347d77a5c1a2776ba815ded033f2c7e0c0fd4b1ab7",
       "expectedSha256": "8fd4919f06c545815aa508463fcc449e7692b7bee04dacc0ce30d319ba6562d4",
@@ -11569,7 +11569,7 @@
         "id": "moonwater.bam-filter",
         "version": "1.0.0"
       },
-      "artifactSha256": "c9149f6cbe26eab60902417990935a0d4585ad15fa7185656114ac49a5a84746",
+      "artifactSha256": "33271f33a18d66fcee2d3f58afad0554b305989273e12c3f956cad445fcb26f7",
       "configSha256": "8757b28da04603be4d70dad2910efb2d7866445ce62d74a90fa97715e36a5277",
       "fixtureSha256": "29193a86664dead120a69c347d77a5c1a2776ba815ded033f2c7e0c0fd4b1ab7",
       "expectedSha256": "a5de7372d1d84fe04c1505f0177d29cca7b7b4f6ddd23177b27c7f6bd2aae02e",
@@ -11602,7 +11602,7 @@
         "id": "moonwater.bam-index",
         "version": "0.1.0"
       },
-      "artifactSha256": "ed891633989a4fb55dd0f174f7944dc4bec1936cd3385f9dd4bd77a7efc060ed",
+      "artifactSha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
       "configSha256": "c61fd049dd4964fe88c22b3e6577c69206870d32bc263e3408b5b1f8d69c9dbe",
       "fixtureSha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
       "expectedSha256": "60ad4cae7b0fa432f4f862d421cdc92efdd19c21a09d0153359407978f2d61ef",
@@ -11635,7 +11635,7 @@
         "id": "moonwater.bam-index",
         "version": "0.1.0"
       },
-      "artifactSha256": "ed891633989a4fb55dd0f174f7944dc4bec1936cd3385f9dd4bd77a7efc060ed",
+      "artifactSha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
       "configSha256": "145895d75890bfec40f1abac6714313083c3f9971e4a2c54ddb7b6b331c43d3c",
       "fixtureSha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
       "expectedSha256": "90dd4bc2d6df0d388b0156687341e9a976664d819aa75635bd6ca3749d8232f8",
@@ -11668,7 +11668,7 @@
         "id": "moonwater.bam-index",
         "version": "0.1.0"
       },
-      "artifactSha256": "ed891633989a4fb55dd0f174f7944dc4bec1936cd3385f9dd4bd77a7efc060ed",
+      "artifactSha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
       "configSha256": "c61fd049dd4964fe88c22b3e6577c69206870d32bc263e3408b5b1f8d69c9dbe",
       "fixtureSha256": "69b52c0e44fcd51fb5106e7baff5b6c4a7036ab9298f23d1d6f2abfb232425cd",
       "expectedSha256": "d17e8332c846a85dac7607e8fd0cb88349c4f6be08c0f00f7c2a71a4ea67b25d",
@@ -11701,7 +11701,7 @@
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
       },
-      "artifactSha256": "c9d23be1f25451c67fa92aab15cff47495cdff2c1baa957778af9a026e97a952",
+      "artifactSha256": "d8f8e4bf6d2eaf0998259a40f2efeef13e58dcda223e6d5a24d678ef5881c92f",
       "configSha256": "121d34289ef9edaaa9c3b5a3f0e0e2f6ae91a794e3041632f995abfb3ac9414d",
       "fixtureSha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
       "expectedSha256": "2109601516f6f23ad1c7470a1ad22cd192aa940f9a7b998b3b8afec81a800cab",
@@ -11734,7 +11734,7 @@
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
       },
-      "artifactSha256": "c9d23be1f25451c67fa92aab15cff47495cdff2c1baa957778af9a026e97a952",
+      "artifactSha256": "d8f8e4bf6d2eaf0998259a40f2efeef13e58dcda223e6d5a24d678ef5881c92f",
       "configSha256": "5f76427c3dceeb1597b78a823312b6e12193beb48abefb8ace7655ecadcc504b",
       "fixtureSha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
       "expectedSha256": "bde4251b0000b81693b7954fe343c5c22ebbe3c7d4e7cccafaeba4a9aaa64801",
@@ -11767,7 +11767,7 @@
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
       },
-      "artifactSha256": "c9d23be1f25451c67fa92aab15cff47495cdff2c1baa957778af9a026e97a952",
+      "artifactSha256": "d8f8e4bf6d2eaf0998259a40f2efeef13e58dcda223e6d5a24d678ef5881c92f",
       "configSha256": "858823c58ebfc3bf71bded6f412fec2a08a358a0a686c659ccb89d29e67849ac",
       "fixtureSha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
       "expectedSha256": "aaaa5188cf380fc7f5ae3edfc551e406af914b4c3a0f4e1c7a6c8b0768711dcc",
@@ -11800,7 +11800,7 @@
         "id": "moonwater.bam-redact",
         "version": "1.0.0"
       },
-      "artifactSha256": "0816511a85efa9eb8ccce3a7fa7bcb23dbf95a1731c00feae5eac805098427ff",
+      "artifactSha256": "515a61717fc75c2597e84e5523a2ff657b7344112138b1db6f86b51e572bcf11",
       "configSha256": "d9aef61373d5ae2bb1c59f1be1a8981c53def3fc21a5e820833e823bdbf0bc63",
       "fixtureSha256": "d5fd4ccc554056d827e29e20de23845b75d72c3395c6dfe5d76a98f1409f3227",
       "expectedSha256": "58f3c2ca8c8539193be51aa19db673c456a59fddbcc298d6521a7de73f30c5e4",
@@ -11833,7 +11833,7 @@
         "id": "moonwater.bam-redact",
         "version": "1.0.0"
       },
-      "artifactSha256": "0816511a85efa9eb8ccce3a7fa7bcb23dbf95a1731c00feae5eac805098427ff",
+      "artifactSha256": "515a61717fc75c2597e84e5523a2ff657b7344112138b1db6f86b51e572bcf11",
       "configSha256": "aaec4523bc355a1d787937d34d8d2c89112e83bdee740a1c654d866a4399cb49",
       "fixtureSha256": "d5fd4ccc554056d827e29e20de23845b75d72c3395c6dfe5d76a98f1409f3227",
       "expectedSha256": "e7dfe5e6290638fef10393ead5c2e2309ea0c99b7daaf0007b1ddd4d465d3102",
@@ -11866,7 +11866,7 @@
         "id": "moonwater.bam-stats",
         "version": "1.0.0"
       },
-      "artifactSha256": "dab74c8755d2a059e549b7b91f7d13fa3b1b53171d080455e3fbc03b08507d70",
+      "artifactSha256": "2548f575d801c71e9bf6c621a4fd2312234137228b1b92a538202631884f8b02",
       "configSha256": "198aa912a9a795c4860eb86cd9cea7e5d9eb54bb0b4ef78cd95a7568d37b39b4",
       "fixtureSha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
       "expectedSha256": "4d9502deaf8238592b5c3640dd878b4d3a6d32d6c1028eaf487eba10cc7ed0e1",
@@ -11899,7 +11899,7 @@
         "id": "moonwater.bam-stats",
         "version": "1.0.0"
       },
-      "artifactSha256": "dab74c8755d2a059e549b7b91f7d13fa3b1b53171d080455e3fbc03b08507d70",
+      "artifactSha256": "2548f575d801c71e9bf6c621a4fd2312234137228b1b92a538202631884f8b02",
       "configSha256": "198aa912a9a795c4860eb86cd9cea7e5d9eb54bb0b4ef78cd95a7568d37b39b4",
       "fixtureSha256": "d7affa5831056ad03cd4bf01ea8e45a4e081e7d7e4c018975f37f570db3b695e",
       "expectedSha256": "b7c61742ef818d11d53c2cbba387cedf2100c29f2719114edb00f3599543e0c9",
@@ -11932,7 +11932,7 @@
         "id": "moonwater.bam-umi-stats",
         "version": "1.0.0"
       },
-      "artifactSha256": "9420a786862eeea721bebbf0351530637f88320625fb02d06f508a9c4b400661",
+      "artifactSha256": "ae8f787db26a9edd8edcbe7617e5355e38565076756adb6da91af9e96ab21f13",
       "configSha256": "5f61ce6e96fa348bbb9d51352c543f91ea452503489056f574eb63d2a28569bb",
       "fixtureSha256": "03667a9e84218c42fe98786ab48ae32e7df0c85b63f3c7f87ae145efcd9bb5bb",
       "expectedSha256": "83b7916b0f8cdd9ff920e2b8c89c90092ccbf9ea15f6b0cf0b4c59f65d2034b0",
@@ -11965,7 +11965,7 @@
         "id": "moonwater.bam-umi-stats",
         "version": "1.0.0"
       },
-      "artifactSha256": "9420a786862eeea721bebbf0351530637f88320625fb02d06f508a9c4b400661",
+      "artifactSha256": "ae8f787db26a9edd8edcbe7617e5355e38565076756adb6da91af9e96ab21f13",
       "configSha256": "5f61ce6e96fa348bbb9d51352c543f91ea452503489056f574eb63d2a28569bb",
       "fixtureSha256": "c6ea7365ba2265d8138d7e245b53a10deeb8577f816a7dd890a87f592b67a50b",
       "expectedSha256": "4283c94c88e8253d6d104eca9576de469158cd839668024ecdff4c114bfa622b",
@@ -11998,7 +11998,7 @@
         "id": "moonwater.bcf-to-vcf",
         "version": "1.0.0"
       },
-      "artifactSha256": "ad22b06de8eb685f4ab356ad0b61809b8ac5544b4aaffb6c2f28462c06d246c9",
+      "artifactSha256": "0af8178bab7bf7d8cb4104c71fe75ddf46b2ace851836a21996d8539fc70d74f",
       "configSha256": "6f7d2ba68260171979cc704313067692362e2e8fd1850fa484904d1c63b596d1",
       "fixtureSha256": "8d016e2728fee0f541613703cc3bcec273ecb58e5a70a56df32a53598cab6372",
       "expectedSha256": "ae6d385ee4dcdb728c125bc8438cce4cb87366891c61c55a03224b4b03b887be",
@@ -12031,7 +12031,7 @@
         "id": "moonwater.bcf-to-vcf",
         "version": "1.0.0"
       },
-      "artifactSha256": "ad22b06de8eb685f4ab356ad0b61809b8ac5544b4aaffb6c2f28462c06d246c9",
+      "artifactSha256": "0af8178bab7bf7d8cb4104c71fe75ddf46b2ace851836a21996d8539fc70d74f",
       "configSha256": "50b1b61663ed35c5289b14dba4c5636c1be0753f4362d457e49f42f121ea5e4d",
       "fixtureSha256": "eed2821781c8e3e4038f6faa0dbf8fe4a248792d75a1cf4d0be983edbd4ab2ff",
       "expectedSha256": "c495bd223ce77f0dbd06ad7a5f061cb045e975487c8c9cb5532d72c4814b231e",
@@ -13054,7 +13054,7 @@
         "id": "moonwater.bgzf-compress",
         "version": "1.0.0"
       },
-      "artifactSha256": "e52ff573ae005fb8c7db24ccc868553cee61cc3e7df83b34f2af6bd4027b6659",
+      "artifactSha256": "adc3c69c5fd743333eb394bd3d322cc3ca9f0b351e9f8ad1fc875914af796b6e",
       "configSha256": "727bb30971ea0e1d1c7cc6e4dd9dd7a5d4c52bdacdab144675ab0e8a79cd0033",
       "fixtureSha256": "c2ead069d69506c24b118c1428b145bc641a4579ad68ef222924c46286ebf6a0",
       "expectedSha256": "7ec23bd7a5fb1e5dbefc94752566594f5d96eb85c475e180117cb47988e7724a",
@@ -13087,7 +13087,7 @@
         "id": "moonwater.bgzf-compress",
         "version": "1.0.0"
       },
-      "artifactSha256": "e52ff573ae005fb8c7db24ccc868553cee61cc3e7df83b34f2af6bd4027b6659",
+      "artifactSha256": "adc3c69c5fd743333eb394bd3d322cc3ca9f0b351e9f8ad1fc875914af796b6e",
       "configSha256": "4055445e497675b10437b089827c58f862427577ae599d9e8f45589f1077b2a1",
       "fixtureSha256": "005d550a79d7c7ac65510faaab07772f23c8a8997d0e674d35615c16efdf6df6",
       "expectedSha256": "35c3b6dbe8d4318c8b4d6b49de1fe9c0aa04c21c3a658392efb1243d1d316e26",
@@ -13120,7 +13120,7 @@
         "id": "moonwater.bgzf-compress",
         "version": "1.0.0"
       },
-      "artifactSha256": "e52ff573ae005fb8c7db24ccc868553cee61cc3e7df83b34f2af6bd4027b6659",
+      "artifactSha256": "adc3c69c5fd743333eb394bd3d322cc3ca9f0b351e9f8ad1fc875914af796b6e",
       "configSha256": "727bb30971ea0e1d1c7cc6e4dd9dd7a5d4c52bdacdab144675ab0e8a79cd0033",
       "fixtureSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "expectedSha256": "d079906378251d29409f7f0f691113fd3b0049b5927b713e2704ca44ac743d48",
@@ -15133,7 +15133,7 @@
         "id": "moonwater.vcf-to-bcf",
         "version": "1.0.0"
       },
-      "artifactSha256": "d1d8c05a5ac36c3d0fad01a659d3c31abc84bbc0526c6e42c94a2ad1fc3219a5",
+      "artifactSha256": "441cbb8599589e963b63815be82183f83b73302b76e2657935c8e4ca3ba3e458",
       "configSha256": "c681faeebd6d947671741180017fa83efe93baad4f0a18c03340a3261e682f6c",
       "fixtureSha256": "f9b8357e163e83c2bb0c6b56937d80c3d2ca98162c1933fd60511c9d20b3e67b",
       "expectedSha256": "8d016e2728fee0f541613703cc3bcec273ecb58e5a70a56df32a53598cab6372",
@@ -15166,7 +15166,7 @@
         "id": "moonwater.vcf-to-bcf",
         "version": "1.0.0"
       },
-      "artifactSha256": "d1d8c05a5ac36c3d0fad01a659d3c31abc84bbc0526c6e42c94a2ad1fc3219a5",
+      "artifactSha256": "441cbb8599589e963b63815be82183f83b73302b76e2657935c8e4ca3ba3e458",
       "configSha256": "c681faeebd6d947671741180017fa83efe93baad4f0a18c03340a3261e682f6c",
       "fixtureSha256": "075de403e58a32e17211149303c06fcf9ec24d8ff08c16793301e2e3d00e57de",
       "expectedSha256": "eed2821781c8e3e4038f6faa0dbf8fe4a248792d75a1cf4d0be983edbd4ab2ff",

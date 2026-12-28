@@ -19,36 +19,7 @@ use crate::{BamError, BamHeader, Limits, ReferenceSeq};
 /// Default maximum decompressed bytes allowed when loading a `.bai`/`.tbi`/`.csi` index (256 MiB).
 pub const DEFAULT_MAX_INDEX_BYTES: usize = 256 * 1024 * 1024;
 
-/// BGZF virtual file offset (`coffset << 16 | uoffset`, SAMv1 §4.1.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct VirtualOffset(pub u64);
-
-impl VirtualOffset {
-    /// Construct a virtual offset from a 48-bit compressed block file offset and
-    /// 16-bit uncompressed in-block byte offset.
-    #[inline]
-    pub const fn from_parts(coffset: u64, uoffset: u16) -> Self {
-        Self((coffset << 16) | (uoffset as u64))
-    }
-
-    /// 0-based byte offset of the BGZF block start in the compressed file (`v >> 16`).
-    #[inline]
-    pub const fn coffset(self) -> u64 {
-        self.0 >> 16
-    }
-
-    /// 0-based byte offset inside the inflated BGZF block (`v & 0xFFFF`).
-    #[inline]
-    pub const fn uoffset(self) -> u16 {
-        (self.0 & 0xFFFF) as u16
-    }
-
-    /// Raw 64-bit packed representation.
-    #[inline]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-}
+pub use moonwater_bgzf::VirtualOffset;
 
 /// Half-open virtual-offset interval `[start, end)` in a BGZF-compressed file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

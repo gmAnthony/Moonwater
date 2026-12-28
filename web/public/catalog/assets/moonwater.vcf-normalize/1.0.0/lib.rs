@@ -2093,7 +2093,7 @@ impl VcfNormalizeStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.vcf-normalize` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.vcf-normalize` v1.0.0.
 ///
 /// Requires an exact JSON object containing `"refMismatchPolicy"` (`"reject"`
 /// or `"skip"`) and `"chromMismatchPolicy"` (`"reject"` or `"ignore"`). Rejects

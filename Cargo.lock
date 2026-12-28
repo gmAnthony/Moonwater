@@ -217,6 +217,7 @@ name = "moonwater-bamio"
 version = "1.0.0"
 dependencies = [
  "flate2",
+ "moonwater-bgzf",
 ]
 
 [[package]]
@@ -239,7 +240,7 @@ name = "moonwater-bcfio"
 version = "1.0.0"
 dependencies = [
  "flate2",
- "moonwater-bamio",
+ "moonwater-bgzf",
 ]
 
 [[package]]
@@ -405,10 +406,18 @@ name = "moonwater-bedio"
 version = "1.0.0"
 
 [[package]]
+name = "moonwater-bgzf"
+version = "1.0.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "moonwater-bgzf-compress"
 version = "1.0.0"
 dependencies = [
  "flate2",
+ "moonwater-bgzf",
 ]
 
 [[package]]

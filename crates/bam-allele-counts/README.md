@@ -1,4 +1,4 @@
-# `moonwater-bam-allele-counts` (`moonwater.bam-allele-counts` v0.1.0)
+# `moonwater-bam-allele-counts` (`moonwater.bam-allele-counts` v1.0.0)
 
 Exact streaming read-only SAMv1 §4.2 BAM per-site allele counts at plain-text VCF 4.x biallelic SNP sites.
 

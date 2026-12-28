@@ -146,7 +146,7 @@ pub fn normalize_chrom(chrom: &str) -> String {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bam-allele-counts` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bam-allele-counts` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Minimum mapping quality (`0..=255`, default `0`).
@@ -348,7 +348,7 @@ pub struct SiteAlleleCounts {
     pub strand_counts: Option<SiteStrandCounts>,
 }
 
-/// Complete exact summary produced by `moonwater.bam-allele-counts` v0.1.0.
+/// Complete exact summary produced by `moonwater.bam-allele-counts` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlleleCountsSummary {
     pub bgzf_eof_present: bool,
@@ -1331,7 +1331,7 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
     acc.finish(bgzf_eof_present)
 }
 
-/// Parse strict scientific configuration JSON for `moonwater.bam-allele-counts` v0.1.0.
+/// Parse strict scientific configuration JSON for `moonwater.bam-allele-counts` v1.0.0.
 ///
 /// Accepts `{}` (resolving all defaults) or any subset of:
 /// `minMapq`, `minBaseq`, `primaryOnly`, `nonSnpPolicy`,

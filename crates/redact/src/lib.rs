@@ -198,7 +198,7 @@ impl InfoPolicy {
     }
 }
 
-/// Scientific configuration for `moonwater.redact` v0.1.0.
+/// Scientific configuration for `moonwater.redact` v1.0.0.
 ///
 /// `format` and `seed` are required explicit choices (zero auto-detection and
 /// zero ambient randomness).
@@ -2142,7 +2142,7 @@ impl RedactStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.redact` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.redact` v1.0.0.
 ///
 /// Requires explicit `format` and `seed`. Optional fields (`qualities`,
 /// `preserveMateSuffix`, `chromPolicy`, `coordinateShift`, `infoPolicy`) default

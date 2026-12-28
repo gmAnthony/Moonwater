@@ -1,10 +1,10 @@
 //! Moonwater Shared Format Adapter: `moonwater-bcfio`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: GA4GH VCFv4.2/4.3 & BCFv2.2 binary specification, ADR-0019 Phase 2C,
-//! Constitution Article 10
+//! ADR-0031, Constitution Article 10
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional format adapter crate reusing ADR-0004 `flate2 1.1.11`
-//! (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`) and `moonwater-bamio`'s BGZF writer.
+//! (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`) and `moonwater-bgzf`.
 //! Zero new external crates in `Cargo.lock`, zero C dependencies,
 //! `#![forbid(unsafe_code)]`, portable across native, `wasm32-unknown-unknown`,
 //! and `wasm32-wasip1`.
@@ -12,7 +12,7 @@
 //! Provenance notice: This crate is designed to be inspected and copied
 //! directly into your own codebase. If you modify these files, update their
 //! provenance identifiers—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 
 #![forbid(unsafe_code)]
 
@@ -35,7 +35,7 @@ pub use push::{BcfEvent, PushBcfDecoder, PushBcfError};
 pub use reader::BcfReader;
 pub use writer::BcfWriter;
 
-pub use moonwater_bamio::{
+pub use moonwater_bgzf::{
     BgzfWriter, BGZF_EOF_BLOCK, DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL,
 };
 

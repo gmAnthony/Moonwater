@@ -356,7 +356,7 @@ pub fn compute_bed_stats<R: BufRead>(
     })
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-stats` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-stats` v1.0.0.
 ///
 /// Accepts strictly the empty JSON object `{}` (with optional JSON whitespace)
 /// and rejects unknown keys, non-object JSON, invalid UTF-8, or trailing bytes.

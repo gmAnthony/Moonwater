@@ -28,9 +28,9 @@ Layouts:
   single-file  Pure-std tools (moonwater.chrom-rename, moonwater.mlp-infer,
                moonwater.seq-detect) emit <DIR>/<module>.rs verbatim plus a
                short README.md showing `mod <module>;` usage.
-  path-crates  seqio-, bedio-, vcfio-, gffio-, and bamio-backed tools emit
-               standalone Cargo path crates under
-               <DIR>/moonwater-{seqio,bedio,vcfio,gffio,bamio}/ and
+  path-crates  seqio-, bedio-, vcfio-, gffio-, bgzf-, bamio-, and bcfio-backed
+               tools emit standalone Cargo path crates under
+               <DIR>/moonwater-{seqio,bedio,vcfio,gffio,bgzf,bamio,bcfio}/ and
                <DIR>/<crate>/ that build with `cargo check` / `cargo test`
                outside the Moonwater workspace.
 
@@ -60,7 +60,7 @@ impl VendorLayout {
     }
 }
 
-/// Internal shared parser crate required by a `PathCrates` tool.
+/// Internal shared parser/codec crate required by a `PathCrates` tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[allow(clippy::enum_variant_names)]
 enum SharedDep {
@@ -68,6 +68,7 @@ enum SharedDep {
     BedIo,
     VcfIo,
     GffIo,
+    Bgzf,
     BamIo,
     BcfIo,
 }
@@ -221,6 +222,27 @@ const GFFIO_SOURCES: &[EmbeddedSource] = &[
     EmbeddedSource {
         rel_path: "src/record.rs",
         contents: include_str!("../../gffio/src/record.rs"),
+    },
+];
+
+const BGZF_CARGO_TOML: &str = include_str!("../../bgzf/Cargo.toml");
+
+const BGZF_SOURCES: &[EmbeddedSource] = &[
+    EmbeddedSource {
+        rel_path: "src/lib.rs",
+        contents: include_str!("../../bgzf/src/lib.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/block.rs",
+        contents: include_str!("../../bgzf/src/block.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/reader.rs",
+        contents: include_str!("../../bgzf/src/reader.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/writer.rs",
+        contents: include_str!("../../bgzf/src/writer.rs"),
     },
 ];
 
@@ -545,7 +567,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_bgzf_compress",
         layout: VendorLayout::PathCrates,
         external_dependencies: 1,
-        shared_deps: &[],
+        shared_deps: &[SharedDep::Bgzf],
         cargo_toml: include_str!("../../bgzf-compress/Cargo.toml"),
         lib_rs: include_str!("../../bgzf-compress/src/lib.rs"),
     },
@@ -852,6 +874,9 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
             "moonwater-gffio = { path = \"../gffio\" }" => {
                 "moonwater-gffio = { path = \"../moonwater-gffio\" }".to_string()
             }
+            "moonwater-bgzf = { path = \"../bgzf\" }" => {
+                "moonwater-bgzf = { path = \"../moonwater-bgzf\" }".to_string()
+            }
             "moonwater-bamio = { path = \"../bamio\" }" => {
                 "moonwater-bamio = { path = \"../moonwater-bamio\" }".to_string()
             }
@@ -981,20 +1006,20 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
         ],
         VendorLayout::PathCrates => {
             let mut files = Vec::new();
-            let mut emitted_bamio = false;
+            let mut emitted_bgzf = false;
             for &dep in tool.shared_deps {
-                if dep == SharedDep::BamIo {
-                    emitted_bamio = true;
+                if dep == SharedDep::Bgzf {
+                    emitted_bgzf = true;
                 }
-                if dep == SharedDep::BcfIo && !emitted_bamio {
-                    emitted_bamio = true;
+                if matches!(dep, SharedDep::BamIo | SharedDep::BcfIo) && !emitted_bgzf {
+                    emitted_bgzf = true;
                     files.push(VendorFile {
-                        rel_path: "moonwater-bamio/Cargo.toml".to_string(),
-                        contents: standalone_cargo_toml(BAMIO_CARGO_TOML),
+                        rel_path: "moonwater-bgzf/Cargo.toml".to_string(),
+                        contents: standalone_cargo_toml(BGZF_CARGO_TOML),
                     });
-                    for src in BAMIO_SOURCES {
+                    for src in BGZF_SOURCES {
                         files.push(VendorFile {
-                            rel_path: format!("moonwater-bamio/{}", src.rel_path),
+                            rel_path: format!("moonwater-bgzf/{}", src.rel_path),
                             contents: src.contents.to_string(),
                         });
                     }
@@ -1004,6 +1029,7 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
                     SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
                     SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
                     SharedDep::GffIo => ("moonwater-gffio", GFFIO_CARGO_TOML, GFFIO_SOURCES),
+                    SharedDep::Bgzf => ("moonwater-bgzf", BGZF_CARGO_TOML, BGZF_SOURCES),
                     SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
                     SharedDep::BcfIo => ("moonwater-bcfio", BCFIO_CARGO_TOML, BCFIO_SOURCES),
                 };
@@ -1057,8 +1083,8 @@ pub fn emit_path_crates_for_tools(tools: &[&VendorTool], prefix: &str) -> Vec<Ve
     for &tool in tools {
         unique_tools.insert((tool.id, tool.version), tool);
         for &dep in tool.shared_deps {
-            if dep == SharedDep::BcfIo {
-                shared_deps.insert(SharedDep::BamIo);
+            if matches!(dep, SharedDep::BamIo | SharedDep::BcfIo) {
+                shared_deps.insert(SharedDep::Bgzf);
             }
             shared_deps.insert(dep);
         }
@@ -1071,6 +1097,7 @@ pub fn emit_path_crates_for_tools(tools: &[&VendorTool], prefix: &str) -> Vec<Ve
             SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
             SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
             SharedDep::GffIo => ("moonwater-gffio", GFFIO_CARGO_TOML, GFFIO_SOURCES),
+            SharedDep::Bgzf => ("moonwater-bgzf", BGZF_CARGO_TOML, BGZF_SOURCES),
             SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
             SharedDep::BcfIo => ("moonwater-bcfio", BCFIO_CARGO_TOML, BCFIO_SOURCES),
         };
@@ -1433,12 +1460,31 @@ mod tests {
                             SharedDep::GffIo => assert!(tool_toml
                                 .contents
                                 .contains("moonwater-gffio = { path = \"../moonwater-gffio\" }")),
+                            SharedDep::Bgzf => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-bgzf = { path = \"../moonwater-bgzf\" }")),
                             SharedDep::BamIo => assert!(tool_toml
                                 .contents
                                 .contains("moonwater-bamio = { path = \"../moonwater-bamio\" }")),
-                            SharedDep::BcfIo => assert!(tool_toml
-                                .contents
-                                .contains("moonwater-bcfio = { path = \"../moonwater-bcfio\" }")),
+                            SharedDep::BcfIo => {
+                                assert!(tool_toml.contents.contains(
+                                    "moonwater-bcfio = { path = \"../moonwater-bcfio\" }"
+                                ));
+                                assert!(
+                                    files
+                                        .iter()
+                                        .any(|f| f.rel_path == "moonwater-bgzf/Cargo.toml"),
+                                    "{} should emit moonwater-bgzf",
+                                    tool.id
+                                );
+                                assert!(
+                                    !files
+                                        .iter()
+                                        .any(|f| f.rel_path == "moonwater-bamio/Cargo.toml"),
+                                    "{} should no longer depend sideways on moonwater-bamio",
+                                    tool.id
+                                );
+                            }
                         }
                     }
 

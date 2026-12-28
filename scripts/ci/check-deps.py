@@ -20,7 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # Optional adapter crates explicitly permitted to depend on ADR-approved crates.
 APPROVED_ADAPTER_CRATES: dict[str, str] = {
-    "moonwater-bamio": "ADR-0012 Option 2A (shared streaming SAMv1 §4.2 BAM binary reader reusing ADR-0004 flate2)",
+    "moonwater-bgzf": "ADR-0031 (shared pure-Rust SAMv1 §4.1 BGZF framing, streaming reader/inflater, and deterministic parallel writer reusing ADR-0004 flate2)",
+    "moonwater-bamio": "ADR-0012 Option 2A / ADR-0031 (shared streaming SAMv1 §4.2 BAM binary reader/writer reusing moonwater-bgzf / ADR-0004 flate2)",
     "moonwater-bam-allele-counts": "ADR-0012 Option 2A (read-only SAMv1 BAM per-site allele-count adapter reusing moonwater-bamio + moonwater-vcfio)",
     "moonwater-bam-allele-counts-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v2 wrapper for bam-allele-counts)",
     "moonwater-bam-cat": "ADR-0026 (zero-recompression streaming SAMv1 BAM concatenation adapter reusing moonwater-bamio / ADR-0004 flate2)",
@@ -41,16 +42,16 @@ APPROVED_ADAPTER_CRATES: dict[str, str] = {
     "moonwater-bam-stats-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v1 wrapper for bam-stats)",
     "moonwater-bam-umi-stats": "ADR-0019 Phase 2B (streaming SAMv1 BAM UMI RX/MI family-size QC adapter reusing moonwater-bamio / ADR-0004 flate2)",
     "moonwater-bam-umi-stats-wasm": "ADR-0019 Phase 2B (WASM moonwater-abi-v1 + moonwater-stream-v1 wrapper for bam-umi-stats)",
-    "moonwater-bcfio": "ADR-0019 Phase 2C (shared pure-Rust GA4GH BCFv2.2 binary reader/writer reusing moonwater-bamio & ADR-0004 flate2)",
+    "moonwater-bcfio": "ADR-0019 Phase 2C / ADR-0031 (shared pure-Rust GA4GH BCFv2.2 binary reader/writer reusing moonwater-bgzf & ADR-0004 flate2)",
     "moonwater-bcf-to-vcf": "ADR-0019 Phase 2C (streaming GA4GH BCFv2.2 -> VCF 4.x adapter reusing moonwater-bcfio)",
     "moonwater-bcf-to-vcf-wasm": "ADR-0019 Phase 2C (WASM moonwater-abi-v1 + moonwater-stream-v1 wrapper for bcf-to-vcf)",
     "moonwater-vcf-to-bcf": "ADR-0019 Phase 2C (streaming VCF 4.x -> GA4GH BCFv2.2 adapter reusing moonwater-bcfio)",
     "moonwater-vcf-to-bcf-wasm": "ADR-0019 Phase 2C (WASM moonwater-abi-v1 + moonwater-stream-v1 wrapper for vcf-to-bcf)",
-    "moonwater-bgzf-compress": "ADR-0012 Option 1A (SAMv1 BGZF / RFC 1952 gzip compression optional adapter reusing ADR-0004 flate2)",
+    "moonwater-bgzf-compress": "ADR-0012 Option 1A / ADR-0031 (SAMv1 BGZF / RFC 1952 gzip compression optional adapter reusing moonwater-bgzf / ADR-0004 flate2)",
     "moonwater-bgzf-compress-wasm": "ADR-0012 Option 1A (WASM moonwater-abi-v1 wrapper for bgzf-compress reusing ADR-0004 flate2)",
     "moonwater-gzip-decompress": "ADR-0004 (RFC 1952 gzip/BGZF optional boundary adapter)",
     "moonwater-gzip-decompress-wasm": "ADR-0004 (WASM moonwater-abi-v1 wrapper for gzip-decompress)",
-    "moonwater-cli": "ADR-0004 / ADR-0012 (unified CLI wiring approved optional adapters)",
+    "moonwater-cli": "ADR-0004 / ADR-0012 / ADR-0031 (unified CLI wiring approved optional adapters)",
 }
 
 # Exact external crate names approved under recorded ADRs (Constitution Article 10).

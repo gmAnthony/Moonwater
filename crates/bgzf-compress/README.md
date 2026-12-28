@@ -1,4 +1,4 @@
-# `moonwater-bgzf-compress` (`moonwater.bgzf-compress` v0.1.0)
+# `moonwater-bgzf-compress` (`moonwater.bgzf-compress` v1.0.0)
 
 Deterministic streaming SAMv1 §4.1 BGZF and RFC 1952 gzip compression adapter microtool.
 

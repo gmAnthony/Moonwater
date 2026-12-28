@@ -32,27 +32,11 @@ use std::fmt;
 use std::io::{self, Read, Write};
 
 use flate2::write::DeflateEncoder;
-use flate2::{Compress, Compression, Crc, FlushCompress, Status};
-
-/// Maximum uncompressed payload bytes per BGZF block (`0xFF00` = 65,280 bytes),
-/// matching `htslib`/`bgzip` block partitioning and leaving headroom below the
-/// SAMv1 §4.1 65,536-byte compressed block ceiling.
-pub const BGZF_MAX_ISIZE: usize = 65_280;
-
-/// Strict SAMv1 §4.1 maximum total byte length of any single BGZF block (`BSIZE + 1 <= 65,536`).
-pub const BGZF_MAX_BLOCK_SIZE: usize = 65_536;
-
-/// Default DEFLATE compression level (balanced speed/ratio).
-pub const DEFAULT_COMPRESSION_LEVEL: u32 = 6;
-
-/// Maximum valid DEFLATE compression level (`0..=9`).
-pub const MAX_COMPRESSION_LEVEL: u32 = 9;
-
-/// Canonical 28-byte SAMv1 §4.1.2 empty BGZF EOF block appended unconditionally to every BGZF stream.
-pub const BGZF_EOF_BLOCK: [u8; 28] = [
-    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x06, 0x00, 0x42, 0x43, 0x02, 0x00,
-    0x1b, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
+use flate2::{Compression, Crc};
+pub use moonwater_bgzf::{
+    BGZF_EOF_BLOCK, BGZF_MAX_BLOCK_SIZE, BGZF_MAX_ISIZE, DEFAULT_COMPRESSION_LEVEL,
+    MAX_COMPRESSION_LEVEL,
+};
 
 /// Canonical 20-byte empty RFC 1952 gzip member emitted for 0-byte input in `"gzip"` mode
 /// (`MTIME = 0`, `XFL = 0`, `OS = 255`, no `FNAME`/`FCOMMENT`).
@@ -63,9 +47,6 @@ pub const EMPTY_GZIP_MEMBER: [u8; 20] = [
 
 /// Deterministic 10-byte RFC 1952 gzip header for `"gzip"` mode (`FLG = 0`, `MTIME = 0`, `XFL = 0`, `OS = 255`).
 const GZIP_FIXED_HEADER: [u8; 10] = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff];
-
-/// Fixed BGZF header (18 bytes) + trailer (8 bytes) framing overhead per block.
-const BGZF_FRAMING_OVERHEAD: usize = 18 + 8;
 
 /// Output container format for `moonwater.bgzf-compress`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,7 +77,7 @@ impl Format {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bgzf-compress` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bgzf-compress` v1.0.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     /// Output container format (`"bgzf"` or `"gzip"`, default `"bgzf"`).
@@ -242,342 +223,27 @@ fn read_chunk_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Resul
     Ok(filled)
 }
 
-/// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
-/// appending exact deterministic bytes into `out` and strictly enforcing
-/// `block_len <= 65,536` (`BSIZE <= 65,535`). Returns `(bytes_written, blocks_emitted)`.
-fn deflate_into_scratch(
-    chunk: &[u8],
-    compressor: &mut Compress,
-    scratch: &mut Vec<u8>,
-) -> io::Result<()> {
-    compressor.reset();
-    scratch.clear();
-    let initial_cap = chunk.len().saturating_add(128).max(256);
-    if scratch.capacity() < initial_cap {
-        scratch.reserve(initial_cap - scratch.capacity());
-    }
-    let mut consumed = 0usize;
-    loop {
-        if scratch.len() == scratch.capacity() {
-            scratch.reserve(4096);
-        }
-        let before_in = compressor.total_in();
-        let before_out = compressor.total_out();
-        let status = compressor
-            .compress_vec(&chunk[consumed..], scratch, FlushCompress::Finish)
-            .map_err(|e| io::Error::other(format!("DEFLATE compression error: {e}")))?;
-        let d_in = (compressor.total_in() - before_in) as usize;
-        let d_out = (compressor.total_out() - before_out) as usize;
-        consumed += d_in;
-        match status {
-            Status::StreamEnd => return Ok(()),
-            Status::Ok | Status::BufError => {
-                if d_in == 0 && d_out == 0 {
-                    scratch.reserve(4096);
-                }
-            }
-        }
-    }
-}
-
-fn encode_bgzf_chunk_into(
-    chunk: &[u8],
-    compressor: &mut Compress,
-    scratch: &mut Vec<u8>,
-    out: &mut Vec<u8>,
-) -> io::Result<(u64, u64)> {
-    debug_assert!(!chunk.is_empty());
-
-    deflate_into_scratch(chunk, compressor, scratch)?;
-
-    let block_len = BGZF_FRAMING_OVERHEAD.saturating_add(scratch.len());
-    if block_len > BGZF_MAX_BLOCK_SIZE {
-        // Pathological incompressible expansion: deterministically split in half until
-        // every emitted block strictly satisfies SAMv1 §4.1 (BSIZE + 1 <= 65,536).
-        debug_assert!(chunk.len() > 1);
-        let mid = chunk.len() / 2;
-        let (bytes_left, blocks_left) =
-            encode_bgzf_chunk_into(&chunk[..mid], compressor, scratch, out)?;
-        let (bytes_right, blocks_right) =
-            encode_bgzf_chunk_into(&chunk[mid..], compressor, scratch, out)?;
-        return Ok((bytes_left + bytes_right, blocks_left + blocks_right));
-    }
-
-    let bsize = (block_len - 1) as u16;
-    let bsize_le = bsize.to_le_bytes();
-    let header: [u8; 18] = [
-        0x1f,
-        0x8b,
-        0x08,
-        0x04, // FEXTRA
-        0x00,
-        0x00,
-        0x00,
-        0x00, // MTIME = 0
-        0x00, // XFL = 0
-        0xff, // OS = 255 (unknown)
-        0x06,
-        0x00, // XLEN = 6
-        b'B',
-        b'C', // SI1 = 'B', SI2 = 'C'
-        0x02,
-        0x00, // SLEN = 2
-        bsize_le[0],
-        bsize_le[1], // BSIZE = block_len - 1
-    ];
-
-    let mut crc = Crc::new();
-    crc.update(chunk);
-    let crc32_le = crc.sum().to_le_bytes();
-    let isize_le = (chunk.len() as u32).to_le_bytes();
-
-    out.reserve(block_len);
-    out.extend_from_slice(&header);
-    out.extend_from_slice(scratch);
-    out.extend_from_slice(&crc32_le);
-    out.extend_from_slice(&isize_le);
-
-    Ok((block_len as u64, 1))
-}
-
-fn compress_bgzf<R: Read, W: Write>(
+fn compress_bgzf_via_writer<R: Read, W: Write>(
     mut reader: R,
-    mut writer: W,
-    level: Compression,
+    writer: W,
+    compression_level: u32,
+    threads: usize,
 ) -> Result<CompressStats, Error> {
+    let mut bgzf = moonwater_bgzf::BgzfWriter::with_threads(writer, compression_level, threads)
+        .map_err(Error::Io)?;
     let mut buf = vec![0u8; BGZF_MAX_ISIZE];
-    let mut compressor = Compress::new(level, false);
-    let mut scratch = Vec::with_capacity(BGZF_MAX_BLOCK_SIZE);
-    let mut out_buf = Vec::with_capacity(BGZF_MAX_BLOCK_SIZE);
-    let mut input_bytes: u64 = 0;
-    let mut output_bytes: u64 = 0;
-    let mut blocks: u64 = 0;
-
     loop {
         let n = read_chunk_exact_or_eof(&mut reader, &mut buf).map_err(Error::Io)?;
         if n == 0 {
             break;
         }
-        input_bytes = input_bytes.saturating_add(n as u64);
-        out_buf.clear();
-        let (written, emitted) =
-            encode_bgzf_chunk_into(&buf[..n], &mut compressor, &mut scratch, &mut out_buf)
-                .map_err(Error::Io)?;
-        writer.write_all(&out_buf).map_err(Error::Io)?;
-        output_bytes = output_bytes.saturating_add(written);
-        blocks = blocks.saturating_add(emitted);
+        bgzf.write_all(&buf[..n]).map_err(Error::Io)?;
     }
-
-    writer.write_all(&BGZF_EOF_BLOCK).map_err(Error::Io)?;
-    output_bytes = output_bytes.saturating_add(BGZF_EOF_BLOCK.len() as u64);
-    blocks = blocks.saturating_add(1);
-
+    let (_, stats) = bgzf.finish_with_stats().map_err(Error::Io)?;
     Ok(CompressStats {
-        input_bytes,
-        output_bytes,
-        blocks,
-    })
-}
-
-/// Deterministic order-preserving parallel SAMv1 §4.1 BGZF compressor (`Limits::threads > 1`,
-/// ADR-0006 Pattern 2 / ADR-0017 Pillar 4).
-///
-/// The calling thread owns both `reader` and `writer` (no `Send` bounds required),
-/// reads fixed `65,280`-byte chunks, enforces `in_flight + reorder_buf.len() <= 4 * threads`
-/// for deadlock-free bounded memory, and emits blocks strictly in chunk order so output
-/// bytes and `CompressStats` are bit-for-bit identical to `threads == 1`.
-#[cfg(not(target_arch = "wasm32"))]
-fn compress_bgzf_parallel<R: Read, W: Write>(
-    mut reader: R,
-    mut writer: W,
-    level: Compression,
-    threads: usize,
-) -> Result<CompressStats, Error> {
-    use std::collections::BTreeMap;
-    use std::sync::{mpsc, Arc, Mutex};
-
-    struct ChunkJob {
-        chunk_id: u64,
-        plain: Vec<u8>,
-        out: Vec<u8>,
-    }
-
-    struct CompressedChunk {
-        chunk_id: u64,
-        plain: Vec<u8>,
-        result: io::Result<(Vec<u8>, u64)>,
-    }
-
-    let max_in_flight = threads.saturating_mul(4).max(4);
-
-    let (input_bytes, output_bytes, blocks) = std::thread::scope(|scope| {
-        let (work_tx, work_rx) = mpsc::sync_channel::<ChunkJob>(max_in_flight);
-        let work_rx = Arc::new(Mutex::new(work_rx));
-        let (out_tx, out_rx) = mpsc::sync_channel::<CompressedChunk>(max_in_flight);
-
-        let mut handles = Vec::with_capacity(threads);
-        for _ in 0..threads {
-            let rx = Arc::clone(&work_rx);
-            let tx = out_tx.clone();
-            handles.push(scope.spawn(move || {
-                let mut compressor = Compress::new(level, false);
-                let mut scratch = Vec::with_capacity(BGZF_MAX_BLOCK_SIZE);
-                loop {
-                    let job = {
-                        let guard = rx.lock().expect("bgzf-compress work queue poisoned");
-                        guard.recv()
-                    };
-                    let Ok(mut job) = job else {
-                        break;
-                    };
-                    job.out.clear();
-                    let res = encode_bgzf_chunk_into(
-                        &job.plain,
-                        &mut compressor,
-                        &mut scratch,
-                        &mut job.out,
-                    );
-                    let msg = CompressedChunk {
-                        chunk_id: job.chunk_id,
-                        plain: job.plain,
-                        result: res.map(|(_, emitted)| (job.out, emitted)),
-                    };
-                    if tx.send(msg).is_err() {
-                        break;
-                    }
-                }
-            }));
-        }
-
-        drop(work_rx);
-        drop(out_tx);
-
-        let mut work_tx = Some(work_tx);
-        let mut next_read_id: u64 = 0;
-        let mut next_write_id: u64 = 0;
-        let mut in_flight: usize = 0;
-        let mut reader_done = false;
-        let mut reader_err: Option<Error> = None;
-        let mut reorder_buf: BTreeMap<u64, io::Result<(Vec<u8>, u64)>> = BTreeMap::new();
-        let mut free_plain_bufs: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
-        let mut free_out_bufs: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
-
-        let mut input_bytes: u64 = 0;
-        let mut output_bytes: u64 = 0;
-        let mut blocks: u64 = 0;
-
-        let loop_res: Result<(u64, u64, u64), Error> = loop {
-            while let Ok(msg) = out_rx.try_recv() {
-                in_flight -= 1;
-                if free_plain_bufs.len() < max_in_flight {
-                    free_plain_bufs.push(msg.plain);
-                }
-                reorder_buf.insert(msg.chunk_id, msg.result);
-            }
-
-            let mut emit_err: Option<Error> = None;
-            while let Some(outcome) = reorder_buf.remove(&next_write_id) {
-                next_write_id += 1;
-                match outcome {
-                    Ok((bytes, emitted)) => {
-                        let write_res = writer.write_all(&bytes);
-                        let written = bytes.len() as u64;
-                        if free_out_bufs.len() < max_in_flight {
-                            free_out_bufs.push(bytes);
-                        }
-                        if let Err(io_err) = write_res {
-                            emit_err = Some(Error::Io(io_err));
-                            break;
-                        }
-                        output_bytes = output_bytes.saturating_add(written);
-                        blocks = blocks.saturating_add(emitted);
-                    }
-                    Err(io_err) => {
-                        emit_err = Some(Error::Io(io_err));
-                        break;
-                    }
-                }
-            }
-            if let Some(err) = emit_err {
-                break Err(err);
-            }
-
-            if reader_done && next_write_id == next_read_id {
-                if let Some(err) = reader_err.take() {
-                    break Err(err);
-                }
-                break Ok((input_bytes, output_bytes, blocks));
-            }
-
-            if !reader_done && (in_flight + reorder_buf.len()) < max_in_flight {
-                let mut plain = free_plain_bufs
-                    .pop()
-                    .unwrap_or_else(|| vec![0u8; BGZF_MAX_ISIZE]);
-                plain.resize(BGZF_MAX_ISIZE, 0);
-                match read_chunk_exact_or_eof(&mut reader, &mut plain) {
-                    Ok(0) => {
-                        reader_done = true;
-                        work_tx = None;
-                    }
-                    Ok(n) => {
-                        plain.truncate(n);
-                        input_bytes = input_bytes.saturating_add(n as u64);
-                        let out = free_out_bufs
-                            .pop()
-                            .unwrap_or_else(|| Vec::with_capacity(BGZF_MAX_BLOCK_SIZE));
-                        let job = ChunkJob {
-                            chunk_id: next_read_id,
-                            plain,
-                            out,
-                        };
-                        if let Some(tx) = work_tx.as_ref() {
-                            if tx.send(job).is_ok() {
-                                next_read_id += 1;
-                                in_flight += 1;
-                            } else {
-                                reader_done = true;
-                                work_tx = None;
-                            }
-                        }
-                    }
-                    Err(io_err) => {
-                        reader_err = Some(Error::Io(io_err));
-                        reader_done = true;
-                        work_tx = None;
-                    }
-                }
-            } else {
-                match out_rx.recv() {
-                    Ok(msg) => {
-                        in_flight -= 1;
-                        if free_plain_bufs.len() < max_in_flight {
-                            free_plain_bufs.push(msg.plain);
-                        }
-                        reorder_buf.insert(msg.chunk_id, msg.result);
-                    }
-                    Err(_) => {
-                        if let Some(err) = reader_err.take() {
-                            break Err(err);
-                        }
-                        break Ok((input_bytes, output_bytes, blocks));
-                    }
-                }
-            }
-        };
-
-        drop(work_tx);
-        drop(out_rx);
-        for handle in handles {
-            handle.join().expect("bgzf-compress worker thread panicked");
-        }
-        loop_res
-    })?;
-
-    writer.write_all(&BGZF_EOF_BLOCK).map_err(Error::Io)?;
-    Ok(CompressStats {
-        input_bytes,
-        output_bytes: output_bytes.saturating_add(BGZF_EOF_BLOCK.len() as u64),
-        blocks: blocks.saturating_add(1),
+        input_bytes: stats.input_bytes,
+        output_bytes: stats.output_bytes,
+        blocks: stats.blocks,
     })
 }
 
@@ -684,16 +350,11 @@ pub fn compress_with_limits<R: Read, W: Write>(
     if limits.threads == 0 {
         return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
     }
-    let level = Compression::new(config.compression_level);
     match config.format {
         Format::Bgzf => {
-            #[cfg(not(target_arch = "wasm32"))]
-            if limits.threads > 1 {
-                return compress_bgzf_parallel(reader, writer, level, limits.threads);
-            }
-            compress_bgzf(reader, writer, level)
+            compress_bgzf_via_writer(reader, writer, config.compression_level, limits.threads)
         }
-        Format::Gzip => compress_gzip(reader, writer, level),
+        Format::Gzip => compress_gzip(reader, writer, Compression::new(config.compression_level)),
     }
 }
 
@@ -704,7 +365,7 @@ pub fn compress_to_vec(input: &[u8], config: &Config) -> Result<(Vec<u8>, Compre
     Ok((out, stats))
 }
 
-/// Parse the strict JSON configuration object for `moonwater.bgzf-compress` v0.1.0.
+/// Parse the strict JSON configuration object for `moonwater.bgzf-compress` v1.0.0.
 ///
 /// Accepted fields (both optional; defaults applied explicitly):
 /// - `"format"`: `"bgzf"` (default) or `"gzip"`

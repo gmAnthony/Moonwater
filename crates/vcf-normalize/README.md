@@ -1,4 +1,4 @@
-# `moonwater-vcf-normalize` (`moonwater.vcf-normalize` v0.1.0)
+# `moonwater-vcf-normalize` (`moonwater.vcf-normalize` v1.0.0)
 
 Exact Tan, Abecasis & Kang (2015) Algorithm 1 joint parsimony and
 left-alignment of plain-text VCF 4.x variants against an explicit plain-text

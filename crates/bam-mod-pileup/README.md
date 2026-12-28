@@ -1,4 +1,4 @@
-# `moonwater-bam-mod-pileup` (`moonwater.bam-mod-pileup` v0.1.0)
+# `moonwater-bam-mod-pileup` (`moonwater.bam-mod-pileup` v1.0.0)
 
 Exact streaming SAMv1 §1.7 `MM`/`ML` BAM base-modification pileup microtool (`#![forbid(unsafe_code)]`, optional read-only format adapter reusing `moonwater-bamio` / ADR-0004 `flate2 1.1.11` with **zero new external crates**).
 

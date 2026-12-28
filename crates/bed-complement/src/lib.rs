@@ -489,7 +489,7 @@ pub fn complement_intervals<RI: BufRead, RG: BufRead, W: Write>(
     })
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-complement` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-complement` v1.0.0.
 ///
 /// Accepts a JSON object with optional `"chromOrder"` (`"genome"` | `"lexicographic"`,
 /// default `"genome"`) and `"chromMismatchPolicy"` (`"reject"` | `"ignore"`, default

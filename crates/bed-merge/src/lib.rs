@@ -261,7 +261,7 @@ fn io_err_from_write(err: std::io::Error) -> BedIoError {
     write_bed3(&mut fw, "x", 0, 1).expect_err("failing writer always errors")
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-merge` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-merge` v1.0.0.
 ///
 /// Requires an exact JSON object containing `"distance"` (integer `0..=1_000_000_000`).
 /// Rejects missing fields, unknown keys, duplicate keys, non-integer numbers,

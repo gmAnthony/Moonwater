@@ -1,4 +1,4 @@
-# `moonwater-bed-nuc` (`moonwater.bed-nuc` v0.1.0)
+# `moonwater-bed-nuc` (`moonwater.bed-nuc` v1.0.0)
 
 Exact 2-input genomic interval nucleotide composition profiler over plain-text
 BED3+ intervals (`intervals`) and a plain-text FASTA reference (`reference`),

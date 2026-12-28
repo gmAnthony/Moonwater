@@ -36,7 +36,7 @@ use std::io::{self, BufRead, Read, Write};
 
 use moonwater_bedio::{Genome, GenomeError, GenomeErrorKind, Limits as BedIoLimits};
 
-/// Scientific configuration for `moonwater.bed-windows` v0.1.0.
+/// Scientific configuration for `moonwater.bed-windows` v1.0.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     /// Target window size in base pairs (`>= 1`).
@@ -538,7 +538,7 @@ pub fn generate_windows<R: BufRead, W: Write>(
     })
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-windows` v0.1.0
+/// Parse scientific configuration JSON for `moonwater.bed-windows` v1.0.0
 /// (`schema.moonwater.bed-windows.v1`).
 ///
 /// Requires explicit `"windowSize"` (`u64 >= 1`), with optional `"stepSize"`

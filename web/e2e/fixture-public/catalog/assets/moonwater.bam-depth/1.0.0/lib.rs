@@ -106,7 +106,7 @@ impl ChromMismatchPolicy {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bam-depth` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bam-depth` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Minimum mapping quality (`0..=255`, default `0`).
@@ -297,7 +297,7 @@ pub struct PanelQcSummary {
     pub dropout_targets: Vec<DropoutTarget>,
 }
 
-/// Complete exact summary produced by `moonwater.bam-depth` v0.1.0.
+/// Complete exact summary produced by `moonwater.bam-depth` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepthSummary {
     pub bgzf_eof_present: bool,
@@ -1373,7 +1373,7 @@ pub fn compute_depth<RB: Read, RT: BufRead>(
     acc.finish(bgzf_eof_present)
 }
 
-/// Parse strict scientific configuration JSON for `moonwater.bam-depth` v0.1.0.
+/// Parse strict scientific configuration JSON for `moonwater.bam-depth` v1.0.0.
 ///
 /// Accepts `{}` (resolving all defaults) or any subset of:
 /// `minMapq`, `primaryOnly`, `countDeletions`, `depthThresholds`,

@@ -346,7 +346,7 @@ pub fn compute_gff_stats<R: BufRead>(
     })
 }
 
-/// Parse scientific configuration JSON for `moonwater.gff-stats` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.gff-stats` v1.0.0.
 ///
 /// Requires `{"format":"gff3"}` or `{"format":"gtf"}` and rejects missing
 /// `format`, unknown keys, duplicate keys, non-object JSON, invalid UTF-8, or

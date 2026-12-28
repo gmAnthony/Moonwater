@@ -384,7 +384,7 @@ pub fn intersect_intervals<RA: BufRead, RB: BufRead, W: Write>(
     })
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-intersect` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-intersect` v1.0.0.
 ///
 /// Requires an exact JSON object containing `"mode"` (`"intersect"`, `"keep-a"`,
 /// or `"exclude-a"`). Rejects missing keys, unknown keys, duplicate keys,

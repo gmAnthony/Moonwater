@@ -1,4 +1,4 @@
-# `moonwater-chrom-rename` (`moonwater.chrom-rename` v0.1.0)
+# `moonwater-chrom-rename` (`moonwater.chrom-rename` v1.0.0)
 
 Exact, zero-dependency chromosome/contig renamer for plain-text **BED3+**,
 **VCF 4.x**, **GFF3/GTF**, and **`.chrom.sizes` / `.fa.fai`** files.

@@ -555,7 +555,9 @@ class BinaryReader {
   }
 
   readBytes(n: number): Uint8Array {
-    if (this.pos + n > this.bytes.byteLength) throw new Error('unexpected EOF in binary index');
+    if (n < 0 || !Number.isSafeInteger(n) || this.pos + n > this.bytes.byteLength) {
+      throw new Error('unexpected EOF or negative length in binary index');
+    }
     const out = this.bytes.subarray(this.pos, this.pos + n);
     this.pos += n;
     return out;
@@ -597,13 +599,18 @@ function parseTabixHeaderFields(r: BinaryReader, expectedNRef: number): TabixHea
   const namesRaw = r.readBytes(lNm);
   const names: string[] = [];
   const nameToId = new Map<string, number>();
-  let start = 0;
-  for (let i = 0; i < namesRaw.length; i++) {
-    if (namesRaw[i] === 0) {
-      const name = TEXT_DECODER.decode(namesRaw.subarray(start, i));
-      nameToId.set(name, names.length);
-      names.push(name);
-      start = i + 1;
+  if (namesRaw.length > 0) {
+    let start = 0;
+    for (let i = 0; i < namesRaw.length; i++) {
+      if (namesRaw[i] === 0) {
+        const name = TEXT_DECODER.decode(namesRaw.subarray(start, i));
+        nameToId.set(name, names.length);
+        names.push(name);
+        start = i + 1;
+      }
+    }
+    if (start !== namesRaw.length) {
+      throw new Error('tabix names block missing trailing NUL terminator');
     }
   }
   if (expectedNRef !== 0 && names.length !== expectedNRef) {
@@ -617,10 +624,16 @@ function parseBaiRefs(r: BinaryReader, nRef: number): BaiRefIndex[] {
   const refs: BaiRefIndex[] = [];
   for (let i = 0; i < nRef; i++) {
     const nBin = r.readI32();
+    if (nBin < 0) {
+      throw new Error(`negative n_bin (${nBin}) for reference ${i}`);
+    }
     const bins = new Map<number, VirtualChunk[]>();
     for (let b = 0; b < nBin; b++) {
       const bin = r.readU32();
       const nChunk = r.readI32();
+      if (nChunk < 0) {
+        throw new Error(`negative n_chunk (${nChunk}) in bin ${bin}`);
+      }
       const chunks: VirtualChunk[] = [];
       for (let c = 0; c < nChunk; c++) {
         chunks.push({ start: r.readU64(), end: r.readU64() });
@@ -628,6 +641,9 @@ function parseBaiRefs(r: BinaryReader, nRef: number): BaiRefIndex[] {
       if (bin !== mBin) bins.set(bin, chunks);
     }
     const nIntv = r.readI32();
+    if (nIntv < 0) {
+      throw new Error(`negative n_intv (${nIntv}) for reference ${i}`);
+    }
     const ioffset: bigint[] = [];
     for (let k = 0; k < nIntv; k++) ioffset.push(r.readU64());
     refs.push({ bins, ioffset });
@@ -643,6 +659,9 @@ export function parseBaiIndex(bytes: Uint8Array): BaiIndex {
     throw new Error('invalid BAI magic (expected BAI\\x01)');
   }
   const nRef = r.readI32();
+  if (nRef < 0) {
+    throw new Error(`negative n_ref (${nRef})`);
+  }
   const references = parseBaiRefs(r, nRef);
   const nNoCoor = r.remaining() >= 8 ? r.readU64() : null;
   return { kind: 'bai', references, nNoCoor };
@@ -657,6 +676,9 @@ export async function parseTbiIndex(bgzfBytes: Uint8Array): Promise<TbiIndex> {
     throw new Error('invalid TBI magic (expected TBI\\x01)');
   }
   const nRef = r.readI32();
+  if (nRef < 0) {
+    throw new Error(`negative n_ref (${nRef})`);
+  }
   const header = parseTabixHeaderFields(r, nRef);
   const references = parseBaiRefs(r, nRef);
   const nNoCoor = r.remaining() >= 8 ? r.readU64() : null;
@@ -673,9 +695,18 @@ export async function parseCsiIndex(bgzfBytes: Uint8Array): Promise<CsiIndex> {
   }
   const minShift = r.readI32();
   const depth = r.readI32();
+  if (minShift < 1 || minShift > 30 || depth < 0 || depth > 10 || minShift + depth * 3 > 62) {
+    throw new Error(`unsupported CSI geometry min_shift=${minShift}, depth=${depth}`);
+  }
   const lAux = r.readI32();
+  if (lAux < 0) {
+    throw new Error(`negative CSI l_aux (${lAux})`);
+  }
   const aux = r.readBytes(lAux).slice();
   const nRef = r.readI32();
+  if (nRef < 0) {
+    throw new Error(`negative CSI n_ref (${nRef})`);
+  }
 
   let tabixHeader: TabixHeader | null = null;
   if (aux.byteLength >= 28) {
@@ -692,11 +723,17 @@ export async function parseCsiIndex(bgzfBytes: Uint8Array): Promise<CsiIndex> {
   const references: CsiRefIndex[] = [];
   for (let i = 0; i < nRef; i++) {
     const nBin = r.readI32();
+    if (nBin < 0) {
+      throw new Error(`negative CSI n_bin (${nBin}) for reference ${i}`);
+    }
     const bins = new Map<number, CsiBin>();
     for (let b = 0; b < nBin; b++) {
       const bin = r.readU32();
       const loffset = r.readU64();
       const nChunk = r.readI32();
+      if (nChunk < 0) {
+        throw new Error(`negative CSI n_chunk (${nChunk}) in bin ${bin}`);
+      }
       const chunks: VirtualChunk[] = [];
       for (let c = 0; c < nChunk; c++) {
         chunks.push({ start: r.readU64(), end: r.readU64() });
