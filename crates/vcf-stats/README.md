@@ -1,7 +1,7 @@
 # `moonwater-vcf-stats`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` streaming VCF 4.x variant
-summary statistics microtool (`moonwater.vcf-stats` v0.1.0).
+summary statistics microtool (`moonwater.vcf-stats` v1.0.0).
 
 Streams plain-text VCF 4.x input in `O(L_max + C)` memory and computes exact
 integer genome-wide and per-chromosome variant statistics (`sampleCount`,

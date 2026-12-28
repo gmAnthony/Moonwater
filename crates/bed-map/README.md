@@ -1,7 +1,7 @@
 # `moonwater-bed-map`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` 2-input genomic interval
-value mapping and aggregation microtool (`moonwater.bed-map` v0.1.0).
+value mapping and aggregation microtool (`moonwater.bed-map` v1.0.0).
 
 Accepts two unsorted plain-text BED3+ inputs (`targets` and `values`) and
 emits `<verbatim_target_bed_columns>\t<aggregate>\n` in exact `targets` input

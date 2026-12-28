@@ -1,7 +1,7 @@
 # `moonwater-bed-intersect`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` 2-input genomic interval
-intersection and overlap filtering microtool (`moonwater.bed-intersect` v0.1.0).
+intersection and overlap filtering microtool (`moonwater.bed-intersect` v1.0.0).
 
 Accepts two unsorted plain-text BED3+ inputs (`a` and `b`) and emits canonical
 sorted plain-text BED3 (`chrom\tstart\tend\n`) in one of three exact modes:

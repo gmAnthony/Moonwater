@@ -19,3 +19,4 @@ path = "src/main.rs"
 # portable across native, wasm32-unknown-unknown, and wasm32-wasip1.
 [dependencies]
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+moonwater-bgzf = { path = "../bgzf" }

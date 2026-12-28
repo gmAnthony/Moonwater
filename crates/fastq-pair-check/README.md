@@ -1,7 +1,7 @@
 # `moonwater-fastq-pair-check`
 
 Exact streaming `O(L_max)`-RAM 2-input paired-end FASTQ (`R1`/`R2`) lockstep
-synchronization auditor (`moonwater.fastq-pair-check` v0.1.0).
+synchronization auditor (`moonwater.fastq-pair-check` v1.0.0).
 
 - **Contract:** [`specs/tools/fastq-pair-check-v1.md`](../../specs/tools/fastq-pair-check-v1.md)
 - **Numerical profile:** Exact (canonical JSON, zero floating-point values)

@@ -1,4 +1,4 @@
-# `moonwater-vcf-concordance` (`moonwater.vcf-concordance` v0.1.0)
+# `moonwater-vcf-concordance` (`moonwater.vcf-concordance` v1.0.0)
 
 Exact, zero-external-dependency site-level and exact-allele-level VCF 4.x variant
 and single-sample genotype concordance microtool for Project Moonwater.

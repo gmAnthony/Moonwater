@@ -1,4 +1,4 @@
-# `moonwater-seq-qual` (`moonwater.seq-qual` v0.1.0)
+# `moonwater-seq-qual` (`moonwater.seq-qual` v1.0.0)
 
 Exact, zero-dependency, $O(1)$-record-memory streaming Phred quality summary
 microtool for plain-text FASTQ (`phred33` and `phred64`).
@@ -27,7 +27,7 @@ moonwater copy moonwater.seq-qual --to ./src/moonwater --with-seqio --with-tests
 ```
 
 If you modify the copied source, update its provenance notice because upstream
-Moonwater conformance evidence applies only to the unmodified `0.1.0` source.
+Moonwater conformance evidence applies only to the unmodified `1.0.0` source.
 
 ## CLI usage
 

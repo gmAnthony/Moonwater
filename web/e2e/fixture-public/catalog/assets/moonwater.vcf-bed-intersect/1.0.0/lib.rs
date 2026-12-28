@@ -1453,7 +1453,7 @@ impl VcfBedIntersectStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.vcf-bed-intersect` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.vcf-bed-intersect` v1.0.0.
 ///
 /// Requires an exact JSON object containing `"mode"` (`"keep"` or `"exclude"`)
 /// and `"chromMismatchPolicy"` (`"reject"` or `"ignore"`). Rejects missing

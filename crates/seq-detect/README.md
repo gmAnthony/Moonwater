@@ -1,4 +1,4 @@
-# `moonwater-seq-detect` (`moonwater.seq-detect` v0.1.0)
+# `moonwater-seq-detect` (`moonwater.seq-detect` v1.0.0)
 
 Exact, zero-dependency leading-byte format detector for FASTA, FASTQ, and
 compressed sequence streams (`gzip`, `bzip2`, `xz`, `zstd`).
@@ -24,7 +24,7 @@ compressed sequence streams (`gzip`, `bzip2`, `xz`, `zstd`).
 not even require `moonwater-seqio`). You can copy it directly into your Rust
 project—or run `moonwater copy moonwater.seq-detect --to ./src/moonwater`. If
 you modify the copied file, update its provenance notice because upstream
-Moonwater conformance evidence applies only to the unmodified `0.1.0` source.
+Moonwater conformance evidence applies only to the unmodified `1.0.0` source.
 
 ## CLI usage
 

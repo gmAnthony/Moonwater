@@ -1,4 +1,4 @@
-# `moonwater-seq-trim` (`moonwater.seq-trim` v0.1.0)
+# `moonwater-seq-trim` (`moonwater.seq-trim` v1.0.0)
 
 Explicit, deterministic plain-text FASTQ trimmer with zero hidden heuristics,
 100% closed-form integer arithmetic, fail-closed Phred validation, and

@@ -300,12 +300,38 @@ def verify_live_bam_and_tabix_slicing(mw: Path, tmp: Path) -> None:
     print("PASS live tabix VCF & BED slicing parity (.tbi & .csi, INFO/END SV span, header/no-header)")
 
 
+def verify_ts_rust_parity(mw: Path) -> None:
+    node = shutil.which("node")
+    dist_entry = REPO_ROOT / "packages" / "moonwater-wasm" / "dist" / "index.js"
+    tsc = REPO_ROOT / "web" / "node_modules" / ".bin" / "tsc"
+    if not dist_entry.is_file() and tsc.is_file():
+        run_cmd([str(tsc), "-p", str(REPO_ROOT / "packages" / "moonwater-wasm" / "tsconfig.json")])
+    if not node or not dist_entry.is_file():
+        print("SKIP TS-vs-Rust indexing parity (node or compiled @moonwater/wasm dist not present)")
+        return
+    env = dict(os.environ)
+    env["MOONWATER_BIN"] = str(mw)
+    res = subprocess.run(
+        [node, "--test", str(REPO_ROOT / "packages" / "moonwater-wasm" / "test" / "indexing-parity.test.mjs")],
+        env=env,
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(
+            "TS-vs-Rust indexing parity test failed:\n"
+            + res.stdout.decode("utf-8", errors="replace")
+            + res.stderr.decode("utf-8", errors="replace")
+        )
+    print("PASS Rust CLI vs @moonwater/wasm TypeScript indexing parity (valid + malformed FAI/BAI/TBI/CSI)")
+
+
 def main() -> int:
     mw = ensure_cli()
     with tempfile.TemporaryDirectory(prefix="mw-idx-verify-") as tmpdir:
         tmp = Path(tmpdir)
         verify_fai_and_indexed_tools(mw, tmp)
         verify_live_bam_and_tabix_slicing(mw, tmp)
+    verify_ts_rust_parity(mw)
     return 0
 
 

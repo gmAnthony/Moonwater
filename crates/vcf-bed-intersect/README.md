@@ -1,7 +1,7 @@
 # `moonwater-vcf-bed-intersect`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` 2-input VCF 4.x × BED3+
-overlap filter microtool (`moonwater.vcf-bed-intersect` v0.1.0) with a
+overlap filter microtool (`moonwater.vcf-bed-intersect` v1.0.0) with a
 built-in guardrail against silent chromosome-naming mismatches (`chr1` vs `1`,
 `chrX` vs `X`, `chrM` vs `MT`/`M`).
 

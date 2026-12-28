@@ -224,7 +224,7 @@ fn is_valid_bed_name(name: &str) -> bool {
             .all(|b| !b.is_ascii_whitespace() && b >= 0x20 && b != 0x7F)
 }
 
-/// Parse scientific configuration JSON for `moonwater.gff-to-bed` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.gff-to-bed` v1.0.0.
 ///
 /// Requires `format` (`"gff3"` or `"gtf"`), with optional `featureType` (default `""`),
 /// `bedColumns` (default `6`, strictly `3` or `6`), and `nameAttribute` (default `"ID"`).

@@ -1,4 +1,4 @@
-# `moonwater-gff-to-bed` (`moonwater.gff-to-bed` v0.1.0)
+# `moonwater-gff-to-bed` (`moonwater.gff-to-bed` v1.0.0)
 
 Streaming exact projection from plain-text GFF3 or GTF annotations to canonical
 0-based half-open BED3 or BED6 intervals.

@@ -1,7 +1,7 @@
 # `moonwater-bed-stats`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` genomic interval summary
-statistics microtool (`moonwater.bed-stats` v0.1.0).
+statistics microtool (`moonwater.bed-stats` v1.0.0).
 
 Accepts unsorted plain-text BED3+ input and computes exact integer genome-wide
 and per-chromosome statistics (`intervalCount`, `totalBases`, `mergedBases`,

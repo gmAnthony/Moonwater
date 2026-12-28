@@ -1,7 +1,7 @@
 # `moonwater-vcf-filter`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` streaming VCF 4.x variant
-record filter microtool (`moonwater.vcf-filter` v0.1.0).
+record filter microtool (`moonwater.vcf-filter` v1.0.0).
 
 Streams plain-text VCF 4.x input in `O(H + L_max)` memory, preserving all
 validated `##` meta-information lines and the `#CHROM` header verbatim

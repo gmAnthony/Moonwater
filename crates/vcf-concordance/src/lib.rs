@@ -247,7 +247,7 @@ impl GenotypeStats {
     }
 }
 
-/// Exact VCF concordance report produced by `moonwater.vcf-concordance` v0.1.0.
+/// Exact VCF concordance report produced by `moonwater.vcf-concordance` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConcordanceReport {
     pub match_mode: MatchMode,

@@ -1,4 +1,4 @@
-# `moonwater-seq-revcomp` (`moonwater.seq-revcomp` v0.1.0)
+# `moonwater-seq-revcomp` (`moonwater.seq-revcomp` v1.0.0)
 
 Exact, zero-dependency, $O(1)$-record-memory streaming DNA/RNA reverse-complement
 microtool for plain-text FASTA and FASTQ.
@@ -23,7 +23,7 @@ microtool for plain-text FASTA and FASTQ.
 `src/lib.rs` is a single self-contained module using only `moonwater-seqio`.
 Copy it directly—or run `moonwater copy moonwater.seq-revcomp --to ./src/moonwater --with-seqio --with-tests`.
 If you modify the copied file, update its provenance notice because upstream
-Moonwater conformance evidence applies only to the unmodified `0.1.0` source.
+Moonwater conformance evidence applies only to the unmodified `1.0.0` source.
 
 ## CLI usage
 

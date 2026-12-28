@@ -1,4 +1,4 @@
-# `moonwater-gzip-decompress` (`moonwater.gzip-decompress` v0.1.0)
+# `moonwater-gzip-decompress` (`moonwater.gzip-decompress` v1.0.0)
 
 Exact streaming RFC 1952 gzip and BGZF decompression adapter microtool.
 

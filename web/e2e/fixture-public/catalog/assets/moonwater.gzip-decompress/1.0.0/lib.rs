@@ -43,7 +43,7 @@ pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024 * 1024;
 /// Streaming chunk size (64 KiB) for bounded auxiliary memory.
 const IO_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Exact scientific configuration for `moonwater.gzip-decompress` v0.1.0.
+/// Exact scientific configuration for `moonwater.gzip-decompress` v1.0.0.
 ///
 /// RFC 1952 gzip decompression has no scientific tuning knobs: single-member gzip,
 /// concatenated multi-member gzip, and BGZF streams are decoded identically and
@@ -530,7 +530,7 @@ impl PushDecompressor {
     }
 }
 
-/// Parse the strict JSON configuration object for `moonwater.gzip-decompress` v0.1.0.
+/// Parse the strict JSON configuration object for `moonwater.gzip-decompress` v1.0.0.
 ///
 /// Only `{}` (an empty JSON object with optional JSON whitespace) is accepted.
 pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {

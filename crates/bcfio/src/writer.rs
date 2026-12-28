@@ -1,8 +1,8 @@
-//! Deterministic BGZF GA4GH BCFv2.2 writer reusing `moonwater-bamio`'s `BgzfWriter`.
+//! Deterministic BGZF GA4GH BCFv2.2 writer reusing `moonwater-bgzf`'s `BgzfWriter`.
 
 use std::io::Write;
 
-use moonwater_bamio::BgzfWriter;
+use moonwater_bgzf::BgzfWriter;
 
 use crate::codec::BcfRecordBuf;
 use crate::error::BcfError;

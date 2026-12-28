@@ -116,7 +116,7 @@ impl Strand {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bam-mod-pileup` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bam-mod-pileup` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Canonical unmodified base on the called strand (`A`, `C`, `G`, or `T`; default `C`).
@@ -1288,7 +1288,7 @@ pub fn pileup_to_writer<R: Read, W: Write>(
     Ok(count)
 }
 
-/// Strict zero-dependency JSON configuration parser for `moonwater.bam-mod-pileup` v0.1.0.
+/// Strict zero-dependency JSON configuration parser for `moonwater.bam-mod-pileup` v1.0.0.
 ///
 /// Accepts `{}` (all defaults) or any subset of:
 /// `base`, `modCodes`, `minMapq`, `primaryOnly`, `minModProbByte`, `maxUnmodProbByte`,

@@ -1,4 +1,4 @@
-# `moonwater-gff-stats` (`moonwater.gff-stats` v0.1.0)
+# `moonwater-gff-stats` (`moonwater.gff-stats` v1.0.0)
 
 Exact integer summary statistics over plain-text GFF3 and GTF gene annotations.
 

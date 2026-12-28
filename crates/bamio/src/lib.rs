@@ -53,6 +53,10 @@ pub use index::{
     slice_bam_region, slice_tabix_region, BaiIndex, BamSliceReport, BgzfSeekReader, Chunk,
     CsiIndex, GenomicIndex, IndexError, TabixHeader, TabixSliceReport, TbiIndex, VirtualOffset,
 };
+pub use moonwater_bgzf::{
+    BgzfWriter, BGZF_EOF_BLOCK, BGZF_MAX_BLOCK_SIZE, BGZF_MAX_ISIZE, DEFAULT_COMPRESSION_LEVEL,
+    MAX_COMPRESSION_LEVEL,
+};
 pub use push::{PushBamDecoder, PushBamError};
 pub use reader::BamReader;
 pub use record::{
@@ -61,16 +65,7 @@ pub use record::{
     FLAG_QC_FAIL, FLAG_READ1, FLAG_READ2, FLAG_REVERSE, FLAG_SECONDARY, FLAG_SUPPLEMENTARY,
     FLAG_UNMAPPED, SEQ_DECODE_TABLE,
 };
-pub use writer::{
-    encode_record_into, reg2bin, BamRecordWriteRef, BamWriter, BgzfWriter, BGZF_MAX_BLOCK_SIZE,
-    BGZF_MAX_ISIZE, DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL,
-};
-
-/// Standard 28-byte SAMv1 §4.1.2 empty BGZF EOF block.
-pub const BGZF_EOF_BLOCK: [u8; 28] = [
-    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x06, 0x00, 0x42, 0x43, 0x02, 0x00,
-    0x1b, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
+pub use writer::{encode_record_into, reg2bin, BamRecordWriteRef, BamWriter};
 
 /// Default maximum decompressed BAM bytes for native CLI execution (4 GiB).
 ///

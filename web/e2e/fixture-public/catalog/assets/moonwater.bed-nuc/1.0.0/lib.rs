@@ -1618,7 +1618,7 @@ impl BedNucStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-nuc` v0.1.0
+/// Parse scientific configuration JSON for `moonwater.bed-nuc` v1.0.0
 /// (`schema.moonwater.bed-nuc.v1`).
 ///
 /// Accepts a JSON object with optional:

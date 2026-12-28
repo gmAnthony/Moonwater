@@ -1,6 +1,6 @@
 # `moonwater-bed-windows`
 
-Exact, deterministic genomic window generator (`moonwater.bed-windows` v0.1.0)
+Exact, deterministic genomic window generator (`moonwater.bed-windows` v1.0.0)
 for plain-text UCSC `.chrom.sizes` and SAMtools `.fa.fai` genome tables.
 
 - Zero external dependencies (`moonwater-bedio` internal only)

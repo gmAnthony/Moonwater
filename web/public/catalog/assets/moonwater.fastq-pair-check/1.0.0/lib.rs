@@ -956,7 +956,7 @@ impl FastqPairCheckStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.fastq-pair-check` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.fastq-pair-check` v1.0.0.
 ///
 /// Requires an exact JSON object containing `"idMatching"` (`"illumina"` or `"exact"`)
 /// and `"mismatchPolicy"` (`"report"` or `"reject"`). Rejects missing keys, unknown

@@ -78,7 +78,7 @@ impl Compression {
     }
 }
 
-/// Scientific configuration for `moonwater.seq-detect` v0.1.0.
+/// Scientific configuration for `moonwater.seq-detect` v1.0.0.
 ///
 /// Format detection has no scientific knobs; its canonical JSON form is `{}`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -337,7 +337,7 @@ pub fn detect_format<R: BufRead>(
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.seq-detect` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.seq-detect` v1.0.0.
 ///
 /// Accepts strictly the empty JSON object `{}` (with optional JSON whitespace)
 /// and rejects any unknown keys, non-object JSON, invalid UTF-8, or trailing bytes.

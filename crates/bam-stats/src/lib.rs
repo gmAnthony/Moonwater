@@ -53,7 +53,7 @@ pub use moonwater_bamio::{
 /// Default maximum reference sequences permitted in a BAM header dictionary.
 pub const DEFAULT_MAX_REFERENCES: usize = moonwater_bamio::DEFAULT_MAX_REFERENCES as usize;
 
-/// Explicit scientific configuration for `moonwater.bam-stats` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bam-stats` v1.0.0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Config {
     /// When `true`, fail closed with [`Error::MissingBgzfEof`] if the trailing
@@ -333,7 +333,7 @@ impl CigarOpsStats {
     }
 }
 
-/// Complete exact summary produced by `moonwater.bam-stats` v0.1.0.
+/// Complete exact summary produced by `moonwater.bam-stats` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BamStats {
     pub header: HeaderSummary,
@@ -855,7 +855,7 @@ pub fn analyze<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<Ba
     Ok(acc.finish(&header, bgzf_eof_present))
 }
 
-/// Strict zero-dependency JSON configuration parser for `moonwater.bam-stats` v0.1.0.
+/// Strict zero-dependency JSON configuration parser for `moonwater.bam-stats` v1.0.0.
 ///
 /// Accepts `{}` (defaults `requireBgzfEof` to `false`) or `{"requireBgzfEof": <bool>}`.
 /// Rejects unknown keys, duplicate keys, wrong types, non-object JSON, invalid

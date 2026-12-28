@@ -369,7 +369,7 @@ pub fn slop_intervals<RI: BufRead, RG: BufRead, W: Write>(
     })
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-slop` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-slop` v1.0.0.
 ///
 /// Accepts a JSON object with optional `"left"` (`u64`, default `0`), `"right"`
 /// (`u64`, default `0`), `"strandAware"` (`bool`, default `false`), and

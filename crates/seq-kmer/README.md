@@ -1,4 +1,4 @@
-# `moonwater-seq-kmer` (`moonwater.seq-kmer` v0.1.0)
+# `moonwater-seq-kmer` (`moonwater.seq-kmer` v1.0.0)
 
 Exact, zero-dependency 2-bit-packed DNA/RNA canonical $k$-mer counter
 ($1 \le k \le 31$) for plain-text FASTA and FASTQ.
@@ -27,7 +27,7 @@ moonwater copy moonwater.seq-kmer --to ./src/moonwater --with-seqio --with-tests
 ```
 
 If you modify the copied source, update its provenance notice because upstream
-Moonwater conformance evidence applies only to the unmodified `0.1.0` source.
+Moonwater conformance evidence applies only to the unmodified `1.0.0` source.
 
 ## CLI usage
 

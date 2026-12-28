@@ -436,7 +436,7 @@ impl From<io::Error> for Error {
     }
 }
 
-/// Exact allele classification matching `moonwater.vcf-stats` v0.1.0.
+/// Exact allele classification matching `moonwater.vcf-stats` v1.0.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlleleClass {
     Snp,

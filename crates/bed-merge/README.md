@@ -1,7 +1,7 @@
 # `moonwater-bed-merge`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` genomic interval sorter and
-merger (`moonwater.bed-merge` v0.1.0).
+merger (`moonwater.bed-merge` v1.0.0).
 
 Accepts unsorted plain-text BED3+ input, sorts deterministically by
 `(chrom ASCII lexicographical, start asc, end asc)`, and merges overlapping,

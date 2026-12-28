@@ -48,7 +48,7 @@ use moonwater_bedio::{
     normalize_chrom, BedReader, BedRecord, Error as BedIoError, Limits as BedIoLimits,
 };
 
-/// Exact aggregation operation supported by `moonwater.bed-map` v0.1.0.
+/// Exact aggregation operation supported by `moonwater.bed-map` v1.0.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Operation {
     /// Exact integer count of overlapping `values` rows (`0`, `1`, `2`, ...).
@@ -551,7 +551,7 @@ fn format_ratio_fixed6(num: i128, den: u128, scale: u8, out: &mut String) -> Res
 /// Maximum byte length permitted for `emptyValue` in scientific configuration.
 pub const MAX_EMPTY_VALUE_BYTES: usize = 256;
 
-/// Scientific configuration for `moonwater.bed-map` v0.1.0.
+/// Scientific configuration for `moonwater.bed-map` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Exact aggregation operation over overlapping `values` rows.
@@ -1667,7 +1667,7 @@ impl BedMapStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-map` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-map` v1.0.0.
 ///
 /// Accepts a JSON object with optional:
 /// - `"operation"`: `"count" | "sum" | "mean" | "median" | "min" | "max" | "threshold_call"` (default `"mean"`)

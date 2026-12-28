@@ -99,7 +99,7 @@ impl WhenFewer {
     }
 }
 
-/// Scientific configuration for `moonwater.bed-sample` v0.1.0.
+/// Scientific configuration for `moonwater.bed-sample` v1.0.0.
 ///
 /// Both `sample_size` and `seed` are required explicit choices (zero ambient
 /// randomness and zero hidden defaults, Constitution Article 4).
@@ -625,7 +625,7 @@ impl BedSampleStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.bed-sample` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.bed-sample` v1.0.0.
 ///
 /// Requires explicit `"sampleSize"` (`u64 >= 0`) and `"seed"` (`u64`), with
 /// optional `"order"` (`"input"` | `"shuffled"`, default `"input"`) and

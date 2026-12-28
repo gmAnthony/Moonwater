@@ -1,7 +1,7 @@
 # `moonwater-bed-sample`
 
 Exact, zero-dependency, `#![forbid(unsafe_code)]` single-pass reservoir sampler
-for plain-text BED3+ intervals (`moonwater.bed-sample` v0.1.0).
+for plain-text BED3+ intervals (`moonwater.bed-sample` v1.0.0).
 
 Uses **Algorithm R**, exact 64-bit **SplitMix64** (matching `moonwater.redact`),
 and **Lemire's unbiased `u128` rejection method** (zero floating-point math) to

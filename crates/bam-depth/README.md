@@ -1,4 +1,4 @@
-# `moonwater-bam-depth` (`moonwater.bam-depth` v0.1.0)
+# `moonwater-bam-depth` (`moonwater.bam-depth` v1.0.0)
 
 Exact streaming read-only SAMv1 §4.2 BAM per-base target coverage depth microtool.
 
