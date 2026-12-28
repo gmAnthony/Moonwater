@@ -154,12 +154,7 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.bam-index': {
     standards: ['GA4GH SAMv1 §4.1 (BGZF)', 'GA4GH SAMv1 §5.2 (.bai)', 'GA4GH CSIv1 (.csi)'],
-    differential: {
-      reference: 'samtools index / view / idxstats 1.19.2',
-      summary: 'Live differential samtools 1.19.2 idxstats, 12-region view queries, and byte-identical .bai parity on sample & 0-ref Dorado BAMs',
-      fuzzed: false,
-    },
-    oracle: 'Live samtools 1.19.2 differential verification + moonwater slice round-trip + native/WASM byte-identical parity',
+    oracle: 'Fixture .bai files byte-identical to samtools 1.19.2 index (rechecked by hand on 2026-12-28; no script in the repository runs this comparison yet) + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

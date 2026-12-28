@@ -465,7 +465,8 @@ def fuzz_intervals_suite(
                     s = pe
                     e = min(clen, s + rng.randint(1, 80))
                 else:
-                    s = max(0, ps + rng.randint(-20, 20))
+                    # Clamp so a jittered start never lands past the contig end.
+                    s = min(clen - 1, max(0, ps + rng.randint(-20, 20)))
                     e = min(clen, max(s + 1, pe + rng.randint(-20, 40)))
             else:
                 s = rng.randint(0, clen - 2)

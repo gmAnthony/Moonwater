@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
+import { VerificationSection } from '../home/verification.tsx';
+import { allToolLayers } from '../verification/levels.ts';
 import { Link, useParams } from 'react-router';
 import constitutionSource from '../../../CONSTITUTION.md?raw';
 import differentialSource from '../../../docs/differential-characterization.md?raw';
 import forAgentsSource from '../../../docs/for-agents.md?raw';
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
-import { ArrowRight, CheckCircle2, ExternalLink, FileCheck2, FlaskConical, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ExternalLink } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { CodeBlock, InlineCode, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { FormalProofTabs } from '../components/FormalProofViewer.tsx';
@@ -474,142 +476,16 @@ export function ValidationAboutPage() {
         </p>
       </div>
 
-      <section aria-labelledby="validation-layers-heading" className="max-w-4xl space-y-4">
-        <div className="space-y-1">
-          <SectionHeading id="validation-layers-heading">Four-Layer Verification Stack</SectionHeading>
+      <section aria-labelledby="validation-layers-heading" className="space-y-8" data-testid="validation-layers">
+        <div className="max-w-3xl space-y-1">
+          <SectionHeading id="validation-layers-heading" rule>How each tool is checked</SectionHeading>
           <p className="text-sm text-muted-foreground">
-            Layers 1 through 2b are shipped, reproducible, and automated by Project Moonwater. Layer 3 is strictly owned
-            by the laboratory or clinical study.
+            Up to five layers per tool, read from the repository. Clinical and biological performance qualification is not one
+            of them: it belongs to the laboratory, for example on GIAB or SEQC2 controls with{' '}
+            <InlineCode>moonwater.vcf-concordance</InlineCode>.
           </p>
         </div>
-
-        <div data-testid="validation-layers" className="grid gap-4 md:grid-cols-2">
-          <Card className={EDITORIAL_CARD}>
-            <CardHeader className="px-0 pb-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-muted-foreground">Layer 1 · Specifications</span>
-                <StatusBadge kind="pass">Shipped</StatusBadge>
-              </div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <FileCheck2 className="size-4 text-muted-foreground" />
-                Format &amp; Algorithm Contracts
-              </CardTitle>
-              <CardDescription>
-                {VERIFICATION_COUNTS.releasedTools}/{VERIFICATION_COUNTS.totalTools} frozen v1.0.0 microtools (
-                {VERIFICATION_COUNTS.experimentalTools} experimental), each pinned to an explicit specification.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-0 space-y-2 text-sm text-muted-foreground">
-              <p>
-                Implements published bioinformatics and wire standards: GA4GH <InlineCode>hts-specs</InlineCode> (SAMv1,
-                VCF 4.x, BGZF, SAMtags <InlineCode>MM</InlineCode>/<InlineCode>ML</InlineCode>), IETF RFC 1951/1952,
-                UCSC BED3+, Sequence Ontology GFF3/GTF2, Tan et al. (2015) Algorithm 1, and Mott quality trimming.
-              </p>
-              <p>
-                Every scientific core crate enforces zero external dependencies, <InlineCode>#![forbid(unsafe_code)]</InlineCode>,
-                and deterministic native/WASI/browser WASM parity (0 host imports).
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className={EDITORIAL_CARD}>
-            <CardHeader className="px-0 pb-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-muted-foreground">Layer 2a · Proofs &amp; Crypto</span>
-                <StatusBadge kind="pass">Verified</StatusBadge>
-              </div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldCheck className="size-4 text-muted-foreground" />
-                Formal Proofs &amp; NIST FIPS 180-4
-              </CardTitle>
-              <CardDescription>
-                {VERIFICATION_COUNTS.leanTheorems} machine-checked Lean 4 theorems (zero <InlineCode>sorry</InlineCode>)
-                plus NIST FIPS 180-4 &amp; SHAVS §6.4 SHA-256 verification.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-0 flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
-              <p>
-                Proves half-open interval algebra, Tan et al. VCF normalization haplotype preservation &amp; parsimony,
-                ADR-0006 parallel reduction, and DAG staging across all valid inputs. Provenance receipt SHA-256 passes
-                official NIST FIPS 180-4 vectors and 100,000-step SHAVS §6.4 Monte Carlo checkpoints across Rust CLI,{' '}
-                <InlineCode>mlp-infer</InlineCode>, and <InlineCode>@moonwater/wasm</InlineCode>.
-              </p>
-              <div>
-                <Link
-                  to="/about/validation/formal"
-                  className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
-                >
-                  Formal verification (Lean 4)
-                  <ArrowRight className="size-3.5" />
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className={EDITORIAL_CARD}>
-            <CardHeader className="px-0 pb-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-muted-foreground">Layer 2b · Empirical &amp; IQ/OQ</span>
-                <StatusBadge kind="pass">Automated</StatusBadge>
-              </div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <FlaskConical className="size-4 text-muted-foreground" />
-                Differential, Fuzzing &amp; Streaming Parity
-              </CardTitle>
-              <CardDescription>
-                {VERIFICATION_COUNTS.differentialStressChecks}/{VERIFICATION_COUNTS.differentialStressChecks} stress
-                checks, {VERIFICATION_COUNTS.differentialFuzzChecks}/{VERIFICATION_COUNTS.differentialFuzzChecks}{' '}
-                differential fuzz checks, {VERIFICATION_COUNTS.streamingTools}-tool streaming invariance.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-0 flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
-              <p>
-                Characterized live against <InlineCode>seqkit</InlineCode>, <InlineCode>bedtools</InlineCode>,{' '}
-                <InlineCode>bcftools</InlineCode>, <InlineCode>samtools</InlineCode>, <InlineCode>bgzip</InlineCode>, and{' '}
-                <InlineCode>gzip</InlineCode>—recording both exact agreements and explicit contract divergences—plus{' '}
-                {VERIFICATION_COUNTS.mlpEquivalenceSuites}/{VERIFICATION_COUNTS.mlpEquivalenceSuites} high-dimensional{' '}
-                <InlineCode>mlp-infer</InlineCode> equivalence suites and 1 B–64 KiB streaming chunk-boundary invariance.
-              </p>
-              <div>
-                <Link
-                  to="/about/validation/differential"
-                  className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
-                >
-                  Differential characterization
-                  <ArrowRight className="size-3.5" />
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className={EDITORIAL_CARD}>
-            <CardHeader className="px-0 pb-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-muted-foreground">Layer 3 · Clinical &amp; Biological PQ</span>
-                <StatusBadge kind="warn">Not provided</StatusBadge>
-              </div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldAlert className="size-4 text-muted-foreground" />
-                Owned by the Laboratory / Study
-              </CardTitle>
-              <CardDescription>
-                <InlineCode>scientificValidation: &quot;not-provided&quot;</InlineCode> across all catalog records.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-0 space-y-2 text-sm text-muted-foreground">
-              <p>
-                Passing component goldens, Lean 4 proofs, or differential checks against community tools does{' '}
-                <strong className="font-medium text-foreground">not</strong> establish biological accuracy or clinical
-                suitability for a specific assay, sequencer chemistry, or patient cohort.
-              </p>
-              <p>
-                Labs perform Performance Qualification (PQ) locally on NIST GIAB (HG001–HG007), SEQC2, or internal
-                clinical controls using <InlineCode>moonwater.vcf-concordance</InlineCode> and the reproducible harness
-                in <InlineCode>examples/proof-point-end-to-end/</InlineCode> (<InlineCode>--giab-dir</InlineCode>).
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+        <VerificationSection tools={allToolLayers()} />
       </section>
 
       <section aria-labelledby="standards-traceability-heading" className="max-w-4xl space-y-4">

@@ -47,6 +47,7 @@ import { RegionSlicePanel } from '../components/RegionSlicePanel.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
 import { verificationProfileForTool } from './verificationProfiles.ts';
+import { LAST_RUN, LAYERS, layerDetail, toolLayers, type ToolLayers } from '../verification/levels.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import {
@@ -562,21 +563,8 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
       </PageHeader>
       <div className="space-y-3">
         {(() => {
-          const profile = verificationProfileForTool(tool.ref.id);
-          const hasFormal = Boolean(formalProofForTool(tool.ref.id));
-          const summaryBits: string[] = [];
-          if (profile) {
-            summaryBits.push(profile.standards.join(' · '));
-            if (profile.differential) {
-              summaryBits.push(
-                profile.differential.fuzzed
-                  ? `Differential + fuzzed vs ${profile.differential.reference}`
-                  : `Differential vs ${profile.differential.reference}`,
-              );
-            }
-            if (hasFormal) summaryBits.push('Lean 4 spec proved');
-            if (profile.streamingInvariant) summaryBits.push('Streaming chunk-invariant');
-          }
+          const layers = toolLayers(tool.ref.id);
+          const summaryBits = layers ? LAYERS.filter((layer) => layers.has[layer.id]).map((layer) => (layer.id === 'tests' ? layerDetail(layers, 'tests') : layer.id === 'cross' ? `cross-validated with ${layerDetail(layers, 'cross')}` : layer.id === 'fuzz' ? 'fuzzed' : layer.id === 'proof' ? 'Lean 4 proof' : 'Python oracle')) : [];
           return (
             <Alert variant="muted" data-testid="tool-status-banner">
               <Info />
@@ -591,9 +579,9 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                     ? `Scientifically validated within this scope: ${validation.scope ?? 'not stated'}.`
                     : 'Not scientifically validated.'}
                 </div>
-                {profile ? (
+                {layers ? (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">Component-verified:</span>
+                    <span className="font-medium text-foreground">Checked by:</span>
                     <span>{summaryBits.join(' · ')}</span>
                     {tab !== 'validation' ? (
                       <button
@@ -2285,12 +2273,48 @@ function EmptyPanel({ children }: { children: ReactNode }) {
   return <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{children}</div>;
 }
 
+function ToolVerificationLayers({ layers, records, oracleNote, differentialNote }: { layers: ToolLayers; records: number; oracleNote: string; differentialNote?: string }) {
+  const notes: Record<string, string | undefined> = {
+    tests: `${layers.unitTests} Rust tests in the tool and its WebAssembly wrapper, run in CI on every change. ${records} published golden ${records === 1 ? 'record' : 'records'}.`,
+    oracle: layers.oracle ? `${oracleNote}.` : 'No independent oracle script yet.',
+    cross: layers.crossCheck.length
+      ? `${differentialNote ? `${differentialNote}. ` : ''}Run by hand; last run ${LAST_RUN.recordedOn}.`
+      : 'Not compared with an established tool by any script in the repository.',
+    fuzz: layers.fuzzed ? `Seeded random inputs through Moonwater and ${layers.crossCheck.join(', ')}; ${LAST_RUN.fuzz.divergences} divergences in the last run.` : 'Not fuzzed.',
+    proof: layers.proved ? 'Lean 4 proofs of the specification (below). They prove the specification, not the Rust code.' : 'No proof.',
+  };
+  return (
+    <ol className="divide-y border-t" data-testid="tool-verification-layers">
+      {LAYERS.map((layer, index) => (
+        <li key={layer.id} className="grid gap-1 py-2.5 text-sm sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4">
+          <span className="flex items-center gap-2">
+            <span aria-hidden="true" className={layers.has[layer.id] ? 'size-2.5 rounded-[2px] bg-foreground' : 'size-2.5 rounded-[2px] bg-[var(--faint)]'} />
+            <span className="mw-num text-xs text-muted-foreground">{String(index + 1).padStart(2, '0')}</span>
+            <span className={layers.has[layer.id] ? 'font-medium' : 'text-muted-foreground'}>{layer.title}</span>
+            <span className="sr-only">{layers.has[layer.id] ? ': yes' : ': no'}</span>
+          </span>
+          <span className="text-xs leading-5 text-muted-foreground">
+            {notes[layer.id]}
+            {layer.id === 'oracle' && layers.oracle ? (
+              <> <a className="text-foreground underline underline-offset-4" href={githubBlobUrl(layers.oracle)}>Script</a></>
+            ) : null}
+            {layer.id === 'cross' && layers.crossCheck.length ? (
+              <> <a className="text-foreground underline underline-offset-4" href={githubTreeUrl(LAST_RUN.recordDir)}>Records</a></>
+            ) : null}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function ValidationPanel({ tool }: { tool: ToolVersion }) {
   const state = useCatalog();
   if (state.status !== 'ready') return null;
   const records = state.catalog.snapshot.evidence.filter((item) => tool.evidenceIds.includes(item.id));
   const hasFormalProof = Boolean(formalProofForTool(tool.ref.id));
   const profile = verificationProfileForTool(tool.ref.id);
+  const layers = toolLayers(tool.ref.id);
   if (records.length === 0 && !hasFormalProof && !profile) {
     return <EmptyPanel>No evidence records are published for this version. Component conformance: not tested. Scientific validation: not provided.</EmptyPanel>;
   }
@@ -2333,42 +2357,9 @@ function ValidationPanel({ tool }: { tool: ToolVersion }) {
             </div>
           </div>
 
+          {layers ? <ToolVerificationLayers layers={layers} records={records.length} oracleNote={profile.oracle} differentialNote={profile.differential?.summary} /> : null}
+
           <dl className="grid gap-3 border-t pt-3 text-sm sm:grid-cols-2">
-            <div className="space-y-1">
-              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>Component goldens &amp; WASM parity</span>
-                <StatusBadge kind="pass">{`${records.length} ${records.length === 1 ? 'record' : 'records'}`}</StatusBadge>
-              </dt>
-              <dd className="text-xs leading-5 text-foreground/90">
-                {profile.oracle}. {profile.zeroHostImports ? '0 WASM host imports.' : null}
-              </dd>
-            </div>
-
-            <div className="space-y-1">
-              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>External differential &amp; fuzzing</span>
-                {profile.differential ? (
-                  <StatusBadge kind="pass">
-                    {profile.differential.fuzzed ? 'Diff + Fuzzed' : 'Diff verified'}
-                  </StatusBadge>
-                ) : (
-                  <StatusBadge kind="quiet">Python oracle</StatusBadge>
-                )}
-              </dt>
-              <dd className="text-xs leading-5 text-foreground/90">
-                {profile.differential ? (
-                  <>
-                    {profile.differential.summary}.{' '}
-                    <Link to="/about/validation/differential" className="font-medium text-foreground underline underline-offset-4">
-                      View differential report
-                    </Link>
-                  </>
-                ) : (
-                  'Cross-checked against an independent stdlib Python reference oracle; external incumbent not required in CI.'
-                )}
-              </dd>
-            </div>
-
             <div className="space-y-1">
               <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                 <span>Streaming WASM chunk-invariance</span>
