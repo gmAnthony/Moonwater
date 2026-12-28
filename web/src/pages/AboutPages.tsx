@@ -486,6 +486,16 @@ export function ValidationAboutPage() {
           </p>
         </div>
         <VerificationSection tools={allToolLayers()} />
+        <p className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          <Link to="/about/validation/differential" className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4">
+            Differential characterization
+            <ArrowRight className="size-3.5" />
+          </Link>
+          <Link to="/about/validation/formal" className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4">
+            Formal verification (Lean 4)
+            <ArrowRight className="size-3.5" />
+          </Link>
+        </p>
       </section>
 
       <section aria-labelledby="standards-traceability-heading" className="max-w-4xl space-y-4">
