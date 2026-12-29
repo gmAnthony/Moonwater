@@ -11,8 +11,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.
 import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
 import { perfStats, type PerfStats } from '../home/perf.ts';
 import { RecipeDemo } from '../home/recipe-demo.tsx';
-import { VerificationSection } from '../home/verification.tsx';
-import { allToolLayers } from '../verification/levels.ts';
 import {
   ADR,
   BENCHMARK_IS_PROVISIONAL,
@@ -23,7 +21,9 @@ import {
   COMPILED_OUTPUT_SHA,
   COMPILED_ROWS,
   DESIGN_ROWS,
+  DIFFERENTIAL_REFERENCES,
   ECOSYSTEM_COMPARISON_PATH,
+  FORMAL_THEOREM_COUNT,
   INVARIANCE_ROWS,
   QUICK_BENCHMARK_RECORD_PATH,
   QUICK_COMPILED,
@@ -102,7 +102,6 @@ export function HomePage() {
       <div className="mw-story relative space-y-24 pt-16 lg:space-y-32 lg:pt-20">
         <WhyChapter perf={perf} stats={stats} />
         <HowChapter perf={perf} />
-        <VerifiedChapter />
         <WhereChapter stats={stats} perf={perf} />
         {catalog ? <TryChapter catalog={catalog} /> : null}
         <TrustChapter stats={stats} />
@@ -207,7 +206,7 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
       label="The idea"
       title="Don’t hold what you’ve already read."
       lede="A pipeline’s memory mostly goes to data it has finished with. Moonwater tools keep only what the answer needs, so memory stays flat however large the file gets."
-      bridge={{ text: 'Small and fast is no use if the answer is wrong.', to: 'verified' }}
+      bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
     >
       <ol className="grid gap-8 sm:grid-cols-3 sm:gap-10">
         {HOW_IDEAS.map((idea, index) => (
@@ -247,21 +246,6 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
           <DesignTable />
         </CollapsibleContent>
       </Collapsible>
-    </Chapter>
-  );
-}
-
-function VerifiedChapter() {
-  const tools = useMemo(() => allToolLayers(), []);
-  return (
-    <Chapter
-      id="verified"
-      label="Verification"
-      title="Checked five ways, and we show which."
-      lede="Every microtool starts with its own tests. Most then face a second implementation, the established tool for the job, thousands of random inputs and, for a few, a proof. Not every tool has every layer yet, and the grid below says exactly which."
-      bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
-    >
-      <VerificationSection tools={tools} />
     </Chapter>
   );
 }
@@ -502,6 +486,16 @@ function TryChapter({ catalog }: { catalog: Catalog }) {
 
 function TrustChapter({ stats }: { stats: HomeStats }) {
   const evidence: Array<{ title: string; body: string; link: EvidenceLink }> = [
+    {
+      title: 'Compared with the tools you know',
+      body: `Outputs checked against ${DIFFERENTIAL_REFERENCES.join(', ')} on synthetic and public data, plus a gauntlet of malformed files.`,
+      link: { label: 'Differential evidence', to: '/about/validation/differential' },
+    },
+    {
+      title: 'Specifications proved',
+      body: `${FORMAL_THEOREM_COUNT} Lean 4 theorems cover interval merging, parallel merge order, wave planning and BGZF round trips. They prove the specifications, not the Rust code.`,
+      link: { label: 'Browse the proofs', to: '/about/validation/formal' },
+    },
     {
       title: 'A receipt for every run',
       body: 'SHA-256 fingerprints of inputs, tool versions, settings and outputs. Command-line and browser receipts are identical and verify offline.',

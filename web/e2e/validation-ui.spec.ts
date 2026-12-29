@@ -19,7 +19,7 @@ test('tools catalog replaces Demo column with Verification badges linking to too
   await expect(page.getByTestId('tool-verification-profile')).toBeVisible();
 });
 
-test('validation hub shows the per-tool verification layers, standards traceability matrix, and Lab IQ/OQ command', async ({ page }) => {
+test('validation hub shows 4-layer verification stack, standards traceability matrix, and Lab IQ/OQ command', async ({ page }) => {
   await page.goto('/about/validation');
 
   await expect(page.getByRole('heading', { level: 1, name: 'Validation and standards' })).toBeVisible();
@@ -27,10 +27,11 @@ test('validation hub shows the per-tool verification layers, standards traceabil
 
   const layers = page.getByTestId('validation-layers');
   await expect(layers).toBeVisible();
-  for (const title of ['Unit tests', 'Independent oracle', 'Cross-validation', 'Differential fuzzing', 'Proof']) {
-    await expect(layers.getByRole('heading', { level: 3, name: title })).toBeVisible();
-  }
-  await expect(layers).toContainText('belongs to the laboratory');
+  await expect(layers).toContainText('Layer 1 · Specifications');
+  await expect(layers).toContainText('Layer 2a · Proofs & Crypto');
+  await expect(layers).toContainText('Layer 2b · Empirical & IQ/OQ');
+  await expect(layers).toContainText('Layer 3 · Clinical & Biological PQ');
+  await expect(layers).toContainText('NIST FIPS 180-4');
 
   const matrix = page.getByTestId('standards-traceability-table');
   await expect(matrix).toBeVisible();
@@ -74,6 +75,7 @@ test('tool page balances component-verified summary with clinical boundary and s
   await expect(layers).toContainText('Unit tests');
   await expect(layers).toContainText('samtools depth 1.19.2');
   await expect(layers).toContainText('Differential fuzzing');
+  await expect(layers).not.toContainText('Proof');
   await expect(layers.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/validation/bam-depth/verify_reference.py"]')).toBeVisible();
   await expect(profile).toContainText('1 B–64 KiB verified');
   await expect(profile).toContainText('NIST FIPS 180-4');

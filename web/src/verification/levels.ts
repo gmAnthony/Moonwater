@@ -1,5 +1,5 @@
 /**
- * Verification layers per microtool, for the home page and the tool pages.
+ * Verification layers per microtool, for the tool pages.
  * `levels.json` is generated from the repository by `levels-scan.ts`, and
  * `last-run.json` summarises the committed records of the last full
  * cross-validation and fuzzing run; `levels.test.ts` keeps both honest.
@@ -103,14 +103,6 @@ export function toolLayers(toolId: string): ToolLayers | undefined {
   return tool ? withLayers(tool) : undefined;
 }
 
-export function layerCounts(tools: readonly ToolLayers[]): Record<LayerId, number> {
-  const counts: Record<LayerId, number> = { tests: 0, oracle: 0, cross: 0, fuzz: 0, proof: 0 };
-  for (const tool of tools) {
-    for (const layer of LAYERS) if (tool.has[layer.id]) counts[layer.id] += 1;
-  }
-  return counts;
-}
-
 /** One line per layer for a single tool, e.g. "22 tests" or "seqkit". */
 export function layerDetail(tool: ToolLayers, id: LayerId): string {
   switch (id) {
@@ -125,10 +117,4 @@ export function layerDetail(tool: ToolLayers, id: LayerId): string {
     case 'proof':
       return tool.proved ? 'Lean 4' : 'none';
   }
-}
-
-/** Deepest first, so the grid reads as a staircase of how far each tool has got. */
-export function sortByDepth(tools: readonly ToolLayers[]): ToolLayers[] {
-  const pattern = (tool: ToolLayers) => LAYERS.reduce((bits, layer) => bits * 2 + (tool.has[layer.id] ? 1 : 0), 0);
-  return [...tools].sort((a, b) => b.depth - a.depth || pattern(b) - pattern(a) || a.name.localeCompare(b.name));
 }

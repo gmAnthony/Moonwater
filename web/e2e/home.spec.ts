@@ -15,7 +15,6 @@ test('the home page explains the project, links into the catalog and never fetch
   for (const name of [
     'Bioinformatics shouldn’t need a server room.',
     'Don’t hold what you’ve already read.',
-    'Checked five ways, and we show which.',
     'Small enough to ship to a browser tab.',
     'Run a real QC recipe, right here.',
     'Change how it runs, not what it computes.',
@@ -32,20 +31,6 @@ test('the home page explains the project, links into the catalog and never fetch
   await expect(page.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
   await expect(page.getByTestId('home-page')).toHaveCount(0);
   expect(wasm, 'home page must not fetch a WASM module').toEqual([]);
-});
-
-test('the verification chapter shows every tool’s layers and links each column to its tool', async ({ page }) => {
-  await page.goto('/');
-  const chapter = page.locator('#verified');
-  for (const title of ['Unit tests', 'Independent oracle', 'Cross-validation', 'Differential fuzzing', 'Proof']) {
-    await expect(chapter.getByRole('heading', { level: 3, name: title })).toBeVisible();
-  }
-  await expect(chapter.getByTestId('layer-count-tests')).toHaveText(/^(\d+) of \1 tools$/);
-  const grid = chapter.getByTestId('verification-grid');
-  await expect(grid.getByRole('link', { name: /^seq-stats: Unit tests, Independent oracle, Cross-validation, Differential fuzzing, Proof$/ })).toHaveAttribute('href', '/tools/moonwater.seq-stats');
-  await expect(chapter.getByTestId('verification-last-run')).toContainText('63 of 63 differential cases');
-  await chapter.getByRole('button', { name: /Every tool, layer by layer/ }).click();
-  await expect(chapter.getByRole('cell', { name: 'bam-index' })).toBeVisible();
 });
 
 test('the demo runs fastq-qc-bundle on synthetic reads only after a click, with a report and the JSON on request', async ({ page }) => {

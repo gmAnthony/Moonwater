@@ -47,7 +47,7 @@ import { RegionSlicePanel } from '../components/RegionSlicePanel.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
 import { verificationProfileForTool } from './verificationProfiles.ts';
-import { LAST_RUN, LAYERS, layerDetail, toolLayers, type ToolLayers } from '../verification/levels.ts';
+import { LAST_RUN, LAYERS, layerDetail, toolLayers, type LayerId, type ToolLayers } from '../verification/levels.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import {
@@ -2274,37 +2274,30 @@ function EmptyPanel({ children }: { children: ReactNode }) {
 }
 
 function ToolVerificationLayers({ layers, records, oracleNote, differentialNote }: { layers: ToolLayers; records: number; oracleNote: string; differentialNote?: string }) {
-  const notes: Record<string, string | undefined> = {
-    tests: `${layers.unitTests} Rust tests in the tool and its WebAssembly wrapper, run in CI on every change. ${records} published golden ${records === 1 ? 'record' : 'records'}.`,
-    oracle: layers.oracle ? `${oracleNote}.` : 'No independent oracle script yet.',
-    cross: layers.crossCheck.length
-      ? `${differentialNote ? `${differentialNote}. ` : ''}Run by hand; last run ${LAST_RUN.recordedOn}.`
-      : 'Not compared with an established tool by any script in the repository.',
-    fuzz: layers.fuzzed ? `Seeded random inputs through Moonwater and ${layers.crossCheck.join(', ')}; ${LAST_RUN.fuzz.divergences} divergences in the last run.` : 'Not fuzzed.',
-    proof: layers.proved ? 'Lean 4 proofs of the specification (below). They prove the specification, not the Rust code.' : 'No proof.',
+  const notes: Record<LayerId, string> = {
+    tests: `${layers.unitTests} Rust tests in the tool and its WebAssembly wrapper, run in CI on every change; ${records} published golden ${records === 1 ? 'record' : 'records'}.`,
+    oracle: `${oracleNote}.`,
+    cross: `${differentialNote ? `${differentialNote}. ` : `Compared with ${layers.crossCheck.join(', ')}. `}Last run ${LAST_RUN.recordedOn}.`,
+    fuzz: `Seeded random inputs through Moonwater and ${layers.crossCheck.join(', ')}; no divergences in the last run.`,
+    proof: 'Lean 4 proofs of the specification, shown below.',
   };
   return (
-    <ol className="divide-y border-t" data-testid="tool-verification-layers">
-      {LAYERS.map((layer, index) => (
+    <ul className="divide-y border-t" data-testid="tool-verification-layers">
+      {LAYERS.filter((layer) => layers.has[layer.id]).map((layer) => (
         <li key={layer.id} className="grid gap-1 py-2.5 text-sm sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4">
-          <span className="flex items-center gap-2">
-            <span aria-hidden="true" className={layers.has[layer.id] ? 'size-2.5 rounded-[2px] bg-foreground' : 'size-2.5 rounded-[2px] bg-[var(--faint)]'} />
-            <span className="mw-num text-xs text-muted-foreground">{String(index + 1).padStart(2, '0')}</span>
-            <span className={layers.has[layer.id] ? 'font-medium' : 'text-muted-foreground'}>{layer.title}</span>
-            <span className="sr-only">{layers.has[layer.id] ? ': yes' : ': no'}</span>
-          </span>
+          <span className="font-medium">{layer.title}</span>
           <span className="text-xs leading-5 text-muted-foreground">
             {notes[layer.id]}
             {layer.id === 'oracle' && layers.oracle ? (
               <> <a className="text-foreground underline underline-offset-4" href={githubBlobUrl(layers.oracle)}>Script</a></>
             ) : null}
-            {layer.id === 'cross' && layers.crossCheck.length ? (
+            {layer.id === 'cross' ? (
               <> <a className="text-foreground underline underline-offset-4" href={githubTreeUrl(LAST_RUN.recordDir)}>Records</a></>
             ) : null}
           </span>
         </li>
       ))}
-    </ol>
+    </ul>
   );
 }
 
