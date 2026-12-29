@@ -7,16 +7,10 @@ import {
   BENCHMARK_PROVENANCE,
   BENCHMARK_RECORD_PATH,
   COMPARISON_ROWS,
-  COMPILED_INPUT_MB,
-  COMPILED_OUTPUT_SHA,
-  COMPILED_ROWS,
-  DESIGN_ROWS,
   ECOSYSTEM_COMPARISON_PATH,
   FORMAL_THEOREM_COUNT,
   INVARIANCE_ROWS,
-  PRINCIPLES,
-  QUICK_BENCHMARK_RECORD_PATH,
-  QUICK_COMPILED,
+  TOOL_TASKS,
   type EvidenceLink,
 } from './content.ts';
 
@@ -37,8 +31,7 @@ function tableRows(markdown: string): Map<string, string[]> {
 describe('home page benchmark figures match the committed records', () => {
   const standardText = read(BENCHMARK_RECORD_PATH);
   const standard = tableRows(standardText);
-  const quick = tableRows(read(QUICK_BENCHMARK_RECORD_PATH));
-
+  
   it('provenance note matches the record header', () => {
     expect(standardText).toContain(`git \`${BENCHMARK_PROVENANCE.gitLine}\``);
     expect(standardText).toContain(`Recorded at:** \`${BENCHMARK_PROVENANCE.recordedAt}`);
@@ -58,28 +51,8 @@ describe('home page benchmark figures match the committed records', () => {
     },
   );
 
-  it.each(COMPILED_ROWS)('$sourceLabel', (row) => {
-    const cells = standard.get(row.sourceLabel);
-    expect(cells, `row ${row.sourceLabel} missing`).toBeDefined();
-    // | Mode | Compile (s) | Input (MB) | Exec Median (ms) | IQR (ms) | Throughput | Peak RSS | Artifact (KiB) | Match |
-    expect(cells?.[2]).toBe(COMPILED_INPUT_MB);
-    expect(cells?.[3]).toBe(row.medianMs);
-    expect(cells?.[4]).toBe(row.iqrMs);
-    expect(cells?.[7]).toBe(row.artifactKiB);
-    expect(cells?.[8]).toBe(`\`True\` (\`${COMPILED_OUTPUT_SHA}\`)`);
-  });
-
-  it('quick-preset compiled figures', () => {
-    for (const timing of [QUICK_COMPILED.unfused, QUICK_COMPILED.native]) {
-      const cells = quick.get(timing.sourceLabel);
-      expect(cells, `row ${timing.sourceLabel} missing`).toBeDefined();
-      expect(cells?.[2]).toBe(QUICK_COMPILED.inputMB);
-      expect(cells?.[3]).toBe(timing.medianMs);
-    }
-  });
-
   it('linked records exist', () => {
-    for (const path of [BENCHMARK_RECORD_PATH, QUICK_BENCHMARK_RECORD_PATH, ECOSYSTEM_COMPARISON_PATH]) {
+    for (const path of [BENCHMARK_RECORD_PATH, ECOSYSTEM_COMPARISON_PATH]) {
       expect(existsSync(repoPath(path)), path).toBe(true);
     }
   });
@@ -92,12 +65,25 @@ describe('home page claims stay tied to evidence', () => {
   });
 
   it('every decision link resolves to a committed record', () => {
-    const links: EvidenceLink[] = [...Object.values(ADR), ...PRINCIPLES.map((p) => p.link), ...INVARIANCE_ROWS.map((r) => r.evidence), ...DESIGN_ROWS.map((r) => r.evidence)];
+    const links: EvidenceLink[] = [...Object.values(ADR), ...INVARIANCE_ROWS.map((r) => r.evidence)];
     for (const link of links) {
       expect(link.to ?? link.href, link.label).toBeTruthy();
       const slug = link.to?.match(/^\/about\/decisions\/(.+)$/)?.[1];
       if (slug) expect(existsSync(repoPath(`docs/decisions/${slug}.md`)), slug).toBe(true);
     }
+  });
+});
+
+describe('the home page index of tools', () => {
+  const snapshot = JSON.parse(read('web/public/catalog/snapshot.json')) as { tools: Array<{ ref: { id: string } }> };
+  const ids = new Set(snapshot.tools.map((tool) => tool.ref.id));
+
+  it('has a plain task line for every tool in the served catalog', () => {
+    expect([...ids].filter((id) => !TOOL_TASKS[id])).toEqual([]);
+  });
+
+  it('has no lines for tools that are not in the catalog', () => {
+    expect(Object.keys(TOOL_TASKS).filter((id) => !ids.has(id))).toEqual([]);
   });
 });
 
