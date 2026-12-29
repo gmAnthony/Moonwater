@@ -325,7 +325,81 @@ def main() -> int:
         else:
             print("NOTE [samtools] samtools not on PATH; live samtools cat check skipped (pure-Python oracle passed).")
 
-    print("PASS [bam-cat] independent Python BGZF/BAM oracle, CLI/recipe parity, and fail-closed checks passed.")
+    # 4. Native == Browser WASM (moonwater-stream-v2, zero host imports) byte-for-byte parity.
+    node = shutil.which("node")
+    wasm_path = ROOT / "web" / "public" / "catalog" / "assets" / "moonwater.bam-cat" / "0.1.0" / "moonwater_bam_cat_wasm.wasm"
+    if node and wasm_path.is_file():
+        node_script = r"""
+const fs = require('node:fs');
+const [wasmPath, cfgJson, ...itemPaths] = process.argv.slice(1);
+const mod = new WebAssembly.Module(fs.readFileSync(wasmPath));
+if (WebAssembly.Module.imports(mod).length !== 0) {
+  throw new Error('expected 0 WASM host imports');
+}
+const inst = new WebAssembly.Instance(mod, {});
+const ex = inst.exports;
+if (ex.mw_stream_abi_version() !== 2) {
+  throw new Error(`expected moonwater-stream-v2, got ${ex.mw_stream_abi_version()}`);
+}
+function writeBytes(buf) {
+  if (buf.length === 0) return [0, 0];
+  const ptr = ex.mw_alloc(buf.length);
+  new Uint8Array(ex.memory.buffer, ptr, buf.length).set(buf);
+  return [ptr, buf.length];
+}
+function freeBytes(ptr, len) {
+  if (len > 0) ex.mw_dealloc(ptr, len);
+}
+function drainOutput(outChunks) {
+  const len = ex.mw_output_len();
+  if (len > 0) {
+    const ptr = ex.mw_output_ptr();
+    outChunks.push(Buffer.from(new Uint8Array(ex.memory.buffer, ptr, len)));
+  }
+}
+const outChunks = [];
+const [cfgPtr, cfgLen] = writeBytes(Buffer.from(cfgJson, 'utf8'));
+const [metaPtr, metaLen] = writeBytes(Buffer.from('{}', 'utf8'));
+const rcBegin = ex.mw_stream_begin(cfgPtr, cfgLen, metaPtr, metaLen);
+freeBytes(cfgPtr, cfgLen);
+freeBytes(metaPtr, metaLen);
+if (rcBegin !== 0) throw new Error(`mw_stream_begin failed: ${rcBegin}`);
+drainOutput(outChunks);
+const portBuf = Buffer.from('alignments', 'utf8');
+for (const p of itemPaths) {
+  const data = fs.readFileSync(p);
+  for (let off = 0; off < data.length; off += 37) {
+    const slice = data.subarray(off, Math.min(off + 37, data.length));
+    const [pPtr, pLen] = writeBytes(portBuf);
+    const [dPtr, dLen] = writeBytes(slice);
+    const rc = ex.mw_stream_push(pPtr, pLen, dPtr, dLen);
+    freeBytes(pPtr, pLen);
+    freeBytes(dPtr, dLen);
+    if (rc !== 0) throw new Error(`mw_stream_push failed: ${rc}`);
+    drainOutput(outChunks);
+  }
+  const [pPtr, pLen] = writeBytes(portBuf);
+  const rcItem = ex.mw_stream_end_item(pPtr, pLen);
+  freeBytes(pPtr, pLen);
+  if (rcItem !== 0) throw new Error(`mw_stream_end_item failed: ${rcItem}`);
+  drainOutput(outChunks);
+}
+const [pPtr, pLen] = writeBytes(portBuf);
+const rcEnd = ex.mw_stream_end_port(pPtr, pLen);
+freeBytes(pPtr, pLen);
+if (rcEnd !== 0) throw new Error(`mw_stream_end_port failed: ${rcEnd}`);
+drainOutput(outChunks);
+const rcFin = ex.mw_stream_finish();
+if (rcFin !== 0) throw new Error(`mw_stream_finish failed: ${rcFin}`);
+drainOutput(outChunks);
+process.stdout.write(Buffer.concat(outChunks));
+"""
+        r_wasm = run_cmd([node, "-e", node_script, str(wasm_path), "{}", str(b1), str(b2)])
+        assert r_wasm.returncode == 0, r_wasm.stderr.decode()
+        assert r_wasm.stdout == expected, "moonwater-stream-v2 WASM bam-cat diverged from native CLI"
+        print("PASS [wasm] zero-import moonwater-stream-v2 native==WASM byte parity verified (37-byte chunks).")
+
+    print("PASS [bam-cat] independent Python BGZF/BAM oracle, CLI/recipe/WASM parity, and fail-closed checks passed.")
     return 0
 
 

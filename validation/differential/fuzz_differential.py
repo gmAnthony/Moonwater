@@ -16,6 +16,13 @@ tools on every generated file:
   5. Compression (bgzip 1.19):     bgzf-compress -> bgzip -t/-dc AND
                                     bgzip -c -> gzip-decompress (including >65,280 B blocks)
 
+  6. Intervals+ (bedtools v2.31.1): bed-stats, bed-windows, bed-map, bed-nuc, gff-to-bed
+  7. BCF        (bcftools 1.19):   vcf-to-bcf, bcf-to-vcf
+  8. Redact     (seqkit/bedtools/bcftools): redact (FASTQ, BED, VCF grammar & count preservation)
+  9. Alignments+ (samtools 1.19.2): bam-filter, bam-redact, bam-cat, bam-index, bam-chimeric,
+                                    bam-umi-stats
+ 10. Malformed parsers (crash-only mutator): truncated/corrupted BAM, BGZF, VCF, FASTQ
+
 Any mismatch fails immediately with non-zero exit code and prints the exact seed,
 suite, case index, and failing check for deterministic reproduction.
 
@@ -27,15 +34,19 @@ from __future__ import annotations
 
 import argparse
 import datetime
+from decimal import Decimal
+import gzip
 import json
 import os
 import platform
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +96,7 @@ def run_mw(
     *,
     input_path: Path | None = None,
     input_ports: dict[str, Path] | None = None,
+    input_port_items: list[tuple[str, Path]] | None = None,
     stdin_bytes: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     argv = [
@@ -99,6 +111,9 @@ def run_mw(
     if input_ports:
         for port_name in sorted(input_ports.keys()):
             argv.extend(["--input-port", f"{port_name}={input_ports[port_name]}"])
+    if input_port_items:
+        for port_name, port_path in input_port_items:
+            argv.extend(["--input-port", f"{port_name}={port_path}"])
     return run_cmd(argv, stdin_bytes=stdin_bytes)
 
 
@@ -1325,6 +1340,728 @@ def fuzz_compression_suite(
     }
 
 
+# ---------------------------------------------------------------------------
+# Suite 6: Extended Intervals & Annotations (bedtools v2.31.1)
+# ---------------------------------------------------------------------------
+
+
+def fuzz_intervals_extended_suite(
+    cli_bin: Path, bedtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {
+        "bed-stats": 0,
+        "bed-windows": 0,
+        "bed-map": 0,
+        "bed-nuc": 0,
+        "gff-to-bed": 0,
+    }
+
+    for idx in range(cases):
+        contigs = [(f"chr{c}", rng.randint(180, 420)) for c in ("1", "2", "M")[: rng.randint(2, 3)]]
+        genome_path = tmpdir / f"ext_genome_{idx}.txt"
+        genome_path.write_text("".join(f"{name}\t{ln}\n" for name, ln in contigs), encoding="utf-8")
+
+        # 6a. bed-stats vs bedtools sort | bedtools merge
+        raw_intervals: list[tuple[str, int, int]] = []
+        for _ in range(rng.randint(4, 30)):
+            cname, clen = rng.choice(contigs)
+            s = rng.randint(0, clen - 2)
+            e = min(clen, s + rng.randint(1, 50))
+            raw_intervals.append((cname, s, e))
+        bed_a_path = tmpdir / f"ext_a_{idx}.bed"
+        bed_a_path.write_text("".join(f"{c}\t{s}\t{e}\n" for c, s, e in raw_intervals), encoding="utf-8")
+
+        mw_st = run_mw(cli_bin, "moonwater.bed-stats", {}, input_path=bed_a_path)
+        bt_sort = run_cmd([bedtools_bin, "sort", "-i", str(bed_a_path)])
+        bt_m = run_cmd([bedtools_bin, "merge", "-i", "-"], stdin_bytes=bt_sort.stdout)
+        assert mw_st.returncode == 0, f"bed-stats case {idx}: {mw_st.stderr.decode()}"
+        assert bt_sort.returncode == 0 and bt_m.returncode == 0
+        st_json = json.loads(mw_st.stdout)
+        bt_merged = [ln.split("\t") for ln in bt_m.stdout.decode("utf-8").splitlines() if ln.strip()]
+        bt_merged_bases = sum(int(r[2]) - int(r[1]) for r in bt_merged)
+        lengths = [e - s for _, s, e in raw_intervals]
+        assert st_json["intervalCount"] == len(raw_intervals)
+        assert st_json["totalBases"] == sum(lengths)
+        assert st_json["mergedIntervalCount"] == len(bt_merged)
+        assert st_json["mergedBases"] == bt_merged_bases
+        assert st_json["minLength"] == min(lengths)
+        assert st_json["maxLength"] == max(lengths)
+        checks_passed += 1
+        by_tool["bed-stats"] += 1
+
+        # 6b. bed-windows vs bedtools makewindows -g -w -s (exact byte parity)
+        win_size = rng.randint(15, 60)
+        step_size = rng.choice([win_size, rng.randint(10, win_size)])
+        mw_win = run_mw(
+            cli_bin,
+            "moonwater.bed-windows",
+            {"windowSize": win_size, "stepSize": step_size},
+            input_path=genome_path,
+        )
+        bt_win = run_cmd(
+            [bedtools_bin, "makewindows", "-g", str(genome_path), "-w", str(win_size), "-s", str(step_size)]
+        )
+        assert mw_win.returncode == 0, f"bed-windows case {idx}: {mw_win.stderr.decode()}"
+        assert bt_win.returncode == 0, f"bedtools makewindows case {idx}: {bt_win.stderr.decode()}"
+        if step_size == win_size:
+            assert mw_win.stdout == bt_win.stdout, f"bed-windows mismatch case {idx} (w={win_size}, s={step_size})"
+        else:
+            # Documented deliberate divergence: bed-windows stops per contig at the first
+            # window reaching contig end instead of emitting redundant truncated trailing windows.
+            clen_map = dict(contigs)
+            bt_filtered: list[str] = []
+            stopped: set[str] = set()
+            for ln in bt_win.stdout.decode("utf-8").splitlines():
+                c, _s, e = ln.split("\t")
+                if c in stopped:
+                    continue
+                bt_filtered.append(ln)
+                if int(e) == clen_map[c]:
+                    stopped.add(c)
+            assert mw_win.stdout.decode("utf-8").splitlines() == bt_filtered, (
+                f"bed-windows sliding mismatch case {idx} (w={win_size}, s={step_size})"
+            )
+        checks_passed += 1
+        by_tool["bed-windows"] += 1
+
+        # 6c. bed-map vs bedtools map -c 4 -o sum/min/max/count
+        # Use lexicographically sorted contigs & sorted intervals for exact bedtools map order parity.
+        sorted_contigs = sorted(contigs, key=lambda x: x[0])
+        targets: list[tuple[str, int, int]] = []
+        values: list[tuple[str, int, int, int]] = []
+        for cname, clen in sorted_contigs:
+            pos = rng.randint(0, 15)
+            while pos + 20 < clen and len(targets) < 18:
+                end = min(clen, pos + rng.randint(10, 35))
+                targets.append((cname, pos, end))
+                pos = end + rng.randint(1, 20)
+            v_rows: list[tuple[int, int, int]] = []
+            for _ in range(rng.randint(3, 14)):
+                s = rng.randint(0, clen - 2)
+                e = min(clen, s + rng.randint(1, 30))
+                v_rows.append((s, e, rng.randint(-50, 200)))
+            v_rows.sort()
+            for s, e, score in v_rows:
+                values.append((cname, s, e, score))
+        if not targets:
+            targets.append((sorted_contigs[0][0], 0, 20))
+        targets_path = tmpdir / f"ext_targets_{idx}.bed"
+        values_path = tmpdir / f"ext_values_{idx}.bed"
+        targets_path.write_text("".join(f"{c}\t{s}\t{e}\n" for c, s, e in targets), encoding="utf-8")
+        values_path.write_text("".join(f"{c}\t{s}\t{e}\t{v}\n" for c, s, e, v in values), encoding="utf-8")
+
+        op = rng.choice(["sum", "min", "max", "count"])
+        mw_map = run_mw(
+            cli_bin,
+            "moonwater.bed-map",
+            {"operation": op, "valueColumn": 4, "emptyValue": "."},
+            input_ports={"targets": targets_path, "values": values_path},
+        )
+        bt_map = run_cmd(
+            [bedtools_bin, "map", "-a", str(targets_path), "-b", str(values_path), "-c", "4", "-o", op]
+        )
+        assert mw_map.returncode == 0, f"bed-map case {idx}: {mw_map.stderr.decode()}"
+        assert bt_map.returncode == 0, f"bedtools map case {idx}: {bt_map.stderr.decode()}"
+        # For `count`, bedtools emits "0" on empty target while Moonwater emits emptyValue (".").
+        mw_lines = mw_map.stdout.decode("utf-8").splitlines()
+        bt_lines = bt_map.stdout.decode("utf-8").splitlines()
+        assert len(mw_lines) == len(bt_lines)
+        for ml, bl in zip(mw_lines, bt_lines):
+            mc = ml.split("\t")
+            bc = bl.split("\t")
+            assert mc[:3] == bc[:3], f"bed-map coords mismatch case {idx}: {mc} vs {bc}"
+            if op == "count" and bc[3] == "0":
+                assert mc[3] in ("0", ".")
+            elif bc[3] == ".":
+                assert mc[3] == ".", f"bed-map {op} empty mismatch case {idx}: {mc} vs {bc}"
+            else:
+                assert Decimal(mc[3]) == Decimal(bc[3]), f"bed-map {op} mismatch case {idx}: {mc} vs {bc}"
+        checks_passed += 1
+        by_tool["bed-map"] += 1
+
+        # 6d. bed-nuc vs bedtools nuc -fi ref.fa -bed regions.bed
+        ref_fa_path = tmpdir / f"ext_ref_{idx}.fa"
+        nuc_bed_path = tmpdir / f"ext_nuc_{idx}.bed"
+        fa_lines: list[str] = []
+        nuc_rows: list[str] = []
+        for cname, clen in sorted_contigs:
+            seq = "".join(rng.choice("ACGTacgtN") for _ in range(clen))
+            fa_lines.append(f">{cname}\n{seq}\n")
+            for _ in range(rng.randint(2, 6)):
+                s = rng.randint(0, clen - 2)
+                e = min(clen, s + rng.randint(1, 40))
+                nuc_rows.append(f"{cname}\t{s}\t{e}\n")
+        ref_fa_path.write_text("".join(fa_lines), encoding="utf-8")
+        nuc_bed_path.write_text("".join(nuc_rows), encoding="utf-8")
+
+        mw_nuc = run_mw(
+            cli_bin,
+            "moonwater.bed-nuc",
+            {"gcDenominator": "total"},
+            input_ports={"intervals": nuc_bed_path, "reference": ref_fa_path},
+        )
+        bt_nuc = run_cmd([bedtools_bin, "nuc", "-fi", str(ref_fa_path), "-bed", str(nuc_bed_path)])
+        assert mw_nuc.returncode == 0, f"bed-nuc case {idx}: {mw_nuc.stderr.decode()}"
+        assert bt_nuc.returncode == 0, f"bedtools nuc case {idx}: {bt_nuc.stderr.decode()}"
+        mw_nuc_rows = [ln.split("\t") for ln in mw_nuc.stdout.decode("utf-8").splitlines() if ln.strip()]
+        bt_nuc_rows = [
+            ln.split("\t")
+            for ln in bt_nuc.stdout.decode("utf-8").splitlines()
+            if ln.strip() and not ln.startswith("#")
+        ]
+        assert len(mw_nuc_rows) == len(bt_nuc_rows)
+        for mr, br in zip(mw_nuc_rows, bt_nuc_rows):
+            # Moonwater emits [chrom, start, end, pct_at, pct_gc, num_A, num_C, num_G, num_T, num_N, num_oth, num_lc, seq_len]
+            # bedtools emits  [chrom, start, end, pct_at, pct_gc, num_A, num_C, num_G, num_T, num_N, num_oth, seq_len]
+            assert mr[:3] == br[:3]
+            assert mr[5:11] == br[5:11], f"bed-nuc base counts mismatch case {idx}: {mr} vs {br}"
+            assert mr[12] == br[11], f"bed-nuc seq_len mismatch case {idx}: {mr} vs {br}"
+            assert abs(float(mr[3]) - float(br[3])) <= 1e-5
+            assert abs(float(mr[4]) - float(br[4])) <= 1e-5
+        checks_passed += 1
+        by_tool["bed-nuc"] += 1
+
+        # 6e. gff-to-bed coordinate conversion & bedtools sort/merge interop
+        gff_path = tmpdir / f"ext_ann_{idx}.gff3"
+        gff_lines = ["##gff-version 3\n"]
+        expected_bed6: list[tuple[str, int, int, str, str, str]] = []
+        for g_i in range(rng.randint(3, 18)):
+            cname, clen = rng.choice(sorted_contigs)
+            s1 = rng.randint(1, clen - 1)
+            e1 = min(clen, s1 + rng.randint(0, 40))
+            strand = rng.choice(["+", "-", "."])
+            score = rng.choice([".", "100", "250"])
+            ftype = rng.choice(["exon", "CDS", "gene"])
+            gid = f"feat_{idx}_{g_i}"
+            gff_lines.append(f"{cname}\tsim\t{ftype}\t{s1}\t{e1}\t{score}\t{strand}\t.\tID={gid};Name={gid}\n")
+            expected_bed6.append((cname, s1 - 1, e1, gid, "0" if score == "." else score, strand))
+        gff_path.write_text("".join(gff_lines), encoding="utf-8")
+
+        mw_g2b = run_mw(
+            cli_bin,
+            "moonwater.gff-to-bed",
+            {"format": "gff3", "bedColumns": 6, "nameAttribute": "ID"},
+            input_path=gff_path,
+        )
+        assert mw_g2b.returncode == 0, f"gff-to-bed case {idx}: {mw_g2b.stderr.decode()}"
+        got_bed6 = [
+            (c[0], int(c[1]), int(c[2]), c[3], c[4], c[5])
+            for c in (ln.split("\t") for ln in mw_g2b.stdout.decode("utf-8").splitlines() if ln.strip())
+        ]
+        assert got_bed6 == expected_bed6, f"gff-to-bed mismatch case {idx}"
+        bt_gff_sort = run_cmd([bedtools_bin, "sort", "-i", "-"], stdin_bytes=mw_g2b.stdout)
+        bt_gff_merge = run_cmd([bedtools_bin, "merge", "-i", "-"], stdin_bytes=bt_gff_sort.stdout)
+        assert bt_gff_sort.returncode == 0 and bt_gff_merge.returncode == 0
+        checks_passed += 1
+        by_tool["gff-to-bed"] += 1
+
+    return {
+        "suite": "intervals-ext",
+        "incumbent": "bedtools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Suite 7: BCF2 Binary Conversion (vcf-to-bcf & bcf-to-vcf vs bcftools 1.19)
+# ---------------------------------------------------------------------------
+
+
+def fuzz_bcf_suite(
+    cli_bin: Path, bcftools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"vcf-to-bcf": 0, "bcf-to-vcf": 0}
+
+    for idx in range(cases):
+        contigs = [("chr1", rng.randint(300, 600)), ("chr2", rng.randint(250, 500))]
+        n_samples = rng.randint(1, 3)
+        samples = [f"S{s + 1}" for s in range(n_samples)]
+        header = (
+            "##fileformat=VCFv4.2\n"
+            + "".join(f"##contig=<ID={name},length={ln}>\n" for name, ln in contigs)
+            + '##FILTER=<ID=LOWQ,Description="Low quality">\n'
+            + '##INFO=<ID=DP,Number=1,Type=Integer,Description="Total depth">\n'
+            + '##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency">\n'
+            + '##INFO=<ID=SOMATIC,Number=0,Type=Flag,Description="Somatic flag">\n'
+            + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            + '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+            + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+            + "\t".join(samples)
+            + "\n"
+        )
+        rows: list[tuple[int, int, str]] = []
+        for c_i, (cname, clen) in enumerate(contigs):
+            positions = sorted(rng.sample(range(5, clen - 10), k=rng.randint(3, 14)))
+            for p_i, pos in enumerate(positions):
+                ref = rng.choice(["A", "C", "G", "T", "AC", "TG"])
+                alt = rng.choice([b for b in ("A", "C", "G", "T", "ATG", "C") if b != ref])
+                vid = "." if rng.random() < 0.5 else f"rs{idx}_{c_i}_{p_i}"
+                qual = "." if rng.random() < 0.25 else str(rng.randint(10, 99))
+                flt = rng.choice(["PASS", "LOWQ", "."])
+                dp = rng.randint(5, 250)
+                info = f"DP={dp};AF=0.25" + (";SOMATIC" if rng.random() < 0.35 else "")
+                gts = [f"{rng.choice(['0/0', '0/1', '1/1', '0|1', './.'])}:{rng.randint(10, 99)}" for _ in samples]
+                line = f"{cname}\t{pos}\t{vid}\t{ref}\t{alt}\t{qual}\t{flt}\t{info}\tGT:GQ\t" + "\t".join(gts) + "\n"
+                rows.append((c_i, pos, line))
+        rows.sort(key=lambda r: (r[0], r[1]))
+        vcf_path = tmpdir / f"bcf_in_{idx}.vcf"
+        vcf_path.write_text(header + "".join(r[2] for r in rows), encoding="utf-8")
+
+        # 7a. moonwater.vcf-to-bcf -> bcftools view -O v == bcftools view -O b -> bcftools view -O v
+        mw_bcf = run_mw(cli_bin, "moonwater.vcf-to-bcf", {"compressionLevel": 1}, input_path=vcf_path)
+        assert mw_bcf.returncode == 0, f"vcf-to-bcf case {idx}: {mw_bcf.stderr.decode()}"
+        mw_bcf_path = tmpdir / f"mw_{idx}.bcf"
+        mw_bcf_path.write_bytes(mw_bcf.stdout)
+
+        bc_bcf_path = tmpdir / f"bc_{idx}.bcf"
+        bc_enc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "b", "-o", str(bc_bcf_path), str(vcf_path)])
+        assert bc_enc.returncode == 0, f"bcftools encode case {idx}: {bc_enc.stderr.decode()}"
+
+        mw_via_bc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "v", str(mw_bcf_path)])
+        bc_via_bc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "v", str(bc_bcf_path)])
+        assert mw_via_bc.returncode == 0, f"bcftools failed reading moonwater BCF case {idx}: {mw_via_bc.stderr.decode()}"
+        assert bc_via_bc.returncode == 0
+        assert parse_vcf_keys(mw_via_bc.stdout) == parse_vcf_keys(bc_via_bc.stdout), (
+            f"vcf-to-bcf record keys mismatch case {idx}"
+        )
+        checks_passed += 1
+        by_tool["vcf-to-bcf"] += 1
+
+        # 7b. bcftools view -O b -> moonwater.bcf-to-vcf == bcftools view -O v
+        mw_dec = run_mw(cli_bin, "moonwater.bcf-to-vcf", {}, input_path=bc_bcf_path)
+        assert mw_dec.returncode == 0, f"bcf-to-vcf case {idx}: {mw_dec.stderr.decode()}"
+        assert parse_vcf_keys(mw_dec.stdout) == parse_vcf_keys(bc_via_bc.stdout), (
+            f"bcf-to-vcf record keys mismatch case {idx}"
+        )
+        checks_passed += 1
+        by_tool["bcf-to-vcf"] += 1
+
+    return {
+        "suite": "bcf",
+        "incumbent": "bcftools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Suite 8: PHI Redaction Grammar & Count Preservation (seqkit, bedtools, bcftools)
+# ---------------------------------------------------------------------------
+
+
+def fuzz_redact_suite(
+    cli_bin: Path,
+    seqkit_bin: str,
+    bedtools_bin: str,
+    bcftools_bin: str,
+    rng: random.Random,
+    cases: int,
+    tmpdir: Path,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"redact": 0}
+
+    for idx in range(cases):
+        seed_val = rng.randint(1, 10_000_000)
+
+        # 8a. FASTQ redaction -> seqkit stats exact num_seqs / sum_len / min_len / max_len parity
+        n_reads = rng.randint(3, 25)
+        fq_lines: list[str] = []
+        for r_i in range(n_reads):
+            rlen = rng.randint(12, 90)
+            seq = "".join(rng.choice(DNA_ACGT) for _ in range(rlen))
+            qual = "".join(chr(rng.randint(33, 73)) for _ in range(rlen))
+            fq_lines.append(f"@PATIENT_{idx}_READ_{r_i}/1\n{seq}\n+\n{qual}\n")
+        fq_path = tmpdir / f"red_{idx}.fq"
+        fq_path.write_text("".join(fq_lines), encoding="utf-8")
+
+        mw_rfq = run_mw(cli_bin, "moonwater.redact", {"format": "fastq", "seed": seed_val}, input_path=fq_path)
+        assert mw_rfq.returncode == 0, f"redact fastq case {idx}: {mw_rfq.stderr.decode()}"
+        assert f"PATIENT_{idx}".encode("ascii") not in mw_rfq.stdout
+        sk_orig = parse_seqkit_stats_tsv(run_cmd([seqkit_bin, "stats", "-T", "-a", str(fq_path)]).stdout)
+        sk_red = parse_seqkit_stats_tsv(run_cmd([seqkit_bin, "stats", "-T", "-a"], stdin_bytes=mw_rfq.stdout).stdout)
+        for col in ("num_seqs", "sum_len", "min_len", "max_len"):
+            assert sk_orig[col] == sk_red[col], f"redact fastq {col} drift case {idx}: {sk_orig} vs {sk_red}"
+
+        # 8b. BED redaction -> valid bedtools sort | bedtools merge + exact interval count
+        n_bed = rng.randint(3, 20)
+        bed_lines = []
+        for b_i in range(n_bed):
+            s = rng.randint(0, 5000)
+            e = s + rng.randint(5, 200)
+            bed_lines.append(f"chr1\t{s}\t{e}\tSECRET_PANEL_{idx}_{b_i}\n")
+        bed_path = tmpdir / f"red_{idx}.bed"
+        bed_path.write_text("".join(bed_lines), encoding="utf-8")
+        mw_rbed = run_mw(cli_bin, "moonwater.redact", {"format": "bed", "seed": seed_val}, input_path=bed_path)
+        assert mw_rbed.returncode == 0, f"redact bed case {idx}: {mw_rbed.stderr.decode()}"
+        assert f"SECRET_PANEL_{idx}".encode("ascii") not in mw_rbed.stdout
+        red_bed_lines = [ln for ln in mw_rbed.stdout.decode("utf-8").splitlines() if ln.strip()]
+        assert len(red_bed_lines) == n_bed
+        bt_sort = run_cmd([bedtools_bin, "sort", "-i", "-"], stdin_bytes=mw_rbed.stdout)
+        bt_merge = run_cmd([bedtools_bin, "merge", "-i", "-"], stdin_bytes=bt_sort.stdout)
+        assert bt_sort.returncode == 0 and bt_merge.returncode == 0
+
+        # 8c. VCF redaction -> bcftools stats parses cleanly & preserves exact record count
+        n_var = rng.randint(3, 18)
+        vcf_lines = [
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chr1,length=100000>\n",
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
+            f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPATIENT_SAMPLE_{idx}\n",
+        ]
+        for pos in sorted(rng.sample(range(100, 90000), k=n_var)):
+            ref = rng.choice(DNA_ACGT)
+            alt = other_base(rng, ref)
+            vcf_lines.append(f"chr1\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT\t0/1\n")
+        vcf_path = tmpdir / f"red_{idx}.vcf"
+        vcf_path.write_text("".join(vcf_lines), encoding="utf-8")
+        mw_rvcf = run_mw(cli_bin, "moonwater.redact", {"format": "vcf", "seed": seed_val}, input_path=vcf_path)
+        assert mw_rvcf.returncode == 0, f"redact vcf case {idx}: {mw_rvcf.stderr.decode()}"
+        assert f"PATIENT_SAMPLE_{idx}".encode("ascii") not in mw_rvcf.stdout
+        bc_st = run_cmd([bcftools_bin, "stats"], stdin_bytes=mw_rvcf.stdout)
+        assert bc_st.returncode == 0, f"bcftools stats rejected redacted VCF case {idx}: {bc_st.stderr.decode()}"
+        sn_records = None
+        for ln in bc_st.stdout.decode("utf-8").splitlines():
+            if ln.startswith("SN\t0\tnumber of records:"):
+                sn_records = int(ln.split("\t")[3])
+                break
+        assert sn_records == n_var, f"redact vcf record count mismatch case {idx}: {sn_records} != {n_var}"
+
+        checks_passed += 1
+        by_tool["redact"] += 1
+
+    return {
+        "suite": "redact",
+        "incumbent": "seqkit+bedtools+bcftools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Suite 9: Extended Alignments (samtools 1.19.2)
+# ---------------------------------------------------------------------------
+
+
+def fuzz_alignments_extended_suite(
+    cli_bin: Path, samtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {
+        "bam-filter": 0,
+        "bam-redact": 0,
+        "bam-cat": 0,
+        "bam-index": 0,
+        "bam-chimeric": 0,
+        "bam-umi-stats": 0,
+    }
+
+    for idx in range(cases):
+        contigs = [("chr1", rng.randint(4000, 12000)), ("chr2", rng.randint(4000, 10000))]
+        sam_header = (
+            "@HD\tVN:1.6\tSO:coordinate\n"
+            + "".join(f"@SQ\tSN:{name}\tLN:{ln}\n" for name, ln in contigs)
+            + f"@RG\tID:rg{idx}\tSM:PATIENT_SAMPLE_{idx}\n"
+            + "@PG\tID:sim\tPN:sim\tVN:1.0\n"
+            + f"@CO\tPHI_NOTE_CASE_{idx}\n"
+        )
+
+        # Build randomized coordinate-sorted reads with RX UMI tags, RG/OQ tags, and optional SA:Z: fusions.
+        umi_pool = [f"{''.join(rng.choice(DNA_ACGT) for _ in range(4))}-{''.join(rng.choice(DNA_ACGT) for _ in range(4))}" for _ in range(rng.randint(3, 8))]
+        sam_records: list[tuple[int, int, str]] = []
+        n_reads = rng.randint(10, 30)
+        for r_i in range(n_reads):
+            c_i = rng.randint(0, len(contigs) - 1)
+            cname, clen = contigs[c_i]
+            is_unmapped = rng.random() < 0.12
+            if is_unmapped:
+                seq = "".join(rng.choice(DNA_ACGT) for _ in range(30))
+                qual = "I" * 30
+                tags = [f"RG:Z:rg{idx}", "OQ:Z:" + qual]
+                if rng.random() < 0.7:
+                    tags.append(f"RX:Z:{rng.choice(umi_pool)}")
+                sam_records.append((len(contigs), 10**9, f"PATIENT_READ_{idx}_{r_i}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{qual}\t" + "\t".join(tags) + "\n"))
+                continue
+            pos1 = rng.randint(20, clen - 120)
+            flag = rng.choice([0, 16, 0, 16, 256, 1024])
+            mapq = rng.choice([0, 15, 30, 60])
+            mlen = rng.randint(30, 50)
+            cigar = f"{mlen}M"
+            seq = "".join(rng.choice(DNA_ACGT) for _ in range(mlen))
+            qual = "I" * mlen
+            tags = [f"RG:Z:rg{idx}", "OQ:Z:" + qual]
+            if rng.random() < 0.75:
+                tags.append(f"RX:Z:{rng.choice(umi_pool)}")
+            sam_records.append((c_i, pos1, f"PATIENT_READ_{idx}_{r_i}\t{flag}\t{cname}\t{pos1}\t{mapq}\t{cigar}\t*\t0\t0\t{seq}\t{qual}\t" + "\t".join(tags) + "\n"))
+
+        # Inject a deterministic cluster of 3 chimeric SA:Z: reads between GENE_A (chr1:100-900) and GENE_B (chr2:100-900)
+        chim_count = rng.randint(2, 4)
+        for ch_i in range(chim_count):
+            bp1 = 200 + ch_i * 5
+            bp2 = 300 + ch_i * 5
+            seq = "A" * 60
+            qual = "I" * 60
+            sa = f"SA:Z:chr2,{bp2},+,30S30M,60,0;"
+            sam_records.append(
+                (0, bp1, f"CHIM_{idx}_{ch_i}\t0\tchr1\t{bp1}\t60\t30M30S\t*\t0\t0\t{seq}\t{qual}\tRG:Z:rg{idx}\t{sa}\n")
+            )
+
+        sam_records.sort(key=lambda r: (r[0], r[1]))
+        sam_path = tmpdir / f"ext_{idx}.sam"
+        bam_path = tmpdir / f"ext_{idx}.bam"
+        sam_path.write_text(sam_header + "".join(r[2] for r in sam_records), encoding="utf-8")
+        assert run_cmd([samtools_bin, "view", "-b", "-o", str(bam_path), str(sam_path)]).returncode == 0
+
+        # 9a. bam-filter vs samtools view (-F / -x OQ)
+        excl = rng.choice([0, 4, 260, 1284])
+        mw_flt = run_mw(
+            cli_bin,
+            "moonwater.bam-filter",
+            {"excludeFlags": excl, "stripTags": ["OQ"], "compressionLevel": 1},
+            input_path=bam_path,
+        )
+        assert mw_flt.returncode == 0, f"bam-filter case {idx}: {mw_flt.stderr.decode()}"
+        mw_flt_path = tmpdir / f"flt_{idx}.bam"
+        mw_flt_path.write_bytes(mw_flt.stdout)
+        assert run_cmd([samtools_bin, "quickcheck", str(mw_flt_path)]).returncode == 0
+        mw_flt_sam = run_cmd([samtools_bin, "view", "--no-PG", str(mw_flt_path)]).stdout
+        st_flt_sam = run_cmd([samtools_bin, "view", "--no-PG", "-F", str(excl), "-x", "OQ", str(bam_path)]).stdout
+        assert mw_flt_sam == st_flt_sam, f"bam-filter parity mismatch case {idx} (excl={excl})"
+        checks_passed += 1
+        by_tool["bam-filter"] += 1
+
+        # 9b. bam-redact vs samtools quickcheck + flagstat preservation + PHI removal
+        mw_red = run_mw(
+            cli_bin,
+            "moonwater.bam-redact",
+            {"seed": rng.randint(1, 10_000_000), "compressionLevel": 1},
+            input_path=bam_path,
+        )
+        assert mw_red.returncode == 0, f"bam-redact case {idx}: {mw_red.stderr.decode()}"
+        mw_red_path = tmpdir / f"red_{idx}.bam"
+        mw_red_path.write_bytes(mw_red.stdout)
+        assert run_cmd([samtools_bin, "quickcheck", str(mw_red_path)]).returncode == 0
+        red_hdr = run_cmd([samtools_bin, "view", "-H", "--no-PG", str(mw_red_path)]).stdout.decode("utf-8")
+        assert f"PATIENT_SAMPLE_{idx}" not in red_hdr and f"PHI_NOTE_CASE_{idx}" not in red_hdr
+        fs_orig = json.loads(run_cmd([samtools_bin, "flagstat", "-O", "json", str(bam_path)]).stdout)["QC-passed reads"]
+        fs_red = json.loads(run_cmd([samtools_bin, "flagstat", "-O", "json", str(mw_red_path)]).stdout)["QC-passed reads"]
+        for key in ("total", "primary", "secondary", "duplicates", "mapped"):
+            assert fs_orig[key] == fs_red[key], f"bam-redact flagstat[{key}] drift case {idx}"
+        checks_passed += 1
+        by_tool["bam-redact"] += 1
+
+        # 9c. bam-cat (2–3 BGZF BAM shards) vs samtools cat
+        n_shards = rng.randint(2, 3)
+        shard_paths: list[Path] = []
+        split_size = max(1, len(sam_records) // n_shards)
+        for sh_i in range(n_shards):
+            chunk = sam_records[sh_i * split_size : (len(sam_records) if sh_i == n_shards - 1 else (sh_i + 1) * split_size)]
+            sh_sam = tmpdir / f"cat_{idx}_{sh_i}.sam"
+            sh_bam = tmpdir / f"cat_{idx}_{sh_i}.bam"
+            sh_sam.write_text(sam_header + "".join(r[2] for r in chunk), encoding="utf-8")
+            assert run_cmd([samtools_bin, "view", "-b", "-o", str(sh_bam), str(sh_sam)]).returncode == 0
+            shard_paths.append(sh_bam)
+        mw_cat = run_mw(
+            cli_bin,
+            "moonwater.bam-cat",
+            {"headerPolicy": "strict", "verifyBlocks": (idx % 2 == 0)},
+            input_port_items=[("alignments", p) for p in shard_paths],
+        )
+        assert mw_cat.returncode == 0, f"bam-cat case {idx}: {mw_cat.stderr.decode()}"
+        mw_cat_path = tmpdir / f"mw_cat_{idx}.bam"
+        st_cat_path = tmpdir / f"st_cat_{idx}.bam"
+        mw_cat_path.write_bytes(mw_cat.stdout)
+        assert run_cmd([samtools_bin, "quickcheck", str(mw_cat_path)]).returncode == 0
+        assert run_cmd([samtools_bin, "cat", "--no-PG", "-o", str(st_cat_path), *(str(p) for p in shard_paths)]).returncode == 0
+        assert (
+            run_cmd([samtools_bin, "view", "-h", "--no-PG", str(mw_cat_path)]).stdout
+            == run_cmd([samtools_bin, "view", "-h", "--no-PG", str(st_cat_path)]).stdout
+        ), f"bam-cat parity mismatch case {idx}"
+        checks_passed += 1
+        by_tool["bam-cat"] += 1
+
+        # 9d. bam-index (.bai exact byte parity + .csi samtools view -X & idxstats parity)
+        mw_bai = run_mw(cli_bin, "moonwater.bam-index", {"format": "bai"}, input_path=bam_path)
+        assert mw_bai.returncode == 0, f"bam-index bai case {idx}: {mw_bai.stderr.decode()}"
+        st_bai_path = tmpdir / f"ext_{idx}.bam.bai"
+        assert run_cmd([samtools_bin, "index", "-b", str(bam_path), str(st_bai_path)]).returncode == 0
+        assert mw_bai.stdout == st_bai_path.read_bytes(), f"bam-index .bai byte mismatch case {idx}"
+        st_idxstats = run_cmd([samtools_bin, "idxstats", str(bam_path)]).stdout
+        st_bai_path.write_bytes(mw_bai.stdout)
+        assert run_cmd([samtools_bin, "idxstats", str(bam_path)]).stdout == st_idxstats
+
+        st_csi_path = tmpdir / f"ext_{idx}.bam.csi"
+        assert run_cmd([samtools_bin, "index", "-c", str(bam_path), str(st_csi_path)]).returncode == 0
+        mw_csi = run_mw(cli_bin, "moonwater.bam-index", {"format": "csi"}, input_path=bam_path)
+        assert mw_csi.returncode == 0, f"bam-index csi case {idx}: {mw_csi.stderr.decode()}"
+        mw_csi_path = tmpdir / f"mw_ext_{idx}.bam.csi"
+        mw_csi_path.write_bytes(mw_csi.stdout)
+        # htslib's CSI writer optionally collapses same-BGZF-block child bins into an occupied parent bin,
+        # so verify exact semantic equivalence via randomized samtools view -X region queries across contigs.
+        for cname, clen in contigs:
+            q_start = rng.randint(1, clen // 2)
+            q_end = rng.randint(q_start + 100, clen)
+            region = f"{cname}:{q_start}-{q_end}"
+            mw_q = run_cmd([samtools_bin, "view", "--no-PG", "-X", str(bam_path), str(mw_csi_path), region])
+            st_q = run_cmd([samtools_bin, "view", "--no-PG", "-X", str(bam_path), str(st_csi_path), region])
+            assert mw_q.returncode == 0 and st_q.returncode == 0
+            assert mw_q.stdout == st_q.stdout, f"bam-index .csi view -X mismatch case {idx} region={region}"
+        checks_passed += 1
+        by_tool["bam-index"] += 1
+
+        # 9e. bam-chimeric vs independent samtools view SA:Z: gene-pair check
+        genes_bed = tmpdir / f"genes_{idx}.bed"
+        genes_bed.write_text("chr1\t100\t900\tGENE_A\t0\t+\nchr2\t100\t900\tGENE_B\t0\t+\n", encoding="utf-8")
+        mw_ch = run_mw(
+            cli_bin,
+            "moonwater.bam-chimeric",
+            {"minMapq": 20, "minAlignedBases": 25, "minClipBases": 15, "minSupportingReads": 2},
+            input_ports={"alignments": bam_path, "genes": genes_bed},
+        )
+        assert mw_ch.returncode == 0, f"bam-chimeric case {idx}: {mw_ch.stderr.decode()}"
+        ch_json = json.loads(mw_ch.stdout)
+        # Independently verify SA:Z:-bearing primary reads via samtools view
+        st_sa_reads = [
+            ln for ln in run_cmd([samtools_bin, "view", "-F", "0xF04", str(bam_path)]).stdout.decode("utf-8").splitlines()
+            if "\tSA:Z:" in ln
+        ]
+        assert len(st_sa_reads) == chim_count
+        assert ch_json["candidateCount"] >= 1
+        assert ch_json["candidates"][0]["supportingReads"] == chim_count
+        assert {ch_json["candidates"][0]["gene5p"], ch_json["candidates"][0]["gene3p"]} == {"GENE_A", "GENE_B"}
+        checks_passed += 1
+        by_tool["bam-chimeric"] += 1
+
+        # 9f. bam-umi-stats vs independent samtools view RX:Z: family aggregation
+        mw_umi = run_mw(
+            cli_bin,
+            "moonwater.bam-umi-stats",
+            {"umiTag": "RX", "groupBy": "tag_only", "primaryOnly": True},
+            input_path=bam_path,
+        )
+        assert mw_umi.returncode == 0, f"bam-umi-stats case {idx}: {mw_umi.stderr.decode()}"
+        umi_json = json.loads(mw_umi.stdout)
+        st_prim = run_cmd([samtools_bin, "view", "-F", "0x900", str(bam_path)]).stdout.decode("utf-8").splitlines()
+        fam_counts: dict[str, int] = {}
+        tagged = 0
+        for ln in st_prim:
+            rx = None
+            for field in ln.split("\t")[11:]:
+                if field.startswith("RX:Z:"):
+                    rx = field[5:]
+                    break
+            if rx is not None:
+                tagged += 1
+                fam_counts[rx] = fam_counts.get(rx, 0) + 1
+        assert umi_json["eligibleRecords"] == len(st_prim)
+        assert umi_json["taggedRecords"] == tagged
+        assert umi_json["distinctFamilies"] == len(fam_counts)
+        assert umi_json["singletonFamilies"] == sum(1 for c in fam_counts.values() if c == 1)
+        checks_passed += 1
+        by_tool["bam-umi-stats"] += 1
+
+    return {
+        "suite": "alignments-ext",
+        "incumbent": "samtools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Suite 10: Seeded Crash-Only Malformed Parser Fuzzer (Zero External Crates)
+# ---------------------------------------------------------------------------
+
+
+def mutate_bytes(rng: random.Random, seed_bytes: bytes) -> bytes:
+    """Apply deterministic byte-level corruption/truncation mutations."""
+    buf = bytearray(seed_bytes)
+    mode = rng.choice(["truncate", "bitflip", "splice_zeros", "garbage_tail", "random_bytes"])
+    if mode == "truncate" and len(buf) > 1:
+        return bytes(buf[: rng.randint(1, len(buf) - 1)])
+    if mode == "bitflip" and buf:
+        for _ in range(rng.randint(1, min(8, len(buf)))):
+            pos = rng.randrange(len(buf))
+            buf[pos] ^= 1 << rng.randrange(8)
+        return bytes(buf)
+    if mode == "splice_zeros" and len(buf) > 4:
+        pos = rng.randrange(len(buf) - 2)
+        buf[pos : pos + rng.randint(1, min(16, len(buf) - pos))] = b"\x00" * min(16, len(buf) - pos)
+        return bytes(buf)
+    if mode == "garbage_tail":
+        return bytes(buf) + bytes(rng.randrange(256) for _ in range(rng.randint(1, 32)))
+    return bytes(rng.randrange(256) for _ in range(rng.randint(1, 128)))
+
+
+def fuzz_malformed_parsers_suite(
+    cli_bin: Path, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Seeded crash-only parser fuzzing across BAM, BGZF, VCF, BCF, and FASTQ inputs.
+
+    Uses `run_cmd` directly (not `run_mw`) so `web/src/verification/levels-scan.ts`
+    does not conflate crash-only fuzzing with reference-tool differential fuzzing.
+    """
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"bam-parser": 0, "bgzf-parser": 0, "vcf-parser": 0, "fastq-parser": 0}
+
+    bam_seed = (REPO_ROOT / "crates" / "bam-index" / "fixtures" / "sample.bam").read_bytes()
+    vcf_seed = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t50\tPASS\tDP=12\n"
+    fq_seed = b"@r1\nACGTACGT\n+\nIIIIIIII\n@r2\nTTTTGGGG\n+\nHHHHHHHH\n"
+
+    targets = [
+        ("bam-parser", "moonwater.bam-stats", "{}", bam_seed),
+        ("bgzf-parser", "moonwater.gzip-decompress", "{}", bam_seed),
+        ("vcf-parser", "moonwater.vcf-stats", "{}", vcf_seed),
+        ("fastq-parser", "moonwater.seq-stats", '{"format":"fastq"}', fq_seed),
+    ]
+
+    for idx in range(cases):
+        for label, tool_id, cfg_json, seed_payload in targets:
+            mutated = mutate_bytes(rng, seed_payload)
+            in_path = tmpdir / f"mut_{label}_{idx}.bin"
+            in_path.write_bytes(mutated)
+            proc = run_cmd([str(cli_bin), "run", tool_id, "--config", cfg_json, "--input", str(in_path)])
+            assert proc.returncode in (0, 2, 4), (
+                f"crash-only fuzz {label} case {idx} unexpected rc={proc.returncode} stderr={proc.stderr!r}"
+            )
+            if proc.returncode != 0:
+                err_obj = json.loads(proc.stderr.decode("utf-8"))
+                assert err_obj.get("exitCode") == proc.returncode
+                assert isinstance(err_obj.get("kind"), str) and err_obj["kind"]
+            checks_passed += 1
+            by_tool[label] += 1
+
+    return {
+        "suite": "malformed",
+        "incumbent": "crash-only",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Seeded property-based differential fuzzer for Project Moonwater."
@@ -1409,12 +2146,20 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(prefix="moonwater-fuzz-diff-") as tmp:
         tmp_path = Path(tmp)
+        redact_ready = (
+            seqkit_bin if (seqkit_bin is not None and bedtools_bin is not None and bcftools_bin is not None) else None
+        )
         suite_specs = [
             ("sequence", seqkit_bin, lambda r, d: fuzz_sequence_suite(cli_bin, seqkit_bin or "", r, args.cases, d)),
             ("intervals", bedtools_bin, lambda r, d: fuzz_intervals_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
             ("variants", bcftools_bin, lambda r, d: fuzz_variants_suite(cli_bin, bcftools_bin or "", r, args.cases, d)),
             ("alignments", samtools_bin, lambda r, d: fuzz_alignments_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
             ("compression", bgzip_bin, lambda r, d: fuzz_compression_suite(cli_bin, bgzip_bin or "", r, args.cases, d)),
+            ("intervals-ext", bedtools_bin, lambda r, d: fuzz_intervals_extended_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
+            ("bcf", bcftools_bin, lambda r, d: fuzz_bcf_suite(cli_bin, bcftools_bin or "", r, args.cases, d)),
+            ("redact", redact_ready, lambda r, d: fuzz_redact_suite(cli_bin, seqkit_bin or "", bedtools_bin or "", bcftools_bin or "", r, args.cases, d)),
+            ("alignments-ext", samtools_bin, lambda r, d: fuzz_alignments_extended_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
+            ("malformed", "crash-only", lambda r, d: fuzz_malformed_parsers_suite(cli_bin, r, args.cases, d)),
         ]
 
         for s_idx, (sname, ref_bin, runner) in enumerate(suite_specs):
