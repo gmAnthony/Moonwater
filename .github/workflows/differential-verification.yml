@@ -1,0 +1,109 @@
+name: Differential Verification (Live Incumbents)
+
+on:
+  schedule:
+    # Weekly Sunday 06:00 UTC to keep live differential & fuzz evidence fresh
+    # without slowing PR CI.
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      fuzz_cases:
+        description: "Number of property-fuzz cases per suite per seed"
+        required: false
+        default: "50"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: differential-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  differential:
+    name: Live Differential, Fuzzing & Reference Oracles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install community reference incumbents (apt)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            samtools bcftools bedtools seqkit tabix gzip
+          samtools --version | head -n 2
+          bcftools --version | head -n 2
+          bedtools --version
+          seqkit version
+          bgzip --version | head -n 1
+          tabix --version | head -n 1
+          gzip --version | head -n 1
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: diff-cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            diff-cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Build moonwater workspace binaries
+        run: cargo build --locked --workspace
+
+      - name: Run live differential characterization suite (--require-all-refs)
+        run: |
+          python3 validation/differential/run_differential.py \
+            --moonwater-bin "$PWD/target/debug/moonwater" \
+            --require-all-refs
+
+      - name: Run property-based differential fuzzer
+        env:
+          FUZZ_CASES: ${{ inputs.fuzz_cases || '50' }}
+        run: |
+          for seed in 1 2 3; do
+            python3 validation/differential/fuzz_differential.py \
+              --cli-bin "$PWD/target/debug/moonwater" \
+              --seed "$seed" \
+              --cases "$FUZZ_CASES" \
+              --require-all-refs
+          done
+
+      - name: Run Ugly-Data Gauntlet
+        run: |
+          python3 validation/differential/ugly_data_gauntlet.py \
+            --moonwater "$PWD/target/debug/moonwater" \
+            --require-all-refs
+
+      - name: Run all auto-discovered reference oracles with live incumbents on PATH
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=(validation/*/verify_reference.py)
+          echo "Running ${#scripts[@]} reference oracle scripts..."
+          for script in "${scripts[@]}"; do
+            echo "::group::${script}"
+            python3 "${script}"
+            echo "::endgroup::"
+          done

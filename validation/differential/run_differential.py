@@ -52,6 +52,8 @@ BAM_DEPTH_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-depth" / "fixtures"
 BED_WINDOWS_FIXTURES_DIR = REPO_ROOT / "crates" / "bed-windows" / "fixtures"
 BED_NUC_FIXTURES_DIR = REPO_ROOT / "crates" / "bed-nuc" / "fixtures"
 BAM_ALLELE_COUNTS_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures"
+BAM_CAT_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-cat" / "fixtures"
+BAM_INDEX_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-index" / "fixtures"
 
 
 @dataclasses.dataclass
@@ -4130,6 +4132,172 @@ def _md_escape(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+def run_bam_cat_and_index_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
+    """Differential characterization of moonwater.bam-cat & moonwater.bam-index vs samtools 1.19.2."""
+    cases: list[CaseResult] = []
+    b1 = BAM_CAT_FIXTURES_DIR / "dorado_batch1.bam"
+    b2 = BAM_CAT_FIXTURES_DIR / "dorado_batch2.bam"
+    sample_bam = BAM_INDEX_FIXTURES_DIR / "sample.bam"
+    dorado_bam = BAM_INDEX_FIXTURES_DIR / "dorado_unaligned.bam"
+
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+
+        # 1. bam-cat vs samtools cat on ONT Dorado unaligned batches
+        mw_cat = run_cmd(
+            [
+                str(mw_bin),
+                "run",
+                "moonwater.bam-cat",
+                "--config",
+                "{}",
+                "--input-port",
+                f"alignments={b1}",
+                "--input-port",
+                f"alignments={b2}",
+            ]
+        )
+        mw_cat_path = tdp / "mw_cat.bam"
+        st_cat_path = tdp / "st_cat.bam"
+        mw_cat_path.write_bytes(mw_cat.stdout)
+        st_cat = run_cmd([samtools_bin, "cat", "--no-PG", "-o", str(st_cat_path), str(b1), str(b2)])
+        qc = run_cmd([samtools_bin, "quickcheck", "-u", str(mw_cat_path)])
+        mw_sam = run_cmd([samtools_bin, "view", "-h", "--no-PG", str(mw_cat_path)])
+        st_sam = run_cmd([samtools_bin, "view", "-h", "--no-PG", str(st_cat_path)])
+        passed = (
+            mw_cat.returncode == 0
+            and st_cat.returncode == 0
+            and qc.returncode == 0
+            and mw_sam.returncode == 0
+            and st_sam.returncode == 0
+            and mw_sam.stdout == st_sam.stdout
+        )
+        cases.append(
+            CaseResult(
+                case_id="bam_cat_dorado_exact",
+                family="alignments-bam-cat-index",
+                moonwater_tool="moonwater.bam-cat",
+                reference_tool="samtools cat",
+                classification="EXACT_AGREEMENT",
+                passed=passed,
+                summary="Zero-recompression ONT Dorado BAM concatenation matches samtools cat record-for-record",
+                moonwater_observed=f"exit={mw_cat.returncode}, quickcheck={qc.returncode}, sam_sha256={hashlib.sha256(mw_sam.stdout).hexdigest()[:12]}",
+                reference_observed=f"exit={st_cat.returncode}, sam_sha256={hashlib.sha256(st_sam.stdout).hexdigest()[:12]}",
+                rationale="SAMv1 §4.1/§4.2 zero-recompression BGZF block splicing preserves header and every alignment record verbatim (ADR-0026).",
+                error=None if passed else f"mw_rc={mw_cat.returncode} st_rc={st_cat.returncode} qc={qc.returncode}",
+            )
+        )
+
+        # 2. bam-index (.bai) vs samtools index -b on coordinate-sorted sample.bam
+        mw_bai = run_cmd(
+            [str(mw_bin), "run", "moonwater.bam-index", "--config", '{"format":"bai"}', "--input", str(sample_bam)]
+        )
+        s_copy = tdp / "sample.bam"
+        s_copy.write_bytes(sample_bam.read_bytes())
+        st_bai_path = tdp / "sample.bam.bai"
+        st_bai = run_cmd([samtools_bin, "index", "-b", str(s_copy), str(st_bai_path)])
+        st_bai_bytes = st_bai_path.read_bytes() if st_bai_path.exists() else b""
+        passed = mw_bai.returncode == 0 and st_bai.returncode == 0 and mw_bai.stdout == st_bai_bytes
+        cases.append(
+            CaseResult(
+                case_id="bam_index_bai_exact",
+                family="alignments-bam-cat-index",
+                moonwater_tool="moonwater.bam-index",
+                reference_tool="samtools index -b",
+                classification="EXACT_AGREEMENT",
+                passed=passed,
+                summary="Single-pass streaming .bai matches samtools index -b byte-for-byte",
+                moonwater_observed=f"exit={mw_bai.returncode}, bytes={len(mw_bai.stdout)}, sha256={hashlib.sha256(mw_bai.stdout).hexdigest()[:12]}",
+                reference_observed=f"exit={st_bai.returncode}, bytes={len(st_bai_bytes)}, sha256={hashlib.sha256(st_bai_bytes).hexdigest()[:12]}",
+                rationale="SAMv1 §5.2 binning tree, 16 KiB linear index, metadata pseudo-bin 37450, and n_no_coor footer match htslib/samtools exactly (ADR-0026).",
+                error=None if passed else f"mw_len={len(mw_bai.stdout)} st_len={len(st_bai_bytes)}",
+            )
+        )
+
+        # 3. bam-index (.csi) vs samtools index -c on coordinate-sorted sample.bam
+        # Use -m 11 (2 KiB leaf bins) so sample.bam (max l_ref=10,000) exercises depth=1 (within Moonwater's 1..=10 contract),
+        # AND verify samtools view -X region query parity using Moonwater's default (minShift=14, depth=5) .csi.
+        st_csi_path = tdp / "sample.bam.csi"
+        st_csi = run_cmd([samtools_bin, "index", "-c", "-m", "11", str(s_copy), str(st_csi_path)])
+        st_csi_raw = (
+            zlib.decompress(st_csi_path.read_bytes(), 16 + zlib.MAX_WBITS)
+            if st_csi.returncode == 0 and st_csi_path.exists()
+            else b""
+        )
+        st_min_shift, st_depth = struct.unpack_from("<ii", st_csi_raw, 4) if len(st_csi_raw) >= 12 else (11, 1)
+        mw_csi = run_cmd(
+            [
+                str(mw_bin),
+                "run",
+                "moonwater.bam-index",
+                "--config",
+                json.dumps({"format": "csi", "minShift": st_min_shift, "depth": st_depth}),
+                "--input",
+                str(sample_bam),
+            ]
+        )
+        mw_csi_raw = zlib.decompress(mw_csi.stdout, 16 + zlib.MAX_WBITS) if mw_csi.returncode == 0 else b""
+        mw_csi_default = run_cmd(
+            [str(mw_bin), "run", "moonwater.bam-index", "--config", '{"format":"csi"}', "--input", str(sample_bam)]
+        )
+        mw_csi_default_path = tdp / "mw_default.bam.csi"
+        mw_csi_default_path.write_bytes(mw_csi_default.stdout)
+        mw_q = run_cmd([samtools_bin, "view", "-X", str(s_copy), str(mw_csi_default_path), "chr1:1-1000"])
+        st_q = run_cmd([samtools_bin, "view", "-X", str(s_copy), str(st_csi_path), "chr1:1-1000"])
+        passed = (
+            mw_csi.returncode == 0
+            and mw_csi_default.returncode == 0
+            and st_csi.returncode == 0
+            and mw_csi_raw == st_csi_raw
+            and mw_q.returncode == 0
+            and st_q.returncode == 0
+            and mw_q.stdout == st_q.stdout
+        )
+        cases.append(
+            CaseResult(
+                case_id="bam_index_csi_exact",
+                family="alignments-bam-cat-index",
+                moonwater_tool="moonwater.bam-index",
+                reference_tool="samtools index -c -m 11",
+                classification="EXACT_AGREEMENT",
+                passed=passed,
+                summary="Single-pass streaming .csi matches samtools index -c payload byte-for-byte at matched (minShift, depth) and samtools view -X queries at default depth=5",
+                moonwater_observed=f"exit={mw_csi.returncode}, minShift={st_min_shift}, depth={st_depth}, raw_bytes={len(mw_csi_raw)}, sha256={hashlib.sha256(mw_csi_raw).hexdigest()[:12]}",
+                reference_observed=f"exit={st_csi.returncode}, minShift={st_min_shift}, depth={st_depth}, raw_bytes={len(st_csi_raw)}, sha256={hashlib.sha256(st_csi_raw).hexdigest()[:12]}",
+                rationale="CSIv1 binary index payload (minShift, depth, per-bin loffset, metadata pseudo-bin, n_no_coor) matches htslib/samtools byte-for-byte (ADR-0026).",
+                error=None if passed else f"mw_rc={mw_csi.returncode} mw_raw={len(mw_csi_raw)} st_raw={len(st_csi_raw)}",
+            )
+        )
+
+        # 4. bam-index (.bai) vs samtools index -b on unaligned ONT Dorado BAM (n_ref == 0)
+        mw_dor = run_cmd(
+            [str(mw_bin), "run", "moonwater.bam-index", "--config", '{"format":"bai"}', "--input", str(dorado_bam)]
+        )
+        d_copy = tdp / "dorado.bam"
+        d_copy.write_bytes(dorado_bam.read_bytes())
+        st_dor_path = tdp / "dorado.bam.bai"
+        st_dor = run_cmd([samtools_bin, "index", "-b", str(d_copy), str(st_dor_path)])
+        st_dor_bytes = st_dor_path.read_bytes() if st_dor_path.exists() else b""
+        passed = mw_dor.returncode == 0 and st_dor.returncode == 0 and mw_dor.stdout == st_dor_bytes
+        cases.append(
+            CaseResult(
+                case_id="bam_index_dorado_unaligned_exact",
+                family="alignments-bam-cat-index",
+                moonwater_tool="moonwater.bam-index",
+                reference_tool="samtools index -b",
+                classification="EXACT_AGREEMENT",
+                passed=passed,
+                summary="Unaligned ONT Dorado BAM (n_ref == 0) .bai matches samtools index -b byte-for-byte",
+                moonwater_observed=f"exit={mw_dor.returncode}, bytes={len(mw_dor.stdout)}, sha256={hashlib.sha256(mw_dor.stdout).hexdigest()[:12]}",
+                reference_observed=f"exit={st_dor.returncode}, bytes={len(st_dor_bytes)}, sha256={hashlib.sha256(st_dor_bytes).hexdigest()[:12]}",
+                rationale="ADR-0026 Decision 2 emits exact 16-byte BAI\\x01 with n_ref=0 and n_no_coor=total_unmapped_reads.",
+                error=None if passed else f"mw_len={len(mw_dor.stdout)} st_len={len(st_dor_bytes)}",
+            )
+        )
+
+    return cases
+
+
 def render_markdown_table(cases: list[CaseResult]) -> str:
     lines = [
         "| # | Case ID | Moonwater Tool | Reference Command | Classification | Moonwater Observed | Reference Observed | Contract Rationale |",
@@ -4272,6 +4440,11 @@ def main() -> int:
         all_cases.extend(run_bam_allele_counts_cases(mw_bin, ref_probes["samtools"][0]))
     else:
         skipped_families.append("alignments-bam-allele-counts (samtools not found)")
+
+    if ref_probes["samtools"][0]:
+        all_cases.extend(run_bam_cat_and_index_cases(mw_bin, ref_probes["samtools"][0]))
+    else:
+        skipped_families.append("alignments-bam-cat-index (samtools not found)")
 
     exact_count = sum(1 for c in all_cases if c.classification == "EXACT_AGREEMENT")
     div_count = sum(1 for c in all_cases if c.classification == "DELIBERATE_DIVERGENCE")

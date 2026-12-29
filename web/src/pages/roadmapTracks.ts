@@ -92,6 +92,63 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     anchor: '#goal-3-fused-multi-tool-execution',
     trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/3',
   },
+  {
+    id: 'goal-4-full-catalog-verification',
+    eyebrow: 'Goal 4 · Milestone 4',
+    release: 'Goal 4',
+    statusLabel: 'Active',
+    statusKind: 'warn',
+    title: 'Full-Catalog Verification and Continuous Evidence',
+    summary:
+      'Graduate bam-cat, bam-index, and bam-cat-and-index to 1.0.0 (44/44 released), run live differential & fuzzing on scheduled CI, publish real-browser Web Worker/OPFS benchmarks, and land contract-safe receipt/BED/BAM speedups.',
+    sprawlPolicy: '0 new microtools — verification, graduation & browser evidence',
+    highlights: [
+      'Independent Python oracles, live samtools differential/fuzz coverage, scheduled weekly differential CI, and >=100 MiB benchmarks for bam-cat & bam-index',
+      'Automated Playwright Web Worker/OPFS benchmarks plus byte-identical receipt SHA-256, sorted-BED, and Tier 1 BamRecordView speedups',
+    ],
+    exitCriterion:
+      '44/44 tools and 17/17 recipes released at 1.0.0, scheduled live differential CI green, and real-browser benchmarks published.',
+    anchor: '#goal-4-full-catalog-verification-and-continuous-evidence',
+    trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/4',
+  },
+  {
+    id: 'goal-5-long-read-oncology-plumbing',
+    eyebrow: 'Goal 5 · Milestone 5',
+    release: 'Goal 5',
+    statusLabel: 'Next · Wave A',
+    statusKind: 'quiet',
+    title: 'Long-Read and Oncology Pipeline Plumbing Completeness',
+    summary:
+      'Eliminate remaining container glue seams across adaptive-sampling, cfDNA, and somatic/germline workflows in three ADR-gated waves — starting with Wave A indexing and interval/VCF plumbing.',
+    sprawlPolicy: 'ADR-gated Tier A closed-form tools only · 0 new crates · 0 unsafe core',
+    highlights: [
+      'Wave A first: bed-subtract, fasta-index (.fai), tabix-index (.tbi/.csi), vcf-concat (variadic stream-v2), and vcf-query',
+      'Wave B (bam-time-slice, bam-longread-qc, vcf-phase-stats) and Wave C (bam-merge, bounded-spill bam-sort) plus drop-in Nextflow modules',
+    ],
+    exitCriterion:
+      'Waves A–C ship with exact reference differential parity, zero-import browser WASM, and audited drop-in workflow modules.',
+    anchor: '#goal-5-long-read-and-oncology-pipeline-plumbing-completeness',
+    trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/5',
+  },
+  {
+    id: 'goal-6-edge-oncology-byow',
+    eyebrow: 'Goal 6 · Milestone 6',
+    release: 'Goal 6',
+    statusLabel: 'Planned',
+    statusKind: 'quiet',
+    title: 'Zero-Upload Edge Oncology Workbench and Additive BYOW Inference',
+    summary:
+      'Pair deterministic methylation probe projection with additive bring-your-own-weights (BYOW) frozen-model inference, shallow-WGS/cfDNA binning, and single-pass long-read fusion — zero clinical weights shipped.',
+    sprawlPolicy: 'Strict scientificValidation: not-provided · zero shipped clinical weights',
+    highlights: [
+      'mod-pileup-to-features probe projector + additive BYOW frozen-model primitives alongside mlp-infer@1.0.0 with abstention gates',
+      'bam-bin-counts GC/mappability binning, cfDNA fragment-length QC, OPFS live-progress browser views, and extended Phase E ONT fusion',
+    ],
+    exitCriterion:
+      'End-to-end local methylation projection, cfDNA binning, and multi-model BYOW inference run offline in browser WASM and native CLI under one ADR-0008 receipt.',
+    anchor: '#goal-6-zero-upload-edge-oncology-workbench-and-additive-byow-inference',
+    trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/6',
+  },
 ] as const;
 
 export const USABLE_TODAY_WEDGES: readonly UsableTodayWedge[] = [
@@ -142,13 +199,6 @@ export const USABLE_TODAY_WEDGES: readonly UsableTodayWedge[] = [
 ] as const;
 
 export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMeta> = {
-  'moonwater.allele-concordance': {
-    tier: 'Tier A',
-    adrId: 'ADR-0018',
-    adrSlug: '0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Multi-cohort Tumor–Normal somatic LOH & low-purity burn-in corpus (Gate 5)',
-  },
   'moonwater.bam-cat': {
     tier: 'Tier A',
     adrId: 'ADR-0026',
@@ -156,75 +206,12 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     targetRelease: 'v1.8.0',
     remainingGate: 'Multi-batch ONT Dorado & aligned BAM differential burn-in vs samtools cat (Gate 5)',
   },
-  'moonwater.bam-chimeric': {
-    tier: 'Tier A',
-    adrId: 'ADR-0018',
-    adrSlug: '0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Public RNA-seq STAR & long-read minimap2 fusion/ITD dataset burn-in (Gate 5)',
-  },
-  'moonwater.bam-filter': {
-    tier: 'Tier A',
-    adrId: 'ADR-0017',
-    adrSlug: '0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Multi-aligner real-world BAM tag/region differential burn-in vs samtools view (Gate 5)',
-  },
   'moonwater.bam-index': {
     tier: 'Tier A',
     adrId: 'ADR-0026',
     adrSlug: '0026-variadic-streaming-ports-bam-cat-and-bam-index',
     targetRelease: 'v1.8.0',
     remainingGate: 'Multi-cohort .bai / .csi differential burn-in vs samtools index & htslib region queries (Gate 5)',
-  },
-  'moonwater.bam-redact': {
-    tier: 'Tier A',
-    adrId: 'ADR-0017',
-    adrSlug: '0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Clinical header/aux-tag edge-case audit across Dorado, DRAGEN & BWA BAMs (Gate 5)',
-  },
-  'moonwater.bam-umi-stats': {
-    tier: 'Tier A',
-    adrId: 'ADR-0019',
-    adrSlug: '0019-clinical-and-cohort-plumbing-primitives',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Public ctDNA duplex/simplex RX/MI BAM corpus characterization vs fgbio/umi_tools (Gate 5)',
-  },
-  'moonwater.bcf-to-vcf': {
-    tier: 'Tier A',
-    adrId: 'ADR-0019',
-    adrSlug: '0019-clinical-and-cohort-plumbing-primitives',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Multi-sample 1000 Genomes & GIAB BCFv2.2 cohort round-trip burn-in vs bcftools (Gate 5)',
-  },
-  'moonwater.bed-liftover': {
-    tier: 'Tier A',
-    adrId: 'ADR-0019',
-    adrSlug: '0019-clinical-and-cohort-plumbing-primitives',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Full UCSC hg19↔hg38 & hg38↔T2T-CHM13 clinical panel differential burn-in vs liftOver (Gate 5)',
-  },
-  'moonwater.mlp-infer': {
-    tier: 'Tier B',
-    adrId: 'ADR-0014',
-    adrSlug: '0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference',
-    targetRelease: 'v1.5+',
-    remainingGate: 'Multi-architecture public frozen-model & calibrated abstention schema soak (Gates 5–6)',
-  },
-  'moonwater.mod-pileup-merge': {
-    tier: 'Tier A',
-    adrId: 'ADR-0018',
-    adrSlug: '0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Real multi-batch Nanopore Dorado MM/ML biopsy time-series burn-in (Gate 5)',
-  },
-  'moonwater.vcf-to-bcf': {
-    tier: 'Tier A',
-    adrId: 'ADR-0019',
-    adrSlug: '0019-clinical-and-cohort-plumbing-primitives',
-    targetRelease: 'v1.5.0',
-    remainingGate: 'Multi-sample 1000 Genomes & GIAB BCFv2.2 cohort round-trip burn-in vs bcftools (Gate 5)',
   },
 };
 

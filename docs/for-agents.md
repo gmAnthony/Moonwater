@@ -143,10 +143,10 @@ Copy-pasteable, live-tested read-only templates live under [`examples/mcp/`](../
 }
 ```
 
-### Exposed resources (2 catalog + 16 recipes via 4 URI patterns)
+### Exposed resources (2 catalog + 17 recipes via 4 URI patterns)
 
-- `moonwater://catalog/tools` — compact directory of all **42/42** built-in microtools (`1.0.0`, `released`, `0` `experimental`).
-- `moonwater://catalog/recipes` — catalog listing of all **16/16** curated recipes (`1.0.0`, `released`, `0` `experimental`).
+- `moonwater://catalog/tools` — compact directory of all **44** built-in microtools (**42** `released` at `1.0.0` + **2** `experimental` at `0.1.0`).
+- `moonwater://catalog/recipes` — catalog listing of all **17** curated recipes (**16** `released` at `1.0.0` + **1** `experimental` at `0.1.0`).
 - `moonwater://catalog/tool/<id>` — full tool contract (`configSchema`, `resolvedDefaults`, ports, complexity).
 - `moonwater://recipes/<id-or-slug>` — pinned recipe manifest JSON.
 
