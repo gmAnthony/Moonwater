@@ -333,7 +333,7 @@ function ChecksChapter() {
     },
     {
       title: 'A second, independent implementation',
-      body: 'Every released tool is also checked in CI against a reference written separately in plain Python, which computes the same answers another way.',
+      body: 'Every released tool, which is all of them except the ones marked experimental, is also checked in CI against a reference written separately in plain Python that computes the same answers another way.',
     },
     {
       title: 'Compared with the tools you know',
