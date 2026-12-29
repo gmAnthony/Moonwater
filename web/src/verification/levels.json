@@ -1,0 +1,595 @@
+{
+  "generatedBy": "web/src/verification/levels-scan.ts",
+  "tools": [
+    {
+      "id": "moonwater.allele-concordance",
+      "name": "allele-concordance",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 6,
+      "oracle": "validation/allele-concordance/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-allele-counts",
+      "name": "bam-allele-counts",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 16,
+      "oracle": "validation/bam-allele-counts/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-cat",
+      "name": "bam-cat",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 8,
+      "oracle": null,
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-chimeric",
+      "name": "bam-chimeric",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 7,
+      "oracle": "validation/bam-chimeric/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-depth",
+      "name": "bam-depth",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 16,
+      "oracle": "validation/bam-depth/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-filter",
+      "name": "bam-filter",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 4,
+      "oracle": "validation/bam-filter/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bam-index",
+      "name": "bam-index",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 7,
+      "oracle": null,
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-mod-pileup",
+      "name": "bam-mod-pileup",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 14,
+      "oracle": "validation/bam-mod-pileup/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-redact",
+      "name": "bam-redact",
+      "domain": "privacy",
+      "maturity": "released",
+      "unitTests": 7,
+      "oracle": "validation/bam-redact/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bam-stats",
+      "name": "bam-stats",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 15,
+      "oracle": "validation/bam-stats/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bam-umi-stats",
+      "name": "bam-umi-stats",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 3,
+      "oracle": "validation/bam-umi-stats/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bcf-to-vcf",
+      "name": "bcf-to-vcf",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 5,
+      "oracle": "validation/bcf/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-complement",
+      "name": "bed-complement",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 8,
+      "oracle": "validation/bed-complement/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bed-intersect",
+      "name": "bed-intersect",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 9,
+      "oracle": "validation/bed-intersect/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-liftover",
+      "name": "bed-liftover",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 7,
+      "oracle": "validation/bed-liftover/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-map",
+      "name": "bed-map",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 10,
+      "oracle": "validation/bed-map/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-merge",
+      "name": "bed-merge",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 8,
+      "oracle": "validation/bed-merge/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bed-nuc",
+      "name": "bed-nuc",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 14,
+      "oracle": "validation/bed-nuc/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-sample",
+      "name": "bed-sample",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 12,
+      "oracle": "validation/bed-sample/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-slop",
+      "name": "bed-slop",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 6,
+      "oracle": "validation/bed-slop/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bed-stats",
+      "name": "bed-stats",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 8,
+      "oracle": "validation/bed-stats/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bed-windows",
+      "name": "bed-windows",
+      "domain": "intervals",
+      "maturity": "released",
+      "unitTests": 12,
+      "oracle": "validation/bed-windows/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.bgzf-compress",
+      "name": "bgzf-compress",
+      "domain": "compression",
+      "maturity": "released",
+      "unitTests": 12,
+      "oracle": "validation/bgzf-compress/verify_reference.py",
+      "crossCheck": [
+        "bgzip",
+        "gzip"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.chrom-rename",
+      "name": "chrom-rename",
+      "domain": "io",
+      "maturity": "released",
+      "unitTests": 11,
+      "oracle": "validation/chrom-rename/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.fastq-pair-check",
+      "name": "fastq-pair-check",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 19,
+      "oracle": "validation/fastq-pair-check/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.gff-stats",
+      "name": "gff-stats",
+      "domain": "annotations",
+      "maturity": "released",
+      "unitTests": 6,
+      "oracle": "validation/gff-stats/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.gff-to-bed",
+      "name": "gff-to-bed",
+      "domain": "annotations",
+      "maturity": "released",
+      "unitTests": 6,
+      "oracle": "validation/gff-to-bed/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.gzip-decompress",
+      "name": "gzip-decompress",
+      "domain": "io",
+      "maturity": "released",
+      "unitTests": 15,
+      "oracle": "validation/gzip-decompress/verify_reference.py",
+      "crossCheck": [
+        "bgzip",
+        "gzip"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.mlp-infer",
+      "name": "mlp-infer",
+      "domain": "inference",
+      "maturity": "released",
+      "unitTests": 21,
+      "oracle": "validation/mlp-infer/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.mod-pileup-merge",
+      "name": "mod-pileup-merge",
+      "domain": "alignments",
+      "maturity": "released",
+      "unitTests": 7,
+      "oracle": "validation/mod-pileup-merge/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
+      "id": "moonwater.redact",
+      "name": "redact",
+      "domain": "privacy",
+      "maturity": "released",
+      "unitTests": 15,
+      "oracle": "validation/redact/verify_reference.py",
+      "crossCheck": [
+        "bcftools",
+        "bedtools",
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.seq-detect",
+      "name": "seq-detect",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 8,
+      "oracle": "validation/seq-detect/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.seq-filter",
+      "name": "seq-filter",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 13,
+      "oracle": "validation/seq-filter/verify_reference.py",
+      "crossCheck": [
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.seq-kmer",
+      "name": "seq-kmer",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 13,
+      "oracle": "validation/seq-kmer/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.seq-qual",
+      "name": "seq-qual",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 11,
+      "oracle": "validation/seq-qual/verify_reference.py",
+      "crossCheck": [
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.seq-revcomp",
+      "name": "seq-revcomp",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 12,
+      "oracle": "validation/seq-revcomp/verify_reference.py",
+      "crossCheck": [
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.seq-stats",
+      "name": "seq-stats",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 22,
+      "oracle": "validation/seq-stats/verify_reference.py",
+      "crossCheck": [
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.seq-trim",
+      "name": "seq-trim",
+      "domain": "sequence",
+      "maturity": "released",
+      "unitTests": 23,
+      "oracle": "validation/seq-trim/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.vcf-bed-intersect",
+      "name": "vcf-bed-intersect",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 18,
+      "oracle": "validation/vcf-bed-intersect/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.vcf-concordance",
+      "name": "vcf-concordance",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 19,
+      "oracle": "validation/vcf-concordance/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
+      "id": "moonwater.vcf-filter",
+      "name": "vcf-filter",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 15,
+      "oracle": "validation/vcf-filter/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.vcf-normalize",
+      "name": "vcf-normalize",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 14,
+      "oracle": "validation/vcf-normalize/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.vcf-stats",
+      "name": "vcf-stats",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 14,
+      "oracle": "validation/vcf-stats/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": false
+    },
+    {
+      "id": "moonwater.vcf-to-bcf",
+      "name": "vcf-to-bcf",
+      "domain": "variants",
+      "maturity": "released",
+      "unitTests": 5,
+      "oracle": "validation/bcf/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    }
+  ]
+}
