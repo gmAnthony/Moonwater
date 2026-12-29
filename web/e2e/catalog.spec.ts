@@ -431,6 +431,9 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Evidence-Grade Performance at Real Scale');
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Specialization-Driven Speed Within the Constitution');
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Fused Multi-Tool Execution');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Full-Catalog Verification and Continuous Evidence');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Long-Read and Oncology Pipeline Plumbing Completeness');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Zero-Upload Edge Oncology Workbench and Additive BYOW Inference');
   await expect(
     page.getByTestId('roadmap-horizons').getByRole('link', { name: 'Tracked issues' }).first(),
   ).toHaveAttribute('href', 'https://github.com/gmAnthony/Moonwater/milestone/1');

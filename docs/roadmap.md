@@ -132,6 +132,53 @@ The `v1.7.0` freeze completed the deterministic plumbing surface (42 / 42 `1.0.0
 - Phase E.1–E.4 default-on fusion (`moonwater compile-recipe`, `--no-fuse` opt-out) fuses `BamFanout`, `SeqFilterFanout`, and `VcfPipeline` across native, `wasm32-wasip1`, and browser streaming `CompiledRecipeStream` (`moonwater-stream-v1`).
 - Large-scale (`>= 100 MB`) benchmarks ([`benchmarks/results/v1.7.0-phase-e-large-fusion.md`](../benchmarks/results/v1.7.0-phase-e-large-fusion.md)) beat equivalent `samtools` + `bedtools` + `bcftools` pipelines by `2.45×–14.89×` wall-clock with bit-identical outputs and ADR-0008 receipts.
 
+### Goal 4 — Full-Catalog Verification and Continuous Evidence
+
+**Milestone:** [Goal 4: Full-catalog 1.0.0 verification & continuous evidence](https://github.com/gmAnthony/Moonwater/milestone/4) — **Active (`v1.8.0`)**
+
+**User outcome:** Every shipped microtool—including the ADR-0026 variadic ONT BAM tools—carries `1.0.0` contract stability backed by independent oracles, scheduled live-incumbent differential/fuzz runs, real-browser benchmarks, and contract-safe speedups.
+
+**Exit criteria:**
+
+- `moonwater.bam-cat`, `moonwater.bam-index`, and `recipes/bam-cat-and-index.json` complete independent Python reference oracles, live `samtools cat` / `samtools index` differential & fuzz suites, `>= 100 MiB` benchmarks, and real-corpus burn-in, graduating to **`1.0.0` (`44/44` tools `released`)** via a maintainer ADR.
+- Live differential characterization (`run_differential.py --require-all-refs`), multi-seed differential fuzzing (`fuzz_differential.py`), the Ugly-Data Gauntlet, and all auto-discovered `validation/*/verify_reference.py` oracles run continuously on scheduled CI (`.github/workflows/differential-verification.yml`).
+- Automated real-browser Playwright Web Worker & OPFS benchmarks are published alongside native and `wasm32-wasip1` results (closing [ADR-0025](decisions/0025-phase-e-bioinformatics-fusion-compiler.md) §3 #5).
+- Remaining contract-safe speedups land with zero new crates and bit-identical outputs: faster pure-Rust receipt SHA-256, `O(1)`-RAM sorted BED fast paths, optional Tier 1 zero-copy `BamRecordView<'a>` ([ADR-0027](decisions/0027-lazy-bam-record-view-spike.md)), and `>= 10 MiB` WASI runner regression coverage (#146).
+
+### Goal 5 — Long-Read and Oncology Pipeline Plumbing Completeness
+
+**Milestone:** [Goal 5: Long-read & oncology pipeline plumbing completeness](https://github.com/gmAnthony/Moonwater/milestone/5) — **Planned (starting with Wave A; every wave gated on an ADR under Constitution Article 12 & the four anti-drift gates)**
+
+**User outcome:** Clinical, translational, and LMIC teams running long-read adaptive-sampling, liquid-biopsy (cfDNA), and somatic/germline workflows no longer fall back into multi-container `samtools`/`bcftools`/`bedtools`/`htslib` glue layers between upstream basecalling/alignment and downstream Tier C variant callers.
+
+**Phased delivery waves (all Tier A closed-form contracts, `#![forbid(unsafe_code)]`, zero new external crates, zero WASM host imports):**
+
+- **Wave A (Indexing & Interval/VCF Glue — starting first):**
+  - `moonwater.bed-subtract` (interval subtraction for excluding low-fidelity/masked regions from panel BEDs),
+  - `moonwater.fasta-index` (single-pass `O(1)`-RAM `.fai` writer matching `samtools faidx`),
+  - `moonwater.tabix-index` (streaming BGZF `.tbi`/`.csi` writer for VCF/BED/GFF),
+  - `moonwater.vcf-concat` (variadic `moonwater-stream-v2` concatenation of sharded VCFs under one receipt), and
+  - `moonwater.vcf-query` (deterministic VCF-to-TSV feature extraction).
+- **Wave B (Real-Time Long-Read & Phasing QC Glue):**
+  - `moonwater.bam-time-slice` (deterministic read start-time windowing via `st:Z:` tags for real-time snapshots),
+  - `moonwater.bam-longread-qc` (long-read N50, read-length/yield distributions, phased-read fractions, and adaptive-sampling on-target vs. off-target enrichment QC), and
+  - `moonwater.vcf-phase-stats` (closed-form phase-block N50 and phased-site metrics from `GT`/`PS` tags).
+- **Wave C (External-Spill Alignment Glue — separate ADR):**
+  - `moonwater.bam-merge` (k-way merge of coordinate-sorted BAMs) and bounded-spill `moonwater.bam-sort` (native temp storage + browser OPFS spill), removing the final `samtools` seam after read alignment ([ADR-0026](decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md) §3).
+- **Workflow Integration:** Ship audited drop-in Nextflow/Snakemake/WDL modules demonstrating how Moonwater replaces multi-tool container glue steps while integrating cleanly with external Tier C basecallers, aligners, and empirical callers under one ADR-0008 provenance receipt.
+
+### Goal 6 — Zero-Upload Edge Oncology Workbench and Additive BYOW Inference
+
+**Milestone:** [Goal 6: Zero-upload edge oncology workbench & additive BYOW inference](https://github.com/gmAnthony/Moonwater/milestone/6) — **Planned (strictly `scientificValidation: "not-provided"`, zero clinical weights shipped)**
+
+**User outcome:** Researchers and clinical-research labs can run end-to-end local methylation projection, shallow-WGS/cfDNA read-count binning, and multi-model bring-your-own-weights (BYOW) inference completely offline in a browser or single static binary with full cryptographic provenance and abstention gates.
+
+**Exit criteria:**
+
+- **Deterministic Methylation Projection & Additive BYOW Inference:** Ship `moonwater.mod-pileup-to-features` (deterministic CpG/probe-array feature projection over `bam-mod-pileup` + `bed-liftover` with explicit missing-site masks) paired with additive frozen-model primitives alongside `moonwater.mlp-infer@1.0.0` (such as sparse/masked linear-logistic, NNLS deconvolution, or tree-ensemble scoring over pinned `.safetensors`/typed schemas—never a general ML runtime, zero clinical weights shipped).
+- **Shallow-WGS & cfDNA Pre-Flight Pack:** Ship `moonwater.bam-bin-counts` (closed-form fixed-window read counts + GC/mappability tables), cfDNA fragment-length QC, and an OPFS crash-resumable live-progress browser workbench view on [moonwater.dev](https://moonwater.dev).
+- **Extended Phase E Single-Pass Fusion:** Extend `moonwater compile-recipe` fusion to cover single-pass long-read BAM recipes (e.g., `bam-cat` → `bam-index` + `bam-longread-qc` + `bam-mod-pileup`) under one ADR-0008 provenance receipt.
+
 ---
 
 ## Explicit Non-Goals

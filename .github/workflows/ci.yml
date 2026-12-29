@@ -138,7 +138,9 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/scripts/wasi-runner.mjs"
-        run: cargo test --target wasm32-wasip1 --workspace --locked
+        run: |
+          cargo test --target wasm32-wasip1 --workspace --locked
+          node scripts/ci/test-wasi-runner.mjs
 
       # The committed catalogs must match what scripts/seal-catalog.mjs produces
       # from this commit's WASM (built above with the pinned toolchain). Seal

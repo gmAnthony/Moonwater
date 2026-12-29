@@ -177,45 +177,252 @@ impl Sha256 {
     }
 }
 
-#[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn sha256_round(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: &mut u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: &mut u32,
+    k_plus_w: u32,
+) {
+    let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let ch = g ^ (e & (f ^ g));
+    let temp1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(k_plus_w);
+    let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let maj = (a & b) ^ (c & (a ^ b));
+    let temp2 = s0.wrapping_add(maj);
+    *d = d.wrapping_add(temp1);
+    *h = temp1.wrapping_add(temp2);
+}
+
+#[inline(always)]
+fn schedule_word(w: &mut [u32; 16], i: usize) -> u32 {
+    let w1 = w[(i + 1) & 15];
+    let w9 = w[(i + 9) & 15];
+    let w14 = w[(i + 14) & 15];
+    let s0 = w1.rotate_right(7) ^ w1.rotate_right(18) ^ (w1 >> 3);
+    let s1 = w14.rotate_right(17) ^ w14.rotate_right(19) ^ (w14 >> 10);
+    let next = w[i].wrapping_add(s0).wrapping_add(w9).wrapping_add(s1);
+    w[i] = next;
+    next
+}
+
+#[inline(always)]
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut w = [0u32; 64];
-    for (slot, chunk) in w.iter_mut().zip(block.chunks_exact(4)) {
-        let bytes: [u8; 4] = chunk.try_into().expect("4-byte SHA-256 word");
-        *slot = u32::from_be_bytes(bytes);
-    }
-    for i in 16..64 {
-        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
+    let mut w = [0u32; 16];
+    let mut i = 0;
+    while i < 16 {
+        let base = i * 4;
+        w[i] = u32::from_be_bytes([
+            block[base],
+            block[base + 1],
+            block[base + 2],
+            block[base + 3],
+        ]);
+        i += 1;
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
 
-    for i in 0..64 {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ ((!e) & g);
-        let temp1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(K[i])
-            .wrapping_add(w[i]);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let temp2 = s0.wrapping_add(maj);
-
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(temp1);
-        d = c;
-        c = b;
-        b = a;
-        a = temp1.wrapping_add(temp2);
+    // Rounds 0..16: use initial 16 big-endian words directly (2 unrolled 8-round groups).
+    macro_rules! eight_rounds_initial {
+        ($base:expr) => {
+            sha256_round(
+                a,
+                b,
+                c,
+                &mut d,
+                e,
+                f,
+                g,
+                &mut h,
+                K[$base].wrapping_add(w[$base]),
+            );
+            sha256_round(
+                h,
+                a,
+                b,
+                &mut c,
+                d,
+                e,
+                f,
+                &mut g,
+                K[$base + 1].wrapping_add(w[$base + 1]),
+            );
+            sha256_round(
+                g,
+                h,
+                a,
+                &mut b,
+                c,
+                d,
+                e,
+                &mut f,
+                K[$base + 2].wrapping_add(w[$base + 2]),
+            );
+            sha256_round(
+                f,
+                g,
+                h,
+                &mut a,
+                b,
+                c,
+                d,
+                &mut e,
+                K[$base + 3].wrapping_add(w[$base + 3]),
+            );
+            sha256_round(
+                e,
+                f,
+                g,
+                &mut h,
+                a,
+                b,
+                c,
+                &mut d,
+                K[$base + 4].wrapping_add(w[$base + 4]),
+            );
+            sha256_round(
+                d,
+                e,
+                f,
+                &mut g,
+                h,
+                a,
+                b,
+                &mut c,
+                K[$base + 5].wrapping_add(w[$base + 5]),
+            );
+            sha256_round(
+                c,
+                d,
+                e,
+                &mut f,
+                g,
+                h,
+                a,
+                &mut b,
+                K[$base + 6].wrapping_add(w[$base + 6]),
+            );
+            sha256_round(
+                b,
+                c,
+                d,
+                &mut e,
+                f,
+                g,
+                h,
+                &mut a,
+                K[$base + 7].wrapping_add(w[$base + 7]),
+            );
+        };
     }
+
+    // Rounds 16..64: rolling 16-word message schedule in 8-round unrolled groups.
+    macro_rules! eight_rounds_scheduled {
+        ($kbase:expr, $wbase:expr) => {
+            let w0 = schedule_word(&mut w, $wbase);
+            sha256_round(a, b, c, &mut d, e, f, g, &mut h, K[$kbase].wrapping_add(w0));
+            let w1 = schedule_word(&mut w, $wbase + 1);
+            sha256_round(
+                h,
+                a,
+                b,
+                &mut c,
+                d,
+                e,
+                f,
+                &mut g,
+                K[$kbase + 1].wrapping_add(w1),
+            );
+            let w2 = schedule_word(&mut w, $wbase + 2);
+            sha256_round(
+                g,
+                h,
+                a,
+                &mut b,
+                c,
+                d,
+                e,
+                &mut f,
+                K[$kbase + 2].wrapping_add(w2),
+            );
+            let w3 = schedule_word(&mut w, $wbase + 3);
+            sha256_round(
+                f,
+                g,
+                h,
+                &mut a,
+                b,
+                c,
+                d,
+                &mut e,
+                K[$kbase + 3].wrapping_add(w3),
+            );
+            let w4 = schedule_word(&mut w, $wbase + 4);
+            sha256_round(
+                e,
+                f,
+                g,
+                &mut h,
+                a,
+                b,
+                c,
+                &mut d,
+                K[$kbase + 4].wrapping_add(w4),
+            );
+            let w5 = schedule_word(&mut w, $wbase + 5);
+            sha256_round(
+                d,
+                e,
+                f,
+                &mut g,
+                h,
+                a,
+                b,
+                &mut c,
+                K[$kbase + 5].wrapping_add(w5),
+            );
+            let w6 = schedule_word(&mut w, $wbase + 6);
+            sha256_round(
+                c,
+                d,
+                e,
+                &mut f,
+                g,
+                h,
+                a,
+                &mut b,
+                K[$kbase + 6].wrapping_add(w6),
+            );
+            let w7 = schedule_word(&mut w, $wbase + 7);
+            sha256_round(
+                b,
+                c,
+                d,
+                &mut e,
+                f,
+                g,
+                h,
+                &mut a,
+                K[$kbase + 7].wrapping_add(w7),
+            );
+        };
+    }
+
+    eight_rounds_initial!(0);
+    eight_rounds_initial!(8);
+    eight_rounds_scheduled!(16, 0);
+    eight_rounds_scheduled!(24, 8);
+    eight_rounds_scheduled!(32, 0);
+    eight_rounds_scheduled!(40, 8);
+    eight_rounds_scheduled!(48, 0);
+    eight_rounds_scheduled!(56, 8);
 
     state[0] = state[0].wrapping_add(a);
     state[1] = state[1].wrapping_add(b);

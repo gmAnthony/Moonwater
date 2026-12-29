@@ -16,7 +16,7 @@ describe('roadmapTracks', () => {
     const roadmapSource = readFileSync(roadmapPath, 'utf8');
     const headingIds = new Set(extractHeadings(roadmapSource).map((heading) => `#${heading.id}`));
 
-    expect(ROADMAP_HORIZONS.length).toBe(3);
+    expect(ROADMAP_HORIZONS.length).toBe(6);
     for (const horizon of ROADMAP_HORIZONS) {
       expect(headingIds.has(horizon.anchor), `missing heading for anchor ${horizon.anchor}`).toBe(true);
       expect(horizon.trackerHref, `missing milestone link for ${horizon.id}`).toMatch(

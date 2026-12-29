@@ -13,10 +13,13 @@ laboratories.
 > [ADR-0021](decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md),
 > [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md),
 > [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md),
-> [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)),
-> all **42 / 42 microtools** and **16 / 16 curated recipes** are frozen at
-> **`1.0.0` (`released`, `0` `experimental`)** (zero clinical weights shipped
-> with `moonwater.mlp-infer@1.0.0`). Every shipped tool and recipe retains
+> [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md),
+> [ADR-0026](decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md)),
+> Project Moonwater ships **44 microtools** (**42 `released` frozen at `1.0.0`**
+> + **2 `experimental` at `0.1.0`**: `moonwater.bam-cat`, `moonwater.bam-index`)
+> and **17 curated recipes** (**16 `released` at `1.0.0`** +
+> `bam-cat-and-index@0.1.0`; zero clinical weights shipped with
+> `moonwater.mlp-infer@1.0.0`). Every shipped tool and recipe retains
 > `scientificValidation: "not-provided"`. Checksums verify content integrity
 > against corruption or unexpected changes; they do not establish clinical
 > validation or substitute for independent publisher authentication
