@@ -478,8 +478,9 @@ export function ValidationAboutPage() {
         <div className="space-y-1">
           <SectionHeading id="validation-layers-heading">Four-Layer Verification Stack</SectionHeading>
           <p className="text-sm text-muted-foreground">
-            Layers 1 through 2b are shipped, reproducible, and automated by Project Moonwater. Layer 3 is strictly owned
-            by the laboratory or clinical study.
+            Layers 1 through 2b are shipped and reproducible from the repository. Unit tests, oracles and proofs run in CI
+            on every change; the differential and fuzzing suites need samtools, bcftools, bedtools and seqkit installed and
+            are run by hand, most recently on 2026-12-28. Layer 3 is owned by the laboratory or clinical study.
           </p>
         </div>
 
@@ -550,7 +551,7 @@ export function ValidationAboutPage() {
             <CardHeader className="px-0 pb-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted-foreground">Layer 2b · Empirical &amp; IQ/OQ</span>
-                <StatusBadge kind="pass">Automated</StatusBadge>
+                <StatusBadge kind="pass">Recorded</StatusBadge>
               </div>
               <CardTitle className="flex items-center gap-2 text-base">
                 <FlaskConical className="size-4 text-muted-foreground" />

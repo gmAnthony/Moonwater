@@ -1,0 +1,89 @@
+{
+  "casesPerSuite": 100,
+  "incumbents": {
+    "bcftools": "bcftools 1.19 / Using htslib 1.19",
+    "bedtools": "bedtools v2.31.1",
+    "bgzip": "bgzip (htslib) 1.19",
+    "samtools": "samtools 1.19.2 / Using htslib 1.19",
+    "seqkit": "seqkit v2.3.0"
+  },
+  "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39 (x86_64)",
+  "pythonVersion": "3.13.18",
+  "recordedAtUtc": "2026-12-28T14:34:01Z",
+  "schemaVersion": "1",
+  "scientificValidation": "not-provided",
+  "seed": 4,
+  "suites": [
+    {
+      "byTool": {
+        "seq-filter": 100,
+        "seq-qual": 100,
+        "seq-revcomp": 100,
+        "seq-stats": 100
+      },
+      "cases": 100,
+      "checksPassed": 400,
+      "divergences": 0,
+      "elapsedSec": 17.505,
+      "incumbent": "seqkit",
+      "suite": "sequence"
+    },
+    {
+      "byTool": {
+        "bed-complement": 100,
+        "bed-intersect": 100,
+        "bed-merge": 100,
+        "bed-slop": 100
+      },
+      "cases": 100,
+      "checksPassed": 400,
+      "divergences": 0,
+      "elapsedSec": 7.271,
+      "incumbent": "bedtools",
+      "suite": "intervals"
+    },
+    {
+      "byTool": {
+        "vcf-bed-intersect": 100,
+        "vcf-filter": 100,
+        "vcf-normalize": 100,
+        "vcf-stats": 100
+      },
+      "cases": 100,
+      "checksPassed": 400,
+      "divergences": 0,
+      "elapsedSec": 6.527,
+      "incumbent": "bcftools",
+      "suite": "variants"
+    },
+    {
+      "byTool": {
+        "bam-allele-counts": 100,
+        "bam-depth": 100,
+        "bam-stats": 100
+      },
+      "cases": 100,
+      "checksPassed": 300,
+      "divergences": 0,
+      "elapsedSec": 4.87,
+      "incumbent": "samtools",
+      "suite": "alignments"
+    },
+    {
+      "byTool": {
+        "bgzf-compress->bgzip": 100,
+        "bgzip->gzip-decompress": 100
+      },
+      "cases": 100,
+      "checksPassed": 200,
+      "divergences": 0,
+      "elapsedSec": 2.953,
+      "incumbent": "bgzip",
+      "suite": "compression"
+    }
+  ],
+  "tier": "2-component-differential-fuzzing",
+  "totalChecksPassed": 1700,
+  "totalElapsedSec": 39.2,
+  "totalUnexpectedDivergences": 0
+}

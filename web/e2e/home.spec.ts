@@ -13,19 +13,20 @@ test('the home page explains the project, links into the catalog and never fetch
   const home = page.getByTestId('home-page');
   await expect(home.getByRole('heading', { level: 1 })).toContainText('Genomics tools that run on the computer you already have');
   for (const name of [
+    'One job per tool, for the files you already have.',
+    'Install it, then run one command.',
+    'How we check the answers.',
     'Bioinformatics shouldn’t need a server room.',
-    'Don’t hold what you’ve already read.',
-    'Small enough to ship to a browser tab.',
     'Run a real QC recipe, right here.',
-    'Change how it runs, not what it computes.',
-    'Use it from wherever you already work.',
   ]) {
     await expect(home.getByRole('heading', { level: 2, name })).toBeVisible();
   }
   // Counts come from the served snapshot, not hard-coded copy.
   await expect(home.getByText(/Moonwater · snapshot dev-2026-12-08/)).toBeVisible();
-  // The module-size chart is announced as an image with a text alternative.
-  await expect(home.getByRole('img', { name: /Browser module size of \d+ tools grouped by domain/ })).toBeVisible();
+  // The tool index links every tool in the served snapshot to its page.
+  const index = home.getByTestId('tool-index');
+  await expect(index.getByRole('link', { name: 'seq-stats', exact: true })).toHaveAttribute('href', '/tools/moonwater.seq-stats');
+  await expect(home.getByTestId('checks').getByRole('listitem')).toHaveCount(4);
   await home.getByRole('link', { name: 'Browse the tools' }).first().click();
   await expect(page).toHaveURL(/\/tools$/);
   await expect(page.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
@@ -97,26 +98,6 @@ test('the hero water is decorative, still under reduced motion, and ripples on c
   await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.4);
   await page.waitForTimeout(300);
   expect(await pixels(), 'a click makes a ripple').not.toBe(before);
-  await context.close();
-});
-
-test('charts animate in once scrolled to, and are fully drawn from the start under reduced motion', async ({ browser }) => {
-  const reduced = await browser.newContext({ reducedMotion: 'reduce' });
-  const still = await reduced.newPage();
-  await still.goto('/');
-  await expect(still.getByTestId('home-page')).toBeVisible();
-  const total = await still.locator('.mw-reveal').count();
-  expect(total).toBeGreaterThan(3);
-  await expect(still.locator('.mw-reveal.mw-in')).toHaveCount(total);
-  await reduced.close();
-
-  const context = await browser.newContext({ reducedMotion: 'no-preference' });
-  const page = await context.newPage();
-  await page.goto('/');
-  const scatter = page.locator('.mw-reveal:has(svg[role="img"])').first();
-  await expect(scatter).not.toHaveClass(/mw-in/);
-  await scatter.scrollIntoViewIfNeeded();
-  await expect(scatter).toHaveClass(/mw-in/);
   await context.close();
 });
 

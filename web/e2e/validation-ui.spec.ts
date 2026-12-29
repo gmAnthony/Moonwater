@@ -61,9 +61,9 @@ test('tool page balances component-verified summary with clinical boundary and s
   const banner = page.getByTestId('tool-status-banner');
   await expect(banner).toBeVisible();
   await expect(banner).toContainText('Not scientifically validated.');
-  await expect(banner).toContainText('Component-verified:');
-  await expect(banner).toContainText('GA4GH SAMv1 §4.2 (BAM)');
-  await expect(banner).toContainText('samtools depth 1.19.2');
+  await expect(banner).toContainText('Checked by:');
+  await expect(banner).toContainText('Python oracle');
+  await expect(banner).toContainText('cross-validated with samtools');
 
   await banner.getByRole('button', { name: 'View verification details' }).click();
   await expect(page).toHaveURL(/tab=validation/);
@@ -71,7 +71,12 @@ test('tool page balances component-verified summary with clinical boundary and s
   const profile = page.getByTestId('tool-verification-profile');
   await expect(profile).toBeVisible();
   await expect(profile).toContainText('GA4GH SAMv1 §4.2 (BAM)');
-  await expect(profile).toContainText('Diff + Fuzzed');
+  const layers = page.getByTestId('tool-verification-layers');
+  await expect(layers).toContainText('Unit tests');
+  await expect(layers).toContainText('samtools depth 1.19.2');
+  await expect(layers).toContainText('Differential fuzzing');
+  await expect(layers).not.toContainText('Proof');
+  await expect(layers.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/validation/bam-depth/verify_reference.py"]')).toBeVisible();
   await expect(profile).toContainText('1 B–64 KiB verified');
   await expect(profile).toContainText('NIST FIPS 180-4');
   await expect(profile).toContainText('Tier 3 clinical / biological validation');
