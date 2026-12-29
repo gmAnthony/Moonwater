@@ -29,31 +29,6 @@ export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seq
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
 export const FORMAL_THEOREM_COUNT = 40;
 
-export type Principle = { title: string; body: string; link: EvidenceLink };
-
-export const PRINCIPLES: readonly Principle[] = [
-  {
-    title: 'Correct before fast',
-    body: `Differentially tested against ${DIFFERENTIAL_REFERENCES.slice(0, 4).join(', ')} and others, and fed a corpus of deliberately malformed files. Bad input stops with a structured error, not a guess.`,
-    link: { label: 'Differential evidence', to: '/about/validation/differential' },
-  },
-  {
-    title: 'Deterministic by construction',
-    body: 'Threads, chunk size and runtime are execution settings, never scientific ones. Output is byte-identical across them, and a run can emit a SHA-256 receipt of inputs, versions, settings and outputs.',
-    link: ADR.receipts,
-  },
-  {
-    title: 'One source, every runtime',
-    body: 'A single Rust implementation builds the CLI, the Python package, the WebAssembly module and the Nextflow, Snakemake and WDL modules. Nothing is ported, so nothing drifts.',
-    link: { label: 'Constitution', to: '/about/constitution' },
-  },
-  {
-    title: 'Private by default',
-    body: 'No network access, no telemetry, no uploads. In the browser, files are read from local disk in slices and processed by sandboxed modules that import nothing.',
-    link: { label: 'Privacy', to: '/about/privacy' },
-  },
-];
-
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 
 /** What CI and the publishing pipeline hold equal. Each row names the record that says so. */
@@ -65,21 +40,7 @@ export const INVARIANCE_ROWS: readonly InvarianceRow[] = [
   { variation: 'Compiled recipe, native and WASI', baseline: '`moonwater run-recipe`', result: 'same SHA-256', evidence: { label: 'v1.7.0 record', href: githubBlobUrl('benchmarks/results/v1.7.0-cohort-and-compiled-standard.md') } },
 ];
 
-export type DesignRow = { name: string; effect: string; budget: string; evidence: EvidenceLink };
-
-/** Design constants come from the decision records; they are budgets, not measurements. */
-export const DESIGN_ROWS: readonly DesignRow[] = [
-  { name: 'Streaming I/O', effect: 'Memory follows the longest record, not the file.', budget: '≈128 KiB buffers + largest record', evidence: ADR.streaming },
-  { name: 'Bounded pipes', effect: 'Recipe steps run concurrently with backpressure and no temporary files.', budget: '16 × 64 KiB per edge', evidence: ADR.pipes },
-  { name: 'Single-pass fan-out', effect: 'One decode feeds several consumers that share the same chunks.', budget: '≈1 MiB shared while consumers keep pace', evidence: ADR.fanout },
-  { name: 'Wave planning', effect: 'Small lookup inputs are indexed first; the large stream never queues.', budget: 'Planner rules proven in Lean 4', evidence: ADR.waves },
-  { name: 'Ordered parallelism', effect: 'Batches run in parallel and merge in a fixed order.', budget: '≈256 KiB batches', evidence: ADR.parallel },
-  { name: 'Index-aware reads', effect: '.fai, .bai, .tbi and .csi seeks touch only the region’s bytes.', budget: '≈64 KiB reference window', evidence: ADR.indexing },
-  { name: 'Compiled recipes', effect: 'A recipe becomes one standalone program holding only its tools.', budget: 'Native, WASI or browser', evidence: ADR.compiled },
-];
-
 export const BENCHMARK_RECORD_PATH = 'benchmarks/results/v1.7.0-cohort-and-compiled-standard.md';
-export const QUICK_BENCHMARK_RECORD_PATH = 'benchmarks/results/v1.7.0-cohort-and-compiled-quick.md';
 export const ECOSYSTEM_COMPARISON_PATH = 'docs/ecosystem-comparison.md';
 
 /** Copied from the record header; `content.test.ts` checks it, so a clean re-run changes the note. */
@@ -139,27 +100,87 @@ export const COMPARISON_ROWS: readonly ComparisonRow[] = [
   },
 ];
 
-export type CompiledRow = { mode: string; note: string; sourceLabel: string; medianMs: string; iqrMs: string; artifactKiB: string };
-
-export const COMPILED_INPUT_MB = '12.04';
-export const COMPILED_OUTPUT_SHA = '7f7ce3321651';
-
-export const COMPILED_ROWS: readonly CompiledRow[] = [
-  { mode: 'Full CLI', note: 'moonwater run-recipe', sourceLabel: '`unfused run-recipe`', medianMs: '54.20', iqrMs: '16.80', artifactKiB: '23844.4' },
-  { mode: 'Compiled, native', note: 'compile-recipe', sourceLabel: '`compile-recipe (native)`', medianMs: '45.82', iqrMs: '6.15', artifactKiB: '1537.0' },
-  { mode: 'Compiled, WASI', note: 'compile-recipe, wasm32-wasip1', sourceLabel: '`compile-recipe (wasm32-wasip1)`', medianMs: '263.86', iqrMs: '1.66', artifactKiB: '399.8' },
-];
-
-/** Same recipe on the "quick" preset's smaller input, where compiling did not help. */
-export const QUICK_COMPILED = {
-  inputMB: '3.00',
-  unfused: { sourceLabel: '`unfused run-recipe`', medianMs: '15.65' },
-  native: { sourceLabel: '`compile-recipe (native)`', medianMs: '17.10' },
-} as const;
-
 export const SCOPE: ReadonlyArray<[string, string]> = [
   ['Not a workflow manager.', 'It plugs into Nextflow, Snakemake, WDL or your own scripts.'],
   ['Not a hosted service.', 'No accounts, no uploads, no network access.'],
   ['Not a samtools replacement.', 'On whole-genome BAMs, htslib tools remain faster. CRAM is not supported.'],
   ['Not clinically validated.', 'Agreement with reference tools on tested cases is shown; fitness for an assay is not claimed.'],
 ];
+
+/**
+ * What each tool is for, in a scientist's words, for the home page's index of
+ * the library. The catalog's own summaries are precise but long; these say the
+ * task. `content.test.ts` fails if a tool in the served catalog has no line here.
+ */
+export const TOOL_TASKS: Readonly<Record<string, string>> = {
+  'moonwater.seq-detect': 'Tell FASTA, FASTQ and compressed files apart',
+  'moonwater.seq-stats': 'Read counts, lengths, N50 and base counts',
+  'moonwater.seq-qual': 'Quality summary: Q20, Q30, min, median, max',
+  'moonwater.seq-filter': 'Keep reads by length and N count',
+  'moonwater.seq-trim': 'Trim adapters, fixed bases and low-quality tails',
+  'moonwater.seq-kmer': 'Count canonical k-mers',
+  'moonwater.seq-revcomp': 'Reverse-complement reads and qualities',
+  'moonwater.fastq-pair-check': 'Check that R1 and R2 files stay in step',
+  'moonwater.bam-stats': 'Flag counts, mapping, MAPQ and per-contig totals',
+  'moonwater.bam-depth': 'Coverage depth over a BED target panel',
+  'moonwater.bam-filter': 'Keep records by flag, MAPQ, length or region',
+  'moonwater.bam-allele-counts': 'Allele counts at VCF sites',
+  'moonwater.allele-concordance': 'Check that tumor and normal come from one person',
+  'moonwater.bam-chimeric': 'Split reads and fusion breakpoints',
+  'moonwater.bam-mod-pileup': 'Base modification pileup (5mC, 5hmC, 6mA)',
+  'moonwater.mod-pileup-merge': 'Merge two modification pileups',
+  'moonwater.bam-umi-stats': 'UMI family sizes and duplication',
+  'moonwater.bam-cat': 'Concatenate BAMs without recompressing',
+  'moonwater.bam-index': 'Build .bai and .csi indexes',
+  'moonwater.vcf-stats': 'SNPs, indels, Ts/Tv, per chromosome',
+  'moonwater.vcf-filter': 'Keep variants by FILTER, type, QUAL or contig',
+  'moonwater.vcf-normalize': 'Left-align and trim variants against a reference',
+  'moonwater.vcf-bed-intersect': 'Keep or drop variants inside BED regions',
+  'moonwater.vcf-concordance': 'Compare calls with a truth set: precision, recall, F1',
+  'moonwater.vcf-to-bcf': 'Convert VCF to BCF',
+  'moonwater.bcf-to-vcf': 'Convert BCF to VCF',
+  'moonwater.bed-merge': 'Sort and merge overlapping intervals',
+  'moonwater.bed-intersect': 'Intersect intervals, or filter by overlap',
+  'moonwater.bed-complement': 'The parts of the genome a BED leaves out',
+  'moonwater.bed-slop': 'Pad intervals, clamped to chromosome ends',
+  'moonwater.bed-map': 'Summarize values from overlapping intervals',
+  'moonwater.bed-nuc': 'GC and base composition per interval',
+  'moonwater.bed-liftover': 'Move intervals to another assembly with a .chain file',
+  'moonwater.bed-sample': 'Sample intervals at random, reproducibly',
+  'moonwater.bed-stats': 'Interval counts and covered bases',
+  'moonwater.bed-windows': 'Tile a genome into fixed or sliding windows',
+  'moonwater.gff-stats': 'Feature counts from GFF3 or GTF',
+  'moonwater.gff-to-bed': 'Turn GFF3 or GTF features into BED',
+  'moonwater.chrom-rename': 'Rename contigs (chr1 to 1) in BED, VCF and GFF',
+  'moonwater.gzip-decompress': 'Decompress gzip and BGZF',
+  'moonwater.bgzf-compress': 'Compress to BGZF or gzip, byte for byte reproducibly',
+  'moonwater.redact': 'Anonymize FASTA, FASTQ, BED or VCF so it can be shared',
+  'moonwater.bam-redact': 'Strip identifying headers and read names from a BAM',
+  'moonwater.mlp-infer': 'Run a small frozen neural network from .safetensors',
+};
+
+/** Order of domains in the home page's index: the order a sequencing run meets them. */
+export const DOMAIN_ORDER = ['sequence', 'alignments', 'variants', 'intervals', 'annotations', 'io', 'compression', 'privacy', 'inference'] as const;
+
+/**
+ * The last full run of the comparisons against samtools, bcftools, bedtools,
+ * seqkit and bgzip. These suites need those tools installed, which CI runners
+ * don't have, so they are run by hand (validation/differential/, records in
+ * PR #176). Change these only from a new recorded run.
+ */
+export const LAST_REFERENCE_RUN = {
+  date: '28 December 2026',
+  version: 'v1.7.0',
+  differentialCases: 63,
+  fuzzChecks: 8500,
+  malformedFiles: 28,
+} as const;
+
+/** The real first-run example on the home page: `moonwater seq-stats` from the v1.6.0 release on a two-read FASTQ. */
+export const FIRST_RUN = {
+  input: '@r1\nACGTNACGTA\n+\nIIIIIIIIII\n@r2\nACGTACG\n+\nIIIIIII\n',
+  command: 'moonwater seq-stats --format fastq reads.fq',
+  output: '{"baseCounts":{"a":5,"c":4,"g":4,"n":1,"other":0,"t":3,"u":0},"calledBases":16,"emptyRecordCount":0,"gcBases":8,"l50":1,"maxLength":10,"minLength":7,"n50":10,"recordCount":2,"totalBases":17}',
+  missingFormatCommand: 'moonwater seq-stats reads.fq',
+  missingFormatError: '{"exitCode":3,"kind":"invalid_config","message":"missing required `--format <fasta|fastq>` for `seq-stats` (never guessed from filename)","tool":"moonwater.seq-stats"}',
+} as const;
