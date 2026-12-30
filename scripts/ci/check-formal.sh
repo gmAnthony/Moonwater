@@ -32,6 +32,7 @@ PROOF_FILES=(
   "$LEAN_DIR/Moonwater/GenomicIndex.lean"
   "$LEAN_DIR/Moonwater/ParallelBgzf.lean"
   "$LEAN_DIR/Moonwater/SequenceTransforms.lean"
+  "$LEAN_DIR/Moonwater/CodecAndMetrics.lean"
 )
 
 if grep -nE '\b(sorry|admit|partial)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' "${PROOF_FILES[@]}"; then
@@ -88,6 +89,11 @@ required_theorems = [
     "Moonwater.IntervalAlgebra.mem_tileWindows",
     "Moonwater.IntervalAlgebra.tileWindows_nonOverlapping",
     "Moonwater.IntervalAlgebra.gff_bed_bijection",
+    "Moonwater.IntervalAlgebra.bedMap_sum_append",
+    "Moonwater.IntervalAlgebra.bedNuc_base_conservation",
+    "Moonwater.IntervalAlgebra.liftover_revCoord_involutive",
+    "Moonwater.IntervalAlgebra.liftover_minMatch_mono",
+    "Moonwater.IntervalAlgebra.bedSample_take_subset_and_bound",
     "Moonwater.VcfNormalize.normalize_preserves_ref",
     "Moonwater.VcfNormalize.normalize_preserves_haplotype",
     "Moonwater.VcfNormalize.normalize_parsimonious",
@@ -101,6 +107,7 @@ required_theorems = [
     "Moonwater.ParallelMonoid.natMap_chunked_eq_serial",
     "Moonwater.ParallelMonoid.countVec_chunked_eq_serial",
     "Moonwater.ParallelMonoid.gffStats_chunked_eq_serial",
+    "Moonwater.ParallelMonoid.pairCountMap_chunked_eq_serial",
     "Moonwater.RecipeDag.topoOrder_edges_forward",
     "Moonwater.RecipeDag.stagedEval_all_inputs_ready",
     "Moonwater.RecipeDag.stagedEval_completes_all",
@@ -135,6 +142,18 @@ required_theorems = [
     "Moonwater.SequenceTransforms.filter_idempotent",
     "Moonwater.SequenceTransforms.rename_preserves_length",
     "Moonwater.SequenceTransforms.rename_bijective_roundtrip",
+    "Moonwater.SequenceTransforms.seqTrim_mott_bounds",
+    "Moonwater.SequenceTransforms.seqDetect_classify_exclusive",
+    "Moonwater.SequenceTransforms.fastqPairCheck_iff_eq",
+    "Moonwater.SequenceTransforms.redact_mask_length_and_idempotent",
+    "Moonwater.CodecAndMetrics.vcfConcordance_f1_bounds",
+    "Moonwater.CodecAndMetrics.alleleConcordance_loh_partition",
+    "Moonwater.CodecAndMetrics.alleleConcordance_symm",
+    "Moonwater.CodecAndMetrics.vcf_bcf_stream_roundtrip",
+    "Moonwater.CodecAndMetrics.bcf_vcf_stream_roundtrip",
+    "Moonwater.CodecAndMetrics.mlp_relu_nonneg",
+    "Moonwater.CodecAndMetrics.mlp_affine_length",
+    "Moonwater.CodecAndMetrics.mlp_reluLayer_nonneg",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

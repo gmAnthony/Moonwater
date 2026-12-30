@@ -1,3 +1,4 @@
+import codecAndMetricsSource from '../../../formal/lean/Moonwater/CodecAndMetrics.lean?raw';
 import genomicIndexSource from '../../../formal/lean/Moonwater/GenomicIndex.lean?raw';
 import intervalAlgebraSource from '../../../formal/lean/Moonwater/IntervalAlgebra.lean?raw';
 import modPileupMonoidSource from '../../../formal/lean/Moonwater/ModPileupMonoid.lean?raw';
@@ -24,6 +25,7 @@ export type FormalModuleId =
   | 'GenomicIndex'
   | 'ParallelBgzf'
   | 'SequenceTransforms'
+  | 'CodecAndMetrics'
   | 'VerifyAxioms';
 
 export type FormalModule = {
@@ -90,7 +92,7 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
   filename: 'IntervalAlgebra.lean',
   repoPath: 'formal/lean/Moonwater/IntervalAlgebra.lean',
   summary:
-    'Half-open 0-based genomic interval algebra: sweep-line merge canonicity, point membership, idempotency, and coverage measure; sweep-line complement canonicity and set-difference; clamped slop bounds and containment; pairwise intersection symmetry/idempotence/set semantics; fixed-width window tiling; and 1-based closed GFF to 0-based half-open BED bijection.',
+    'Half-open 0-based genomic interval algebra: sweep-line merge canonicity, point membership, idempotency, and coverage measure; sweep-line complement canonicity and set-difference; clamped slop bounds and containment; pairwise intersection symmetry/idempotence/set semantics; fixed-width window tiling; 1-based closed GFF to 0-based half-open BED bijection; additive map aggregation (bed-map); base-count conservation (bed-nuc); chain liftover reverse-strand involution and minMatch monotonicity (bed-liftover); and bounded reservoir subset cardinality (bed-sample).',
   source: intervalAlgebraSource,
   lineCount: countLines(intervalAlgebraSource),
   tools: [
@@ -102,6 +104,10 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
     'moonwater.bed-stats',
     'moonwater.bed-windows',
     'moonwater.gff-to-bed',
+    'moonwater.bed-map',
+    'moonwater.bed-nuc',
+    'moonwater.bed-liftover',
+    'moonwater.bed-sample',
   ],
   theorems: [
     {
@@ -181,6 +187,31 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
       summary: '1-based closed GFF3/GTF [s, e] to 0-based half-open BED [s - 1, e) is an exact length-preserving bijection.',
       axioms: ['propext', 'Quot.sound'],
     },
+    {
+      name: 'bedMap_sum_append',
+      summary: 'Additive interval-map score aggregation distributes over split overlap lists: sumList (xs ++ ys) = sumList xs + sumList ys.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'bedNuc_base_conservation',
+      summary: 'Base classification in bed-nuc partitions interval length exactly (A + C + G + T + N + other = len and GC ≤ len).',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'liftover_revCoord_involutive',
+      summary: 'Reverse-strand UCSC chain coordinate inversion [s, e) ↦ [qSize - e, qSize - s) is a length-preserving involution.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'liftover_minMatch_mono',
+      summary: 'Increasing matched bases in chain liftover never turns a passing minMatch interval into an unmapped interval.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'bedSample_take_subset_and_bound',
+      summary: 'Bounded subsampling preserves source membership and exact output cardinality min k xs.length.',
+      axioms: ['propext'],
+    },
   ],
 };
 
@@ -189,7 +220,7 @@ const PARALLEL_MONOID_MODULE: FormalModule = {
   filename: 'ParallelMonoid.lean',
   repoPath: 'formal/lean/Moonwater/ParallelMonoid.lean',
   summary:
-    'ADR-0006 deterministic parallel reduction: SeqStatsAcc, keyed Nat frequency maps (seq-qual, seq-kmer, bam-depth), fixed-width counter vectors (vcf-stats, bam-stats), and GffStatsAcc (gff-stats) all form commutative monoids, so any chunking or worker partition (--threads N) yields the exact same summary as single-threaded execution (--threads 1).',
+    'ADR-0006 deterministic parallel reduction: SeqStatsAcc, keyed Nat frequency maps (seq-qual, seq-kmer, bam-depth), fixed-width counter vectors (vcf-stats, bam-stats), GffStatsAcc (gff-stats), and keyed PairCounts maps (bam-allele-counts, bam-umi-stats, bam-chimeric, bam-mod-pileup) all form commutative monoids, so any chunking or worker partition (--threads N) yields the exact same summary as single-threaded execution (--threads 1).',
   source: parallelMonoidSource,
   lineCount: countLines(parallelMonoidSource),
   tools: [
@@ -200,6 +231,10 @@ const PARALLEL_MONOID_MODULE: FormalModule = {
     'moonwater.bam-stats',
     'moonwater.bam-depth',
     'moonwater.gff-stats',
+    'moonwater.bam-allele-counts',
+    'moonwater.bam-umi-stats',
+    'moonwater.bam-chimeric',
+    'moonwater.bam-mod-pileup',
   ],
   theorems: [
     {
@@ -250,6 +285,11 @@ const PARALLEL_MONOID_MODULE: FormalModule = {
     {
       name: 'gffStats_chunked_eq_serial',
       summary: 'GffStatsAcc (record count, total span, strand counts, min/max length) is invariant under arbitrary chunk partitioning.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'pairCountMap_chunked_eq_serial',
+      summary: 'Keyed PairCounts maps (bam-allele-counts, bam-umi-stats, bam-chimeric, bam-mod-pileup) are invariant under arbitrary chunk partitioning.',
       axioms: ['propext', 'Quot.sound'],
     },
   ],
@@ -458,7 +498,7 @@ const SEQUENCE_TRANSFORMS_MODULE: FormalModule = {
   filename: 'SequenceTransforms.lean',
   repoPath: 'formal/lean/Moonwater/SequenceTransforms.lean',
   summary:
-    'Exact algebraic invariants for record-level transforms: full 16-symbol IUPAC DNA reverse-complement is a length-preserving involution (seq-revcomp), pure record filtering is idempotent and chunk-commuting (seq-filter, vcf-filter), and bijective contig renaming is count-preserving and lossless (chrom-rename).',
+    'Exact algebraic invariants for record-level transforms: full 16-symbol IUPAC DNA reverse-complement is a length-preserving involution (seq-revcomp), pure record filtering is idempotent and chunk-commuting (seq-filter, vcf-filter), bijective contig renaming is count-preserving and lossless (chrom-rename), Mott trimming preserves window bounds (seq-trim), first-byte sniffing is mutually exclusive (seq-detect), paired-end ID matching is exact (fastq-pair-check), and masking redaction is length-preserving and idempotent (redact).',
   source: sequenceTransformsSource,
   lineCount: countLines(sequenceTransformsSource),
   tools: [
@@ -466,6 +506,10 @@ const SEQUENCE_TRANSFORMS_MODULE: FormalModule = {
     'moonwater.seq-filter',
     'moonwater.vcf-filter',
     'moonwater.chrom-rename',
+    'moonwater.seq-trim',
+    'moonwater.seq-detect',
+    'moonwater.fastq-pair-check',
+    'moonwater.redact',
   ],
   theorems: [
     {
@@ -503,6 +547,85 @@ const SEQUENCE_TRANSFORMS_MODULE: FormalModule = {
       summary: 'Under any bijective contig rename (g (f x) = x), renaming then applying the inverse recovers every record identically.',
       axioms: ['propext'],
     },
+    {
+      name: 'seqTrim_mott_bounds',
+      summary: 'Mott quality trimming always returns a valid prefix index mottBestEnd deltas ≤ deltas.length with optimal score dominance.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'seqDetect_classify_exclusive',
+      summary: 'First-byte format detection partitions every byte into a unique, mutually exclusive format family.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'fastqPairCheck_iff_eq',
+      summary: 'Paired-end FASTQ ID concordance returns true iff R1 and R2 have equal lengths and matching IDs at every index.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'redact_mask_length_and_idempotent',
+      summary: 'Redaction masking preserves exact sequence length and is strictly idempotent.',
+      axioms: ['propext'],
+    },
+  ],
+};
+
+const CODEC_AND_METRICS_MODULE: FormalModule = {
+  id: 'CodecAndMetrics',
+  filename: 'CodecAndMetrics.lean',
+  repoPath: 'formal/lean/Moonwater/CodecAndMetrics.lean',
+  summary:
+    'Exact algebraic invariants for concordance metrics, binary codecs, and neural layers: VCF concordance integer F1 bounds (vcf-concordance), diploid genotype concordance symmetry and LOH partition (allele-concordance), lossless invertible VCF↔BCF stream round-trips (vcf-to-bcf, bcf-to-vcf), and exact integer MLP affine dimensions and ReLU non-negativity (mlp-infer).',
+  source: codecAndMetricsSource,
+  lineCount: countLines(codecAndMetricsSource),
+  tools: [
+    'moonwater.vcf-concordance',
+    'moonwater.allele-concordance',
+    'moonwater.vcf-to-bcf',
+    'moonwater.bcf-to-vcf',
+    'moonwater.mlp-infer',
+  ],
+  theorems: [
+    {
+      name: 'vcfConcordance_f1_bounds',
+      summary: 'Exact integer F1 cross-multiplication bound: 2 * TP ≤ 2 * TP + FP + FN, with equality iff FP = 0 ∧ FN = 0.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'alleleConcordance_loh_partition',
+      summary: 'Diploid genotype pairs are cleanly partitioned into concordant, LOH-candidate, or discordant states with zero overlap between concordant and LOH.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'alleleConcordance_symm',
+      summary: 'Diploid genotype concordance is symmetric: isConcordant g1 g2 = isConcordant g2 g1.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'vcf_bcf_stream_roundtrip',
+      summary: 'Under any invertible per-record VCF↔BCF codec, encoding then decoding a VCF stream recovers every record identically.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'bcf_vcf_stream_roundtrip',
+      summary: 'Under any invertible per-record BCF↔VCF codec, decoding then re-encoding a BCF stream recovers every record identically.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'mlp_relu_nonneg',
+      summary: 'ReLU activation is everywhere non-negative: 0 ≤ reluInt x.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mlp_affine_length',
+      summary: 'Affine layer output dimension equals min weights.length bias.length.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'mlp_reluLayer_nonneg',
+      summary: 'Every element emitted by reluLayer weights bias x is non-negative (0 ≤ y).',
+      axioms: ['propext', 'Quot.sound'],
+    },
   ],
 };
 
@@ -511,7 +634,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all eight formal proof libraries and printing #print axioms for all 62 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 80 headline theorems across all 44 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -524,6 +647,10 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bed-stats',
     'moonwater.bed-windows',
     'moonwater.gff-to-bed',
+    'moonwater.bed-map',
+    'moonwater.bed-nuc',
+    'moonwater.bed-liftover',
+    'moonwater.bed-sample',
     'moonwater.seq-stats',
     'moonwater.seq-qual',
     'moonwater.seq-kmer',
@@ -531,6 +658,10 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bam-stats',
     'moonwater.bam-depth',
     'moonwater.gff-stats',
+    'moonwater.bam-allele-counts',
+    'moonwater.bam-umi-stats',
+    'moonwater.bam-chimeric',
+    'moonwater.bam-mod-pileup',
     'moonwater.mod-pileup-merge',
     'moonwater.bgzf-compress',
     'moonwater.gzip-decompress',
@@ -542,6 +673,15 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.seq-filter',
     'moonwater.vcf-filter',
     'moonwater.chrom-rename',
+    'moonwater.seq-trim',
+    'moonwater.seq-detect',
+    'moonwater.fastq-pair-check',
+    'moonwater.redact',
+    'moonwater.vcf-concordance',
+    'moonwater.allele-concordance',
+    'moonwater.vcf-to-bcf',
+    'moonwater.bcf-to-vcf',
+    'moonwater.mlp-infer',
   ],
   theorems: [],
 };
@@ -555,6 +695,7 @@ export const FORMAL_MODULES: readonly FormalModule[] = [
   GENOMIC_INDEX_MODULE,
   PARALLEL_BGZF_MODULE,
   SEQUENCE_TRANSFORMS_MODULE,
+  CODEC_AND_METRICS_MODULE,
   VERIFY_AXIOMS_MODULE,
 ];
 
@@ -796,6 +937,119 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
     theorems: selectTheorems(SEQUENCE_TRANSFORMS_MODULE, [
       'rename_preserves_length',
       'rename_bijective_roundtrip',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bed-map': {
+    module: INTERVAL_ALGEBRA_MODULE,
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, ['bedMap_sum_append']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bed-nuc': {
+    module: INTERVAL_ALGEBRA_MODULE,
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, ['bedNuc_base_conservation']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bed-liftover': {
+    module: INTERVAL_ALGEBRA_MODULE,
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, [
+      'liftover_revCoord_involutive',
+      'liftover_minMatch_mono',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bed-sample': {
+    module: INTERVAL_ALGEBRA_MODULE,
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, ['bedSample_take_subset_and_bound']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-allele-counts': {
+    module: PARALLEL_MONOID_MODULE,
+    theorems: selectTheorems(PARALLEL_MONOID_MODULE, [
+      'reduceChunkedGen_eq_reduceSerialGen',
+      'pairCountMap_chunked_eq_serial',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-umi-stats': {
+    module: PARALLEL_MONOID_MODULE,
+    theorems: selectTheorems(PARALLEL_MONOID_MODULE, [
+      'reduceChunkedGen_eq_reduceSerialGen',
+      'pairCountMap_chunked_eq_serial',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-chimeric': {
+    module: PARALLEL_MONOID_MODULE,
+    theorems: selectTheorems(PARALLEL_MONOID_MODULE, [
+      'reduceChunkedGen_eq_reduceSerialGen',
+      'pairCountMap_chunked_eq_serial',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-mod-pileup': {
+    module: PARALLEL_MONOID_MODULE,
+    theorems: selectTheorems(PARALLEL_MONOID_MODULE, [
+      'reduceChunkedGen_eq_reduceSerialGen',
+      'pairCountMap_chunked_eq_serial',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.seq-trim': {
+    module: SEQUENCE_TRANSFORMS_MODULE,
+    theorems: selectTheorems(SEQUENCE_TRANSFORMS_MODULE, ['seqTrim_mott_bounds']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.seq-detect': {
+    module: SEQUENCE_TRANSFORMS_MODULE,
+    theorems: selectTheorems(SEQUENCE_TRANSFORMS_MODULE, ['seqDetect_classify_exclusive']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.fastq-pair-check': {
+    module: SEQUENCE_TRANSFORMS_MODULE,
+    theorems: selectTheorems(SEQUENCE_TRANSFORMS_MODULE, ['fastqPairCheck_iff_eq']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.redact': {
+    module: SEQUENCE_TRANSFORMS_MODULE,
+    theorems: selectTheorems(SEQUENCE_TRANSFORMS_MODULE, ['redact_mask_length_and_idempotent']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.vcf-concordance': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, ['vcfConcordance_f1_bounds']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.allele-concordance': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'alleleConcordance_loh_partition',
+      'alleleConcordance_symm',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.vcf-to-bcf': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'vcf_bcf_stream_roundtrip',
+      'bcf_vcf_stream_roundtrip',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bcf-to-vcf': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'bcf_vcf_stream_roundtrip',
+      'vcf_bcf_stream_roundtrip',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.mlp-infer': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'mlp_relu_nonneg',
+      'mlp_affine_length',
+      'mlp_reluLayer_nonneg',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },

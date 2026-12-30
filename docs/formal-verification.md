@@ -18,25 +18,25 @@ To keep claims strictly honest under [Constitution Article 2](../CONSTITUTION.md
 | Tier | What it establishes | Current status for pilot tools |
 | --- | --- | --- |
 | **Tier 1: Unit & golden tests** | Determinism, error contracts, and ABI parity across native Rust, `wasm32-unknown-unknown`, and `wasm32-wasip1` | Passed in CI |
-| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`, `ModPileupMonoid`, `GenomicIndex`, `ParallelBgzf`, `SequenceTransforms`) across **27 / 44** tools | **62 / 62 theorems kernel-checked** |
+| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`, `ModPileupMonoid`, `GenomicIndex`, `ParallelBgzf`, `SequenceTransforms`, `CodecAndMetrics`) across **44 / 44** tools | **80 / 80 theorems kernel-checked** |
 | **Tier 2b: Implementation verification & differential testing** | Live comparison against `seqkit`/`bedtools`/`bcftools`/`samtools`/`bgzip` ([Differential Characterization Report](differential-characterization.md)); formal Rust-to-spec equivalence (Aeneas/Kani) | Differential suite passed; Rust extraction/bounded model checking is a **future milestone** |
 | **Tier 3: Scientific / clinical validation** | Fitness for a specific wet-lab assay, reference build, or medical decision on real samples | **`not-provided`** (belongs to the laboratory or study) |
 
 ### What this pilot proves vs. does not prove
 
-- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, pairwise intersection symmetry/idempotence/set semantics, merged coverage measure bounds, gap-free non-overlapping window tiling, 1-based closed GFF to 0-based half-open BED bijection, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, commutative-monoid chunk invariance across summary/histogram/counter accumulators, staged topological DAG deadlock freedom & total termination, wave-decomposed stage-cut streaming readiness & acyclicity, intraoperative CpG pileup commutative-monoid batch invariance, SAMv1/CSIv1 virtual-offset order isomorphism, `reg2bins` & 16 KiB linear-index window coverage soundness, multi-batch BAM concatenation associativity, ordered block-parallel BGZF determinism & compress/decompress round-trip, IUPAC DNA reverse-complement involution, filter idempotency/concatenation, and bijective contig-rename invertibility).
+- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, pairwise intersection symmetry/idempotence/set semantics, merged coverage measure bounds, gap-free non-overlapping window tiling, 1-based closed GFF to 0-based half-open BED bijection, additive interval-map aggregation, exact `bed-nuc` base conservation, reverse-strand UCSC chain liftover involution & `minMatch` monotonicity, bounded reservoir subset cardinality, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, commutative-monoid chunk invariance across summary/histogram/counter/pair-count accumulators, staged topological DAG deadlock freedom & total termination, wave-decomposed stage-cut streaming readiness & acyclicity, intraoperative CpG pileup commutative-monoid batch invariance, SAMv1/CSIv1 virtual-offset order isomorphism, `reg2bins` & 16 KiB linear-index window coverage soundness, multi-batch BAM concatenation associativity, ordered block-parallel BGZF determinism & compress/decompress round-trip, IUPAC DNA reverse-complement involution, filter idempotency/concatenation, bijective contig-rename invertibility, Mott trimming window bounds, exclusive format-magic classification, FASTQ pair-check equivalence, length-preserving idempotent redaction masking, VCF F1 bounds, allele-concordance symmetry & LOH partition, lossless VCF↔BCF stream round-trip, and MLP affine output dimension & ReLU non-negativity).
 - **Not yet proved formally:** Byte-level FASTA/FASTQ/BED/VCF/BAM binary parsing, UTF-8/ASCII framing, `u64` checked arithmetic overflow paths, OS/WASM thread scheduling, `flate2` DEFLATE internals, and Rust-to-Lean code equivalence. Those boundaries remain covered by Tier 1/2b Rust tests, differential tests, and `#![forbid(unsafe_code)]`.
 
 ## Verified Modules and Theorems
 
 Toolchain: `leanprover/lean4:v4.36.0` (Lake `5.0.0`, zero external dependencies).
-All 62 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion or classical decidability is elaborated; `wavePlan_no_cross_wave_cycle`, `bgzfBlocks_roundtrip`, and `complementBase_involutive` use zero axioms) with zero `sorryAx` and zero custom axioms.
+All 80 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion or classical decidability is elaborated; `wavePlan_no_cross_wave_cycle`, `bgzfBlocks_roundtrip`, and `complementBase_involutive` use zero axioms) with zero `sorryAx` and zero custom axioms.
 
 ### 1. `Moonwater.IntervalAlgebra` — Half-Open Genomic Interval Algebra
 
 - **Source:** `formal/lean/Moonwater/IntervalAlgebra.lean`
-- **Corresponding contracts:** [`moonwater.bed-merge`](../specs/tools/bed-merge-v1.md), [`moonwater.bed-complement`](../specs/tools/bed-complement-v1.md), [`moonwater.bed-slop`](../specs/tools/bed-slop-v1.md), [`moonwater.bed-intersect`](../specs/tools/bed-intersect-v1.md), [`moonwater.vcf-bed-intersect`](../specs/tools/vcf-bed-intersect-v1.md), [`moonwater.bed-stats`](../specs/tools/bed-stats-v1.md), [`moonwater.bed-windows`](../specs/tools/bed-windows-v1.md), [`moonwater.gff-to-bed`](../specs/tools/gff-to-bed-v1.md)
-- **Model:** Half-open 0-based `Interval` (`start < end_`), `SortedStart`, `Canonical`, sweep-line `mergeSorted` & `complementSorted`, clamped `slopInterval`, pairwise `intervalIntersect`, merged coverage `totalLen`, fixed-width `tileWindows`, and 1-based closed `GffInterval` bijection `gffToBed`/`bedToGff`.
+- **Corresponding contracts:** [`moonwater.bed-merge`](../specs/tools/bed-merge-v1.md), [`moonwater.bed-complement`](../specs/tools/bed-complement-v1.md), [`moonwater.bed-slop`](../specs/tools/bed-slop-v1.md), [`moonwater.bed-intersect`](../specs/tools/bed-intersect-v1.md), [`moonwater.vcf-bed-intersect`](../specs/tools/vcf-bed-intersect-v1.md), [`moonwater.bed-stats`](../specs/tools/bed-stats-v1.md), [`moonwater.bed-windows`](../specs/tools/bed-windows-v1.md), [`moonwater.gff-to-bed`](../specs/tools/gff-to-bed-v1.md), [`moonwater.bed-map`](../specs/tools/bed-map-v1.md), [`moonwater.bed-nuc`](../specs/tools/bed-nuc-v1.md), [`moonwater.bed-liftover`](../specs/tools/bed-liftover-v1.md), [`moonwater.bed-sample`](../specs/tools/bed-sample-v1.md)
+- **Model:** Half-open 0-based `Interval` (`start < end_`), `SortedStart`, `Canonical`, sweep-line `mergeSorted` & `complementSorted`, clamped `slopInterval`, pairwise `intervalIntersect`, merged coverage `totalLen`, fixed-width `tileWindows`, 1-based closed `GffInterval` bijection `gffToBed`/`bedToGff`, additive `sumList`, `NucClass` base counts, reverse-strand `revCoordInterval`, `minMatchPasses`, and bounded `List.take`.
 
 | Theorem | Mathematical statement | Axioms |
 | --- | --- | --- |
@@ -55,6 +55,11 @@ All 62 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `mem_tileWindows` | Fixed-width tiling (`step = w > 0`) covers `[0, L)` with zero gaps: `memList x (tileWindows L w hw) ↔ x < L`. | `propext`, `Classical.choice`, `Quot.sound` |
 | `tileWindows_nonOverlapping` | Fixed-width tiling (`step = w > 0`) emits pairwise non-overlapping windows. | `propext`, `Quot.sound` |
 | `gff_bed_bijection` | 1-based closed GFF3/GTF `[s, e]` to 0-based half-open BED `[s - 1, e)` is an exact length-preserving bijection. | `propext`, `Quot.sound` |
+| `bedMap_sum_append` | Additive interval-map score aggregation distributes over split overlap lists: `sumList (xs ++ ys) = sumList xs + sumList ys`. | `propext` |
+| `bedNuc_base_conservation` | Base classification partitions interval length exactly (`A + C + G + T + N + other = len` and `GC ≤ len`). | `propext`, `Classical.choice`, `Quot.sound` |
+| `liftover_revCoord_involutive` | Reverse-strand UCSC chain coordinate inversion `[s, e) ↦ [qSize - e, qSize - s)` is an exact length-preserving involution. | `propext`, `Quot.sound` |
+| `liftover_minMatch_mono` | Monotonicity of `minMatch`: increasing matched bases never turns a passing liftover alignment into an unmapped interval. | `propext`, `Quot.sound` |
+| `bedSample_take_subset_and_bound` | Bounded subsampling preserves source membership and exact output cardinality `min k xs.length`. | `propext` |
 
 ### 2. `Moonwater.VcfNormalize` — Tan, Abecasis & Kang (2015) Algorithm 1
 
@@ -72,8 +77,8 @@ All 62 headline theorems depend strictly on Lean 4's standard foundational axiom
 ### 3. `Moonwater.ParallelMonoid` — Deterministic Parallel Reduction (ADR-0006)
 
 - **Source:** `formal/lean/Moonwater/ParallelMonoid.lean`
-- **Corresponding contracts & decision:** [`moonwater.seq-stats`](../specs/tools/seq-stats-v1.md), `moonwater.seq-qual`, `moonwater.seq-kmer`, `moonwater.vcf-stats`, `moonwater.bam-stats`, `moonwater.bam-depth`, `moonwater.gff-stats`, [ADR-0006](decisions/0006-deterministic-parallelism-boundary.md)
-- **Model:** `SeqStatsAcc`, polymorphic `CommMonoid α` chunk reduction (`reduceChunkedGen`), keyed `Nat` frequency maps (`natMapMonoid`), fixed-width counter vectors (`countVecMonoid`), and `GffStatsAcc` (`gffStatsMonoid`).
+- **Corresponding contracts & decision:** [`moonwater.seq-stats`](../specs/tools/seq-stats-v1.md), `moonwater.seq-qual`, `moonwater.seq-kmer`, `moonwater.vcf-stats`, `moonwater.bam-stats`, `moonwater.bam-depth`, `moonwater.gff-stats`, `moonwater.bam-allele-counts`, `moonwater.bam-umi-stats`, `moonwater.bam-chimeric`, `moonwater.bam-mod-pileup`, [ADR-0006](decisions/0006-deterministic-parallelism-boundary.md)
+- **Model:** `SeqStatsAcc`, polymorphic `CommMonoid α` chunk reduction (`reduceChunkedGen`), keyed `Nat` frequency maps (`natMapMonoid`), fixed-width counter vectors (`countVecMonoid`), `GffStatsAcc` (`gffStatsMonoid`), and keyed `PairCounts` maps (`pairCountMapMonoid`).
 
 | Theorem | Mathematical statement | Axioms |
 | --- | --- | --- |
@@ -87,6 +92,7 @@ All 62 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `natMap_chunked_eq_serial` | Keyed `Nat` frequency tables (`seq-qual`, `seq-kmer`, `bam-depth`) are invariant under arbitrary chunk partitioning. | `propext`, `Quot.sound` |
 | `countVec_chunked_eq_serial` | Fixed-width counter vectors (`vcf-stats`, `bam-stats`) are invariant under arbitrary chunk partitioning. | `propext`, `Quot.sound` |
 | `gffStats_chunked_eq_serial` | `GffStatsAcc` (`gff-stats`) is invariant under arbitrary chunk partitioning. | `propext`, `Quot.sound` |
+| `pairCountMap_chunked_eq_serial` | Keyed `PairCounts` maps (`bam-allele-counts`, `bam-umi-stats`, `bam-chimeric`, `bam-mod-pileup`) are invariant under arbitrary chunk partitioning. | `propext`, `Quot.sound` |
 
 ### 4. `Moonwater.RecipeDag` — Multi-Port Acyclic DAG Deadlock Freedom & Wave-Decomposed Streaming (ADR-0011, ADR-0016)
 
@@ -151,11 +157,11 @@ All 62 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `bgzfBlocks_roundtrip` | Under any invertible per-block codec (`dec (enc b) = b`), decoding the encoded block list recovers `blocks.flatten` losslessly. | *(none)* |
 | `decompress_compress_roundtrip` | End-to-end BGZF/gzip compress-then-decompress recovers the exact original byte stream for any positive block size. | `propext`, `Quot.sound` |
 
-### 8. `Moonwater.SequenceTransforms` — Sequence, Filter, and Contig-Rename Algebraic Invariants
+### 8. `Moonwater.SequenceTransforms` — Sequence, Filter, Contig-Rename, Trimming, Detection & Redaction Invariants
 
 - **Source:** `formal/lean/Moonwater/SequenceTransforms.lean`
-- **Corresponding contracts:** `moonwater.seq-revcomp`, `moonwater.seq-filter`, `moonwater.vcf-filter`, `moonwater.chrom-rename`
-- **Model:** Full 16-symbol IUPAC DNA alphabet (`IupacBase`), Watson-Crick `complementBase`, `revcomp`, pure record `List.filter`, and record-level contig rename maps (`List.map`).
+- **Corresponding contracts:** `moonwater.seq-revcomp`, `moonwater.seq-filter`, `moonwater.vcf-filter`, `moonwater.chrom-rename`, `moonwater.seq-trim`, `moonwater.seq-detect`, `moonwater.fastq-pair-check`, `moonwater.redact`
+- **Model:** Full 16-symbol IUPAC DNA alphabet (`IupacBase`), Watson-Crick `complementBase`, `revcomp`, pure record `List.filter`, record-level contig rename maps (`List.map`), Mott quality-trimming window search (`mottBestEnd`), exclusive magic-byte classification (`classifyFirstByte`), FASTQ mate ID parity (`pairIdsMatch`), and constant-mask redaction (`maskSlice`).
 
 | Theorem | Mathematical statement | Axioms |
 | --- | --- | --- |
@@ -166,6 +172,27 @@ All 62 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `filter_idempotent` | `(xs.filter p).filter p = xs.filter p`. | `propext` |
 | `rename_preserves_length` | `(xs.map f).length = xs.length`. | `propext` |
 | `rename_bijective_roundtrip` | Under any bijective contig rename (`∀ x, g (f x) = x`), `(xs.map f).map g = xs`. | `propext` |
+| `seqTrim_mott_bounds` | Mott trimming selects a valid prefix bound `mottBestEnd deltas ≤ deltas.length` and preserves optimal score dominance. | `propext`, `Quot.sound` |
+| `seqDetect_classify_exclusive` | First-byte format sniffing assigns every byte to a unique, mutually exclusive format family (FASTA, FASTQ, gzip/BGZF, VCF/GFF comment, or text). | `propext`, `Classical.choice`, `Quot.sound` |
+| `fastqPairCheck_iff_eq` | Paired-end FASTQ ID concordance returns `true` iff R1 and R2 have equal lengths and identical IDs at every index. | `propext` |
+| `redact_mask_length_and_idempotent` | Redaction masking preserves exact sequence length and is strictly idempotent (`maskSlice m (maskSlice m xs) = maskSlice m xs`). | `propext` |
+
+### 9. `Moonwater.CodecAndMetrics` — Concordance Metrics, VCF↔BCF Codec & MLP Inference Invariants
+
+- **Source:** `formal/lean/Moonwater/CodecAndMetrics.lean`
+- **Corresponding contracts:** `moonwater.vcf-concordance`, `moonwater.allele-concordance`, `moonwater.vcf-to-bcf`, `moonwater.bcf-to-vcf`, `moonwater.mlp-infer`
+- **Model:** Variant call confusion counts (`ConfusionCounts`), diploid genotype states (`Genotype`), symmetric concordance & LOH partition (`isConcordant`, `isLohCandidate`), abstract invertible record codecs (`List.map`), and exact integer affine + ReLU layers (`affineLayer`, `reluLayer`).
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `vcfConcordance_f1_bounds` | Exact integer F1 cross-multiplication invariant: `2 * TP ≤ 2 * TP + FP + FN`, with equality iff `FP = 0 ∧ FN = 0`. | `propext`, `Quot.sound` |
+| `alleleConcordance_loh_partition` | Every diploid pair `(g1, g2)` is classified into concordant, LOH-candidate, or discordant states with zero overlap between concordant and LOH states. | `propext` |
+| `alleleConcordance_symm` | Diploid genotype concordance is symmetric: `isConcordant g1 g2 = isConcordant g2 g1`. | `propext` |
+| `vcf_bcf_stream_roundtrip` | Under any invertible per-record VCF↔BCF codec, encoding then decoding a VCF stream recovers every record identically. | `propext` |
+| `bcf_vcf_stream_roundtrip` | Under any invertible per-record BCF↔VCF codec, decoding then re-encoding a BCF stream recovers every record identically. | `propext` |
+| `mlp_relu_nonneg` | `0 ≤ reluInt x` for every integer activation `x`. | `propext`, `Quot.sound` |
+| `mlp_affine_length` | Affine layer output length equals `min weights.length bias.length`. | `propext` |
+| `mlp_reluLayer_nonneg` | Every activation emitted by `reluLayer weights bias x` is non-negative (`0 ≤ y`). | `propext`, `Quot.sound` |
 
 ## Reproducing Locally
 
@@ -179,7 +206,7 @@ The script checks that:
 
 1. No proof file contains `sorry`, `admit`, `partial`, or custom `axiom` declarations.
 2. `lake build` compiles all modules in `formal/lean/` with zero errors and zero warnings.
-3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 62 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
+3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 80 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
 
 ## Future Milestones
 
