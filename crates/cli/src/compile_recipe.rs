@@ -5583,8 +5583,8 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_codegen_supports_all_44_registered_tools() {
-        assert_eq!(TOOLS.len(), 44);
+    fn in_memory_codegen_supports_all_46_registered_tools() {
+        assert_eq!(TOOLS.len(), 46);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

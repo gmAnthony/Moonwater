@@ -8332,8 +8332,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_44_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 44);
+    fn all_46_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 46);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();
