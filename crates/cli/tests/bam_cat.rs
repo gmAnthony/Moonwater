@@ -80,7 +80,7 @@ fn run_bam_cat_repeatable_input_port_matches_golden_and_verifies_receipt() {
     let run = moonwater_bin()
         .args([
             "run",
-            "moonwater.bam-cat@0.1.0",
+            "moonwater.bam-cat@1.0.0",
             "--config",
             "{}",
             "--input-port",

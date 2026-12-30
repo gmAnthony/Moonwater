@@ -27,8 +27,8 @@ export type StandardTraceabilityRow = {
 
 export const VERIFICATION_COUNTS = {
   totalTools: 46,
-  releasedTools: 42,
-  experimentalTools: 4,
+  releasedTools: 44,
+  experimentalTools: 2,
   streamingTools: 36,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,

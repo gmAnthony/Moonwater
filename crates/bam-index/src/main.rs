@@ -1,4 +1,4 @@
-//! Standalone CLI for `moonwater.bam-index@0.1.0`.
+//! Standalone CLI for `moonwater.bam-index@1.0.0`.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +15,7 @@ use moonwater_bam_index::{
 };
 
 const USAGE: &str = "\
-moonwater-bam-index 0.1.0 — single-pass streaming SAMv1 .bai / CSIv1 .csi BAM indexer
+moonwater-bam-index 1.0.0 — single-pass streaming SAMv1 .bai / CSIv1 .csi BAM indexer
 
 Usage:
   moonwater-bam-index [OPTIONS] [INPUT.bam]

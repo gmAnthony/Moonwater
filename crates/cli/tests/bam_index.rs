@@ -56,7 +56,7 @@ fn run_bam_index_bai_csi_and_dorado_match_goldens_and_verify_receipts() {
     let run_bai = moonwater_bin()
         .args([
             "run",
-            "moonwater.bam-index@0.1.0",
+            "moonwater.bam-index@1.0.0",
             "--config",
             "{}",
             "--input",

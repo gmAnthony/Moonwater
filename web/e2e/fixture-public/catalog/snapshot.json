@@ -194,7 +194,7 @@
     {
       "ref": {
         "id": "moonwater.bam-cat",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BAM zero-recompression concatenator",
       "summary": "Zero-recompression streaming SAMv1 BGZF BAM concatenator for multi-batch ONT Dorado unaligned BAMs and sharded aligned BAMs in O(header + 64 KiB) RAM.",
@@ -239,7 +239,7 @@
           "semanticContractRef": "semantic.alignments.bam-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.bam-cat.0.1.0",
+      "documentationRef": "doc.moonwater.bam-cat.1.0.0",
       "configSchemaRef": "schema.moonwater.bam-cat.v1",
       "resolvedDefaults": {
         "compressionLevel": 6,
@@ -249,8 +249,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-cat/0.1.0/lib.rs",
-          "sha256": "6f46550b11a4049123869bc39a650f61943388bc4c0047fe7bf21c76a057ddb1",
+          "path": "assets/moonwater.bam-cat/1.0.0/lib.rs",
+          "sha256": "50bba43f1ea96bb57dbe3f6a1aefc640070f8f0095805d4311cb3c1b18ce27de",
           "bytes": 63533,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -551,7 +551,7 @@
     {
       "ref": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BAM index builder (.bai / .csi)",
       "summary": "Single-pass streaming SAMv1 §5.2 .bai and CSIv1 .csi virtual-offset indexer for coordinate-sorted and unaligned BGZF BAM streams with strict sort-order verification and SAMv1 §4.2.2 CG:B,I long-CIGAR support.",
@@ -592,7 +592,7 @@
           "semanticContractRef": "semantic.alignments.bam-index-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.bam-index.0.1.0",
+      "documentationRef": "doc.moonwater.bam-index.1.0.0",
       "configSchemaRef": "schema.moonwater.bam-index.v1",
       "resolvedDefaults": {
         "compressionLevel": 6,
@@ -603,8 +603,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-index/0.1.0/lib.rs",
-          "sha256": "c49379f3d2ece25c9151ceead31c8e5ecb72707d684389c86835199d45a81da6",
+          "path": "assets/moonwater.bam-index/1.0.0/lib.rs",
+          "sha256": "07007e2202cbaddbbf0e7fd0c54a30c67b55944b527e72dc134d7f08bd46c6d9",
           "bytes": 82011,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -4140,19 +4140,19 @@
       "id": "art-bam-cat-wasm",
       "subject": {
         "id": "moonwater.bam-cat",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-stream-v2",
       "asset": {
-        "path": "assets/moonwater.bam-cat/0.1.0/moonwater_bam_cat_wasm.wasm",
-        "sha256": "edc990c79d22e0ee3960ffc923ceb1819edacabea66aa651e70473b62e6d4a4b",
+        "path": "assets/moonwater.bam-cat/1.0.0/moonwater_bam_cat_wasm.wasm",
+        "sha256": "4d4f34182983bacf592cc933931e7102518047bc2b1cf6773a5023ea83c361b9",
         "bytes": 196570,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-cat-wasm.0.1.0",
+      "buildManifestRef": "manifest.bam-cat-wasm.1.0.0",
       "demoAdapterId": "moonwater-stream-v2"
     },
     {
@@ -4216,19 +4216,19 @@
       "id": "art-bam-index-wasm",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.bam-index/0.1.0/moonwater_bam_index_wasm.wasm",
-        "sha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
+        "path": "assets/moonwater.bam-index/1.0.0/moonwater_bam_index_wasm.wasm",
+        "sha256": "074fa2c2dd53f30bbbbd0bdf1ab4623c9f423199302520e4c8665b6115f906bc",
         "bytes": 206341,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-index-wasm.0.1.0",
+      "buildManifestRef": "manifest.bam-index-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -5409,13 +5409,13 @@
       "id": "ex-bam-cat-dorado-two-batches",
       "subject": {
         "id": "moonwater.bam-cat",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Concatenate two unaligned ONT Dorado batch BAMs (strict @RG policy)",
       "inputs": {
         "alignments": [
           {
-            "path": "assets/moonwater.bam-cat/0.1.0/dorado_batch1.bam",
+            "path": "assets/moonwater.bam-cat/1.0.0/dorado_batch1.bam",
             "sha256": "abda65a56fa6f7feb21174df02f371fffd8de9fe229313248ef09ec7f631ce77",
             "bytes": 248,
             "mediaType": "application/octet-stream",
@@ -5423,7 +5423,7 @@
             "licenseRef": "license.fixture-text"
           },
           {
-            "path": "assets/moonwater.bam-cat/0.1.0/dorado_batch2.bam",
+            "path": "assets/moonwater.bam-cat/1.0.0/dorado_batch2.bam",
             "sha256": "021cedf2e92ae7bd470b697bf40739e3aac95ff803fd4a3d4c182cf6f5e1435c",
             "bytes": 254,
             "mediaType": "application/octet-stream",
@@ -5440,7 +5440,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-cat/0.1.0/dorado_expected.bam",
+        "path": "assets/moonwater.bam-cat/1.0.0/dorado_expected.bam",
         "sha256": "69b52c0e44fcd51fb5106e7baff5b6c4a7036ab9298f23d1d6f2abfb232425cd",
         "bytes": 361,
         "mediaType": "application/octet-stream",
@@ -5952,11 +5952,11 @@
       "id": "ex-bam-index-sample-bai",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Build SAMv1 .bai index for coordinate-sorted sample BAM",
       "input": {
-        "path": "assets/moonwater.bam-index/0.1.0/sample.bam",
+        "path": "assets/moonwater.bam-index/1.0.0/sample.bam",
         "sha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
         "bytes": 578,
         "mediaType": "application/octet-stream",
@@ -5972,7 +5972,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-index/0.1.0/sample.bam.bai",
+        "path": "assets/moonwater.bam-index/1.0.0/sample.bam.bai",
         "sha256": "60ad4cae7b0fa432f4f862d421cdc92efdd19c21a09d0153359407978f2d61ef",
         "bytes": 184,
         "mediaType": "application/octet-stream",
@@ -5986,11 +5986,11 @@
       "id": "ex-bam-index-sample-csi",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Build CSIv1 .csi index for coordinate-sorted sample BAM",
       "input": {
-        "path": "assets/moonwater.bam-index/0.1.0/sample-csi.bam",
+        "path": "assets/moonwater.bam-index/1.0.0/sample-csi.bam",
         "sha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
         "bytes": 578,
         "mediaType": "application/octet-stream",
@@ -6006,7 +6006,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-index/0.1.0/sample.bam.csi",
+        "path": "assets/moonwater.bam-index/1.0.0/sample.bam.csi",
         "sha256": "90dd4bc2d6df0d388b0156687341e9a976664d819aa75635bd6ca3749d8232f8",
         "bytes": 130,
         "mediaType": "application/octet-stream",
@@ -6020,11 +6020,11 @@
       "id": "ex-bam-index-dorado-unaligned-bai",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Build 0-reference .bai index for unaligned ONT Dorado BAM",
       "input": {
-        "path": "assets/moonwater.bam-index/0.1.0/dorado_unaligned.bam",
+        "path": "assets/moonwater.bam-index/1.0.0/dorado_unaligned.bam",
         "sha256": "69b52c0e44fcd51fb5106e7baff5b6c4a7036ab9298f23d1d6f2abfb232425cd",
         "bytes": 361,
         "mediaType": "application/octet-stream",
@@ -6040,7 +6040,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-index/0.1.0/dorado_unaligned.bam.bai",
+        "path": "assets/moonwater.bam-index/1.0.0/dorado_unaligned.bam.bai",
         "sha256": "d17e8332c846a85dac7607e8fd0cb88349c4f6be08c0f00f7c2a71a4ea67b25d",
         "bytes": 16,
         "mediaType": "application/octet-stream",
@@ -12144,9 +12144,9 @@
       "id": "ev-bam-cat-dorado-two-batches",
       "subject": {
         "id": "moonwater.bam-cat",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "edc990c79d22e0ee3960ffc923ceb1819edacabea66aa651e70473b62e6d4a4b",
+      "artifactSha256": "4d4f34182983bacf592cc933931e7102518047bc2b1cf6773a5023ea83c361b9",
       "configSha256": "8ac348be78c322f72ad64ba46ec7cf3dc62664a5f6e20ca2872d6efe748d7038",
       "fixtureSha256": "93ced9aabf5957806675debd03f8a30b47e07b017c378bf30250842701e8c8a0",
       "expectedSha256": "69b52c0e44fcd51fb5106e7baff5b6c4a7036ab9298f23d1d6f2abfb232425cd",
@@ -12165,7 +12165,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-cat/0.1.0/evidence-dorado-two-batches.json",
+        "path": "assets/moonwater.bam-cat/1.0.0/evidence-dorado-two-batches.json",
         "sha256": "96527aa61ffad99cbafd727cf6eb76f5d236b74c62a8ac8c7ab6a6d8473cffb8",
         "bytes": 219,
         "mediaType": "application/json",
@@ -12441,9 +12441,9 @@
       "id": "ev-bam-index-sample-bai",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
+      "artifactSha256": "074fa2c2dd53f30bbbbd0bdf1ab4623c9f423199302520e4c8665b6115f906bc",
       "configSha256": "c61fd049dd4964fe88c22b3e6577c69206870d32bc263e3408b5b1f8d69c9dbe",
       "fixtureSha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
       "expectedSha256": "60ad4cae7b0fa432f4f862d421cdc92efdd19c21a09d0153359407978f2d61ef",
@@ -12462,7 +12462,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-index/0.1.0/evidence-sample-bai.json",
+        "path": "assets/moonwater.bam-index/1.0.0/evidence-sample-bai.json",
         "sha256": "4cb88f7596816f18c8dc39c59ed01f1d3f1cf02ca305d0324391e3912ee89c53",
         "bytes": 188,
         "mediaType": "application/json",
@@ -12474,9 +12474,9 @@
       "id": "ev-bam-index-sample-csi",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
+      "artifactSha256": "074fa2c2dd53f30bbbbd0bdf1ab4623c9f423199302520e4c8665b6115f906bc",
       "configSha256": "145895d75890bfec40f1abac6714313083c3f9971e4a2c54ddb7b6b331c43d3c",
       "fixtureSha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
       "expectedSha256": "90dd4bc2d6df0d388b0156687341e9a976664d819aa75635bd6ca3749d8232f8",
@@ -12495,7 +12495,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-index/0.1.0/evidence-sample-csi.json",
+        "path": "assets/moonwater.bam-index/1.0.0/evidence-sample-csi.json",
         "sha256": "006bde4a1d7a33f1dcc4d5e1adca8281828101e49aa1f9e7d856a0aa3cd6f734",
         "bytes": 163,
         "mediaType": "application/json",
@@ -12507,9 +12507,9 @@
       "id": "ev-bam-index-dorado-unaligned-bai",
       "subject": {
         "id": "moonwater.bam-index",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "b2322e94fbb7069d7458fa6a3a0c313cac6c4fd61695c97da3562a2b29d227f1",
+      "artifactSha256": "074fa2c2dd53f30bbbbd0bdf1ab4623c9f423199302520e4c8665b6115f906bc",
       "configSha256": "c61fd049dd4964fe88c22b3e6577c69206870d32bc263e3408b5b1f8d69c9dbe",
       "fixtureSha256": "69b52c0e44fcd51fb5106e7baff5b6c4a7036ab9298f23d1d6f2abfb232425cd",
       "expectedSha256": "d17e8332c846a85dac7607e8fd0cb88349c4f6be08c0f00f7c2a71a4ea67b25d",
@@ -12528,7 +12528,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-index/0.1.0/evidence-dorado-unaligned-bai.json",
+        "path": "assets/moonwater.bam-index/1.0.0/evidence-dorado-unaligned-bai.json",
         "sha256": "abb04d656095381288fb04d12ec678ba0a933deceaac86c3101f26448a8bfb38",
         "bytes": 168,
         "mediaType": "application/json",

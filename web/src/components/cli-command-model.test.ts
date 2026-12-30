@@ -67,7 +67,7 @@ describe('buildToolCliCommand', () => {
   it('preserves exact order for repeatable variadic port arrays (e.g. moonwater.bam-cat)', () => {
     const cmd = buildToolCliCommand({
       toolId: 'moonwater.bam-cat',
-      version: '0.1.0',
+      version: '1.0.0',
       config: { headerPolicy: 'strict' },
       inputPorts: {
         alignments: ['batch_02.bam', 'batch_01.bam', 'batch 03.bam'],
@@ -75,7 +75,7 @@ describe('buildToolCliCommand', () => {
       outputFilename: 'merged.bam',
     });
     expect(cmd).toBe(
-      `moonwater run moonwater.bam-cat@0.1.0 --config '{"headerPolicy":"strict"}' --input-port alignments=batch_02.bam --input-port alignments=batch_01.bam --input-port 'alignments=batch 03.bam' --output merged.bam --receipt receipt.json`,
+      `moonwater run moonwater.bam-cat@1.0.0 --config '{"headerPolicy":"strict"}' --input-port alignments=batch_02.bam --input-port alignments=batch_01.bam --input-port 'alignments=batch 03.bam' --output merged.bam --receipt receipt.json`,
     );
   });
 });

@@ -1,4 +1,4 @@
-//! Standalone CLI binary for `moonwater-bam-cat` (`moonwater.bam-cat` v0.1.0).
+//! Standalone CLI binary for `moonwater-bam-cat` (`moonwater.bam-cat` v1.0.0).
 //!
 //! Concatenates one or more BGZF-compressed SAMv1 §4.2 BAM files in exact input
 //! order using zero-recompression BGZF block splicing and writes a valid BGZF

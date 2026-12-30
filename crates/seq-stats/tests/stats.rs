@@ -454,3 +454,26 @@ fn parallel_max_records_and_malformed_input_match_single_thread() {
         assert_eq!(act_seq_wins.to_string(), exp_seq_wins.to_string());
     }
 }
+
+/// Goal 4 / #146 regression guard: exercises >= 10 MiB linear-memory allocation and
+/// processing under both native and `wasm32-wasip1` (`scripts/wasi-runner.mjs`).
+#[test]
+fn streams_over_10mib_fastq_without_memory_grow_regression() {
+    let record = b"@read_10mib_regression\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    let record_count = 50_000usize; // 50,000 * 227 B = 11,350,000 B (~10.82 MiB > 10 MiB)
+    let mut payload = Vec::with_capacity(record.len() * record_count);
+    for _ in 0..record_count {
+        payload.extend_from_slice(record);
+    }
+    assert!(payload.len() > 10 * 1024 * 1024);
+
+    let cfg = Config {
+        format: Format::Fastq,
+    };
+    let stats = compute_stats(&payload[..], &cfg, &Limits::new(1024 * 1024, 100_000)).unwrap();
+    assert_eq!(stats.record_count, record_count as u64);
+    assert_eq!(stats.total_bases, (record_count * 100) as u64);
+    assert_eq!(stats.called_bases, (record_count * 100) as u64);
+    assert_eq!(stats.gc_bases, (record_count * 50) as u64);
+    assert_eq!(stats.n50, Some(100));
+}

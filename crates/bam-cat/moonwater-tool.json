@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-cat",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM zero-recompression concatenator",
     "summary": "Zero-recompression streaming SAMv1 BGZF BAM concatenator for multi-batch ONT Dorado unaligned BAMs and sharded aligned BAMs in O(header + 64 KiB) RAM.",
     "domain": "alignments",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -48,7 +48,7 @@
         "semanticContractRef": "semantic.alignments.bam-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-cat.0.1.0",
+    "documentationRef": "doc.moonwater.bam-cat.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-cat.v1",
     "resolvedDefaults": {
       "compressionLevel": 6,
@@ -58,8 +58,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-cat.0.1.0",
-    "title": "BAM zero-recompression concatenator 0.1.0",
+    "id": "doc.moonwater.bam-cat.1.0.0",
+    "title": "BAM zero-recompression concatenator 1.0.0",
     "whenToUse": "Use it to concatenate multiple ordered BGZF-compressed SAMv1 BAM files—such as dozens to thousands of ONT Dorado/MinKNOW unaligned batch BAMs or non-overlapping sharded aligned BAMs—into a single valid BGZF BAM directly in browser WASM (OPFS / disk sink) or native CLI without installing samtools.",
     "whenNotToUse": "Do not use it to merge independently coordinate-sorted BAMs whose genomic ranges overlap (concatenation preserves input order and does not re-sort). Do not feed plain non-BGZF gzip, plain-text SAM, CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2).",
     "assumptions": [
@@ -71,12 +71,12 @@
     ],
     "limitations": [
       "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0026.",
-      "Experimental `0.1.0` maturity during ONT Dorado corpus burn-in; `scientificValidation` is `not-provided`."
+      "Frozen 1.0.0 contract (ADR-0035); `scientificValidation` is `not-provided`."
     ],
     "references": [
       {
         "label": "specs/tools/bam-cat-v1.md",
-        "note": "Approved contract for moonwater.bam-cat 0.1.0 (ADR-0026)."
+        "note": "Frozen 1.0.0 contract for moonwater.bam-cat (ADR-0026, graduated under ADR-0035)."
       },
       {
         "label": "specs/types/moonwater-stream-v2.md",
@@ -85,6 +85,10 @@
       {
         "label": "docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md",
         "note": "ADR-0026 recording variadic streaming input ports, bam-cat, and bam-index."
+      },
+      {
+        "label": "docs/decisions/0035-v1-8-0-bam-cat-and-bam-index-1-0-0-graduation.md",
+        "note": "ADR-0035 recording Gate 6 1.0.0 graduation sign-off and >=100 MiB benchmark evidence."
       }
     ],
     "complexity": {
@@ -187,7 +191,7 @@
     "interface": "moonwater-stream-v2",
     "demoAdapterId": "moonwater-stream-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-cat-wasm.0.1.0",
+    "manifestId": "manifest.bam-cat-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-cat-wasm for wasm32-unknown-unknown (moonwater-stream-v2 variadic streaming, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0026). {{rustc}}."
   },
   "examples": [
