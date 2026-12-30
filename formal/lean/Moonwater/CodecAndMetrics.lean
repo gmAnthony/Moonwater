@@ -277,5 +277,78 @@ theorem vcfPhaseStats_blockSpan_nonneg_and_mono (minPos maxPos p : Nat) (h : min
     maxPos - minPos ≤ max maxPos p - min minPos p := by
   omega
 
+/-- Coverage-weighted `(n_mod, n_valid)` pair addition (`moonwater.mod-pileup-to-features`, ADR-0037 §4 #3). -/
+def addModCounts (a b : Nat × Nat) : Nat × Nat :=
+  (a.1 + b.1, a.2 + b.2)
+
+/-- Associativity of exact integer `(n_mod, n_valid)` summation across `mod-pileup-merge` batches
+    (`moonwater.mod-pileup-to-features`, ADR-0037 §4 #3). -/
+theorem modPileupToFeatures_weighted_assoc (a b c : Nat × Nat) :
+    addModCounts (addModCounts a b) c = addModCounts a (addModCounts b c) := by
+  rcases a with ⟨a1, a2⟩
+  rcases b with ⟨b1, b2⟩
+  rcases c with ⟨c1, c2⟩
+  simp only [addModCounts, Nat.add_assoc]
+
+/-- Monotonicity of probe observation mask under tightening `minValidCoverage`
+    (`moonwater.mod-pileup-to-features`, ADR-0037 §2.1). -/
+theorem modPileupToFeatures_observed_mono (cov m1 m2 : Nat) (h : m1 ≤ m2) :
+    m2 ≤ cov → m1 ≤ cov := by
+  omega
+
+/-- Exact integer clamping bound for cfDNA fragment midpoints (`moonwater.bam-bin-counts`, ADR-0037 §4 #4):
+    clamping any integer coordinate `rawMid` to `[0, contigLen - 1]` stays strictly inside `[0, contigLen)`. -/
+theorem bamBinCounts_midpoint_in_bounds (rawMid : Int) (contigLen : Nat) (h : 0 < contigLen) :
+    let clamped : Int := min (max rawMid 0) ((contigLen - 1 : Nat) : Int)
+    0 ≤ clamped ∧ clamped < (contigLen : Int) := by
+  dsimp
+  omega
+
+/-- Disjoint short/long cfDNA fragment-length bound (`moonwater.bam-bin-counts`, ADR-0037 §2.2):
+    when `shortHi < longLo`, `shortCount + longCount ≤ totalCount`. -/
+theorem bamBinCounts_short_long_disjoint_bound
+    (shortLo shortHi longLo longHi : Nat) (hDisj : shortHi < longLo) (lens : List Nat) :
+    (lens.filter (fun l => decide (shortLo ≤ l ∧ l ≤ shortHi))).length +
+      (lens.filter (fun l => decide (longLo ≤ l ∧ l ≤ longHi))).length ≤
+        lens.length := by
+  induction lens with
+  | nil => simp
+  | cons l rest ih =>
+    by_cases hs : shortLo ≤ l ∧ l ≤ shortHi
+    · have hl : ¬ (longLo ≤ l ∧ l ≤ longHi) := by omega
+      simp only [List.filter_cons, decide_eq_true hs, decide_eq_false hl,
+        Bool.false_eq_true, ite_true, ite_false, List.length_cons]
+      omega
+    · by_cases hl : longLo ≤ l ∧ l ≤ longHi
+      · simp only [List.filter_cons, decide_eq_false hs, decide_eq_true hl,
+          Bool.false_eq_true, ite_true, ite_false, List.length_cons]
+        omega
+      · simp only [List.filter_cons, decide_eq_false hs, decide_eq_false hl,
+          Bool.false_eq_true, ite_false, List.length_cons]
+        omega
+
+/-- Masked integer linear dot product over `(weight, value, observed)` triples
+    (`moonwater.linear-infer`, ADR-0037 §2.3). -/
+def maskedDot (terms : List (Int × Int × Bool)) : Int :=
+  match terms with
+  | [] => 0
+  | (w, x, obs) :: rest => (if obs then w * x else 0) + maskedDot rest
+
+/-- Zero-contribution theorem for unobserved features (`moonwater.linear-infer`, ADR-0037 §2.3):
+    when every entry has `observed = false`, `maskedDot = 0` regardless of weights or placeholder values. -/
+theorem linearInfer_masked_dot_zero_unobserved (pairs : List (Int × Int)) :
+    maskedDot (pairs.map (fun p => (p.1, p.2, false))) = 0 := by
+  induction pairs with
+  | nil => rfl
+  | cons p rest ih =>
+    simp [maskedDot, ih]
+
+/-- Abstention gate monotonicity (`moonwater.linear-infer`, ADR-0037 §4 #2):
+    raising `minObservedFeatures` (`m1 ≤ m2`) never turns an abstaining sample into a non-abstaining call. -/
+theorem linearInfer_abstention_mono (obs m1 m2 : Nat) (h : m1 ≤ m2) :
+    obs < m1 → obs < m2 := by
+  omega
+
 end Moonwater.CodecAndMetrics
+
 

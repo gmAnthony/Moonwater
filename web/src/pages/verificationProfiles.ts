@@ -26,14 +26,14 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 52,
+  totalTools: 55,
   releasedTools: 44,
-  experimentalTools: 8,
-  streamingTools: 42,
+  experimentalTools: 11,
+  streamingTools: 45,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 31,
-  leanTheorems: 94,
+  leanTheorems: 100,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -610,6 +610,29 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: false,
     },
     oracle: 'Independent Python phase-block oracle (validation/vcf-phase-stats/verify_reference.py) + moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.mod-pileup-to-features': {
+    standards: ['UCSC BED4+/BED5', 'Exact u64/u128 coverage-weighted beta projection (ADR-0037)'],
+    oracle: 'Independent Python exact-Fraction oracle (validation/mod-pileup-to-features/verify_reference.py) + Null-Control Gauntlet + moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-bin-counts': {
+    standards: ['GA4GH SAMv1 §4.2 (BAM)', 'UCSC BED3+ (ADR-0037)'],
+    differential: {
+      reference: 'bedtools intersect v2.31.1 + Python BAM fragment oracle',
+      summary: 'Exact fixed-window read counts, proper-pair fragment midpoint binning, and cfDNA short/long fragment summaries verified vs bedtools v2.31.1',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python BAM bin & cfDNA oracle (validation/bam-bin-counts/verify_reference.py) + Null-Control Gauntlet + moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.linear-infer': {
+    standards: ['Safetensors v1 + FIPS 180-4 SHA-256', 'Masked linear/logistic/softmax & Lawson–Hanson NNLS (ADR-0037)'],
+    oracle: 'Independent Python reference oracle (validation/linear-infer/verify_reference.py) + BYOW exporter roundtrip + Null-Control Gauntlet + Constant-Sensitivity Ledger + moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

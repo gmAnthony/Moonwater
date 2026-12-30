@@ -4303,6 +4303,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.fastq-",
     "moonwater.gff-",
     "moonwater.gzip-",
+    "moonwater.linear-",
     "moonwater.mlp-",
     "moonwater.mod-",
     "moonwater.redact",
@@ -4334,7 +4335,7 @@ def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
     if tid == "moonwater.chrom-rename":
         unit = "records" if "VCF" in rec["label"] else "intervals"
         return f"{rec['inputBytes'] / 1e6:.2f} MB + aliases ({rec['inputRecords']:,} {unit})"
-    if tid == "moonwater.mlp-infer":
+    if tid in ("moonwater.mlp-infer", "moonwater.linear-infer"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB safetensors + TSV ({rec['inputRecords']:,} samples, {rec['inputBases']:,} feature values)"
     if tid.startswith("moonwater.gff-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} features, {rec['inputBases']:,} bp span)"

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact weighted-beta integer summation and missing-site mask against independent Python oracle and bedtools intersect. Component conformance only."}

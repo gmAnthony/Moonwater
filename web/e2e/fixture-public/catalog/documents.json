@@ -10,6 +10,10 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.bam-bin-counts",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-cat",
       "defaultVersion": "1.0.0"
     },
@@ -130,12 +134,20 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.linear-infer",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.mlp-infer",
       "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.mod-pileup-merge",
       "defaultVersion": "1.0.0"
+    },
+    {
+      "id": "moonwater.mod-pileup-to-features",
+      "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.redact",
@@ -350,6 +362,65 @@
         "hostGuidance": "Drain `sites` (VCF 4.x biallelic loci) to EOF first, then stream BGZF-compressed `alignments` in 256 KiB reads; memory scales O(num_sites) with fixed JSON summary output."
       },
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM per-site allele counter (`moonwater-bam-allele-counts`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-vcfio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `sites` (plain-text VCF 4.x).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools mpileup 1.19.2` (`-A -B -d 0 -x`).\n- **Explicit guardrails (`nonSnpPolicy`, `chromMismatchPolicy`)**: fails closed on non-biallelic-SNP records and UCSC/Ensembl contig mismatches by default."
+    },
+    {
+      "id": "doc.moonwater.bam-bin-counts.0.1.0",
+      "title": "BAM fixed-window bin & cfDNA fragment counts 0.1.0",
+      "whenToUse": "Use it to bin shallow-WGS or cfDNA BAM alignments into uniform @SQ-derived genomic windows or pre-annotated GC/mappability BED3+ windows with exact short/long fragment-length counts and ratios in a single streaming pass.",
+      "whenNotToUse": "Do not feed plain-text SAM, CRAM, or compressed windows BED directly (rejected fail-closed with exit code 2). Pass an empty 0-byte windows file to auto-tile contigs directly from the BAM @SQ header.",
+      "assumptions": [
+        "Under proper_first_in_pair (ADR-0037 §4 #4), each passing proper first-in-pair fragment is assigned to the bin containing pos + abs(tlen)/2 (tlen > 0) or (pos + ref_len) - abs(tlen)/2 (tlen < 0), clamped to [0, contig_len - 1].",
+        "Default excludeFlags=1796 (0x0704) excludes unmapped (0x4), secondary (0x100), QC-fail (0x200), and PCR/optical duplicate (0x400) alignments.",
+        "Short/long fragment ratios use exact u128 6-decimal round-half-to-even formatting (0.000000 when long_count == 0)."
+      ],
+      "limitations": [
+        "Optional read-only format adapter reusing moonwater-bamio (ADR-0004 flate2) and zero-dependency moonwater-bedio (0 new external crates, #![forbid(unsafe_code)], 0 WASM host imports) under ADR-0037.",
+        "Component conformance is verified against an independent Python oracle and live samtools view cross-checks; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-bin-counts-v1.md",
+          "note": "Approved contract for moonwater.bam-bin-counts 0.1.0 (ADR-0037)."
+        },
+        {
+          "label": "docs/decisions/0037-goal-6-edge-oncology-workbench-and-additive-byow.md",
+          "note": "ADR-0037 recording accepted Goal 6 contracts."
+        },
+        {
+          "label": "validation/bam-bin-counts/verify_reference.py",
+          "note": "Independent pure-Python cfDNA binning oracle and live samtools parity verifier."
+        }
+      ],
+      "complexity": {
+        "summary": "Assigns passing alignment/fragment midpoints to @SQ uniform bins in O(1) or explicit BED3+ windows in O(log W) during a single streaming BAM pass",
+        "time": "O(B_bam + W log W + R log W)",
+        "space": "O(W)",
+        "variables": [
+          "B_bam = decompressed BAM bytes",
+          "W = genomic bin/window count",
+          "R = passing alignment/fragment count"
+        ],
+        "note": "Reuses one BamRecordBuf across the BAM stream; auto-tiled @SQ bins use O(1) integer division indexing."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "windows",
+            "role": "materialize-index"
+          },
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "heavy",
+        "hostGuidance": "Drain windows (BED3+ or empty 0 bytes) to EOF first, then stream alignments (BAM) in 256 KiB chunks."
+      },
+      "markdown": "Single-pass streaming fixed-window BAM binner & cfDNA fragmentomics QC (`moonwater-bam-bin-counts`, ADR-0037).\n\n- **Exact integer midpoints**: assigns proper paired-end fragments via `pos + abs(tlen)/2` or `(pos + ref_len) - abs(tlen)/2`.\n- **Flexible tiling**: pass empty `windows` for uniform `@SQ` tiling or BED5 for `gc` / `mappability` passthrough."
     },
     {
       "id": "doc.moonwater.bam-cat.1.0.0",
@@ -2105,6 +2176,68 @@
       "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
     },
     {
+      "id": "doc.moonwater.linear-infer.0.1.0",
+      "title": "Frozen-model masked linear & NNLS inference 0.1.0",
+      "whenToUse": "Use it to evaluate user-supplied frozen masked linear/logistic/softmax models or non-negative least squares (NNLS) cell-type/tissue deconvolution matrices exported in HuggingFace safetensors format over sparse methylation feature tables (moonwater.mod-pileup-to-features) or wide TSV matrices with deterministic abstention gates.",
+      "whenNotToUse": "Do not use it as a general ML framework or for clinical diagnosis without independent laboratory validation; Project Moonwater ships zero clinical model weights.",
+      "assumptions": [
+        "Input port model is a valid HuggingFace safetensors binary with F32 or F64 little-endian tensors; NaN/Inf weights and shape mismatches fail closed with exit code 2.",
+        "Output JSON always embeds modelSha256 (FIPS 180-4 SHA-256 of raw model bytes) and scientificValidation: not-provided.",
+        "In linear mode, unobserved entries (observed == 0 or NA/.) are skipped and observed dot products are optionally renormalized by D / |O|.",
+        "In nnls mode, Lawson-Hanson active-set optimization uses deterministic lowest-index pivot tie-breaking.",
+        "Triggered abstention gates exit with code 0 and emit abstain: true, predictedClass: null, and abstainReasons[] while preserving raw scores (ADR-0037 §4 #2)."
+      ],
+      "limitations": [
+        "Tier B additive frozen-model primitive only; zero clinical weights shipped (scientificValidation: not-provided).",
+        "Shipped core has 0 external dependencies (pure Rust std only), #![forbid(unsafe_code)], and 0 WASM host imports."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/linear-infer-v1.md",
+          "note": "Approved contract for moonwater.linear-infer 0.1.0 (ADR-0037)."
+        },
+        {
+          "label": "docs/decisions/0037-goal-6-edge-oncology-workbench-and-additive-byow.md",
+          "note": "ADR-0037 recording accepted Goal 6 additive BYOW contracts."
+        },
+        {
+          "label": "validation/linear-infer/verify_reference.py",
+          "note": "Independent pure-Python oracle verifying masked linear, NNLS deconvolution, abstention gates, and safetensors SHA-256."
+        }
+      ],
+      "complexity": {
+        "summary": "Validates safetensors weights once on model EOF, then evaluates masked linear scoring or Lawson-Hanson NNLS over observed features",
+        "time": "O(B_m + S * (D * C + K^3))",
+        "space": "O(D * C + K^2)",
+        "variables": [
+          "B_m = model safetensors bytes",
+          "S = evaluated sample count",
+          "D = feature dimension",
+          "C, K = output class or NNLS signature count"
+        ],
+        "note": "Frees raw safetensors bytes on end_port(\"model\") before streaming features."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "model",
+            "role": "materialize-index"
+          },
+          {
+            "port": "features",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "moderate",
+        "hostGuidance": "Drain model (.safetensors) to EOF first, then stream features (TSV) in 256 KiB chunks."
+      },
+      "markdown": "Additive zero-dependency frozen-model masked linear/logistic/softmax and Lawson-Hanson NNLS runner (`moonwater-linear-infer`, ADR-0037).\n\n- **Missing-feature masking & renormalization**: natively consumes `moonwater.mod-pileup-to-features` (`observed` `0`/`1`) and `NA` wide TSV tables.\n- **Auditable abstention gates**: exits `0` with `abstain: true`, `predictedClass: null`, and explicit `abstainReasons[]` while preserving raw scores.\n- **Zero clinical weights shipped**: synthetic toy fixtures only (`scientificValidation: \"not-provided\"`)."
+    },
+    {
       "id": "doc.moonwater.mlp-infer.1.0.0",
       "title": "Frozen-model MLP inference 1.0.0",
       "whenToUse": "Use it to run deterministic, offline, zero-dependency forward inference on user-supplied frozen MLP / dense classifiers exported in HuggingFace safetensors format (F32 or F64) over headered TSV feature tables or BED4+ genomic probe vectors (such as moonwater.bed-map / moonwater.bed-sample output), or copy crates/mlp-infer/src/lib.rs directly into your Rust crate.",
@@ -2229,6 +2362,64 @@
         "hostGuidance": "Streams `left` (cumulative prior pileup) then `right` (new sequencing batch pileup) into an exact O(S) site accumulator and emits canonical merged BED3+ rows at finish."
       },
       "markdown": "Zero-dependency deterministic commutative monoid accumulator for `moonwater.bam-mod-pileup` BED3+ tables (`moonwater-mod-pileup-merge`, ADR-0018 Phase 1).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.mod-pileup-merge --out <DIR>`.\n- **Exact intraoperative accumulation**: `merge(bam-mod-pileup(batch_1), bam-mod-pileup(batch_2))` produces exact site counts and 6-decimal round-half-to-even `modFraction` identical to running `bam-mod-pileup` once on the combined BAM.\n- **Multi-input streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"left\",\"right\"]` with fail-closed count consistency and UCSC/Ensembl contig-mismatch guardrails."
+    },
+    {
+      "id": "doc.moonwater.mod-pileup-to-features.0.1.0",
+      "title": "Methylation pileup to feature vector 0.1.0",
+      "whenToUse": "Use it to project bedMethyl pileup rows from moonwater.bam-mod-pileup or moonwater.mod-pileup-merge onto an ordered BED4+ probe/CpG manifest with exact weighted-beta aggregation and explicit missing-site masks ready for moonwater.linear-infer or moonwater.mlp-infer.",
+      "whenNotToUse": "Do not feed compressed .gz inputs directly (decompress first) and do not treat software projection conformance as clinical or assay validation.",
+      "assumptions": [
+        "Port manifest is plain-text BED4+ where column 4 (feature_id) is unique and non-empty; duplicates and missing column 4 fail closed with exit code 2.",
+        "Port pileup is plain-text 8-column Moonwater bedMethyl (chrom, start, end, mod_fraction, n_valid, n_mod, n_unmod, strand).",
+        "Weighted beta sums exact u64 n_mod and n_valid across all overlapping pileup rows per probe before exact u128 6-decimal round-half-to-even division, guaranteeing batch-merge associativity and row-order invariance."
+      ],
+      "limitations": [
+        "Shipped core depends only on zero-dependency moonwater-bedio (0 external crates, #![forbid(unsafe_code)], 0 WASM host imports).",
+        "Component conformance is verified against an independent Python oracle; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/mod-pileup-to-features-v1.md",
+          "note": "Approved contract for moonwater.mod-pileup-to-features 0.1.0 (ADR-0037)."
+        },
+        {
+          "label": "docs/decisions/0037-goal-6-edge-oncology-workbench-and-additive-byow.md",
+          "note": "ADR-0037 recording accepted Goal 6 contracts."
+        },
+        {
+          "label": "validation/mod-pileup-to-features/verify_reference.py",
+          "note": "Independent pure-Python reference oracle verifying projection, associativity, and edge cases."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes BED4+ probe intervals by contig and streams bedMethyl rows in one pass to accumulate exact integer coverage and modification counts per probe",
+        "time": "O(M log M + P log M)",
+        "space": "O(M)",
+        "variables": [
+          "M = probe count in manifest",
+          "P = bedMethyl row count in pileup"
+        ],
+        "note": "Streams pileup line-by-line after indexing manifest probes."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "manifest",
+            "role": "materialize-index"
+          },
+          {
+            "port": "pileup",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "light",
+        "hostGuidance": "Drain manifest (BED4+) to EOF first, then stream pileup (bedMethyl) in 256 KiB chunks."
+      },
+      "markdown": "Deterministic bedMethyl-to-probe feature projector (`moonwater-mod-pileup-to-features`, ADR-0037).\n\n- **Associative weighted beta**: sums exact `u64` `n_mod` and `n_valid` across overlapping sites before exact `u128` 6-decimal rounding.\n- **Explicit missing-site mask**: emits `observed` (`0`/`1`) alongside `NA` or constant imputation for `moonwater.linear-infer` and `moonwater.mlp-infer`."
     },
     {
       "id": "doc.moonwater.redact.1.0.0",
@@ -3437,6 +3628,83 @@
       ]
     },
     {
+      "id": "schema.moonwater.bam-bin-counts.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "binSizeBp",
+          "kind": "integer",
+          "minimum": 1000,
+          "maximum": 1000000000,
+          "default": 100000
+        },
+        {
+          "name": "minMapq",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 20
+        },
+        {
+          "name": "excludeFlags",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 1796
+        },
+        {
+          "name": "pairedEndMode",
+          "kind": "enum",
+          "values": [
+            "proper_first_in_pair",
+            "all_reads"
+          ],
+          "default": "proper_first_in_pair"
+        },
+        {
+          "name": "shortFragmentRange",
+          "kind": "unsupported",
+          "construct": "2-element integer array [min, max]",
+          "note": "Inclusive short cfDNA fragment length range in bp.",
+          "default": [
+            90,
+            150
+          ]
+        },
+        {
+          "name": "longFragmentRange",
+          "kind": "unsupported",
+          "construct": "2-element integer array [min, max]",
+          "note": "Inclusive long cfDNA fragment length range in bp.",
+          "default": [
+            151,
+            220
+          ]
+        },
+        {
+          "name": "maxFragmentLength",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "default": 1000
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bam-cat.v1",
       "version": "1",
       "fields": [
@@ -4505,6 +4773,127 @@
       "fields": []
     },
     {
+      "id": "schema.moonwater.linear-infer.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "values": [
+            "linear",
+            "nnls"
+          ],
+          "default": "linear"
+        },
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "feature_tsv",
+            "wide_tsv"
+          ],
+          "default": "feature_tsv"
+        },
+        {
+          "name": "weightTensor",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "default": "weight"
+        },
+        {
+          "name": "biasTensor",
+          "kind": "unsupported",
+          "construct": "nullable-string",
+          "note": "Optional bias tensor name in linear mode (null disables bias).",
+          "default": "bias"
+        },
+        {
+          "name": "activation",
+          "kind": "enum",
+          "values": [
+            "softmax",
+            "sigmoid",
+            "identity"
+          ],
+          "default": "softmax"
+        },
+        {
+          "name": "renormalizeMissing",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "temperature",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "1.0"
+        },
+        {
+          "name": "normalizeWeights",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "nnlsMaxIterations",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "default": 1000
+        },
+        {
+          "name": "featureNames",
+          "kind": "unsupported",
+          "construct": "nullable-string-array",
+          "note": "Optional ordered model feature IDs matching inputDim.",
+          "default": null
+        },
+        {
+          "name": "classLabels",
+          "kind": "unsupported",
+          "construct": "nullable-string-array",
+          "note": "Optional output class or NNLS cell-type labels matching outputDim.",
+          "default": null
+        },
+        {
+          "name": "sampleId",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "default": "sample_1"
+        },
+        {
+          "name": "minObservedFeatures",
+          "kind": "unsupported",
+          "construct": "nullable-integer",
+          "note": "Minimum observed features required before abstaining.",
+          "default": null
+        },
+        {
+          "name": "minObservedFraction",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Minimum observed feature fraction required before abstaining.",
+          "default": null
+        },
+        {
+          "name": "minTopProbability",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Minimum top class probability required before abstaining.",
+          "default": null
+        },
+        {
+          "name": "minTopMargin",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Minimum probability margin between top-1 and top-2 classes before abstaining.",
+          "default": null
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.mlp-infer.v1",
       "version": "1",
       "fields": [
@@ -4693,6 +5082,101 @@
             "first_seen"
           ],
           "default": "lexicographic"
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.mod-pileup-to-features.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "minValidCoverage",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 1
+        },
+        {
+          "name": "aggregation",
+          "kind": "enum",
+          "values": [
+            "weighted_beta",
+            "binary_call"
+          ],
+          "default": "weighted_beta"
+        },
+        {
+          "name": "binaryThreshold",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.5"
+        },
+        {
+          "name": "missingPolicy",
+          "kind": "enum",
+          "values": [
+            "mask_and_emit_na",
+            "impute_constant",
+            "reject"
+          ],
+          "default": "mask_and_emit_na"
+        },
+        {
+          "name": "missingValue",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "NA"
+        },
+        {
+          "name": "imputeValue",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.0"
+        },
+        {
+          "name": "outputFormat",
+          "kind": "enum",
+          "values": [
+            "tsv",
+            "mlp_tsv",
+            "json"
+          ],
+          "default": "tsv"
+        },
+        {
+          "name": "sampleId",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "default": "sample_1"
+        },
+        {
+          "name": "minObservedFraction",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Optional minimum observed probe fraction guardrail in [0.0, 1.0] (null disables).",
+          "default": null
+        },
+        {
+          "name": "belowMinObservedPolicy",
+          "kind": "enum",
+          "values": [
+            "warn",
+            "reject"
+          ],
+          "default": "warn"
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -8965,6 +9449,12 @@
       "note": "Cross-checked byte-for-byte against an independent pure-Python Fraction oracle and live samtools mpileup 1.19.2 in validation/bam-allele-counts/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.bam-bin-counts-v1",
+      "version": "1",
+      "name": "bam-bin-counts v1 independent oracle and samtools parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python oracle and live samtools view verification in validation/bam-bin-counts/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.bam-cat-v1",
       "version": "1",
       "name": "bam-cat v1 BGZF block-splicing & Dorado batch suite",
@@ -9145,6 +9635,12 @@
       "note": "Cross-checked byte-for-byte against Python stdlib gzip in validation/gzip-decompress/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.linear-infer-v1",
+      "version": "1",
+      "name": "linear-infer v1 independent oracle parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python oracle in validation/linear-infer/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.mlp-infer-v1",
       "version": "1",
       "name": "mlp-infer v1 independent Python reference suite",
@@ -9155,6 +9651,12 @@
       "version": "1",
       "name": "mod-pileup-merge v1 monoid algebra and parity suite",
       "note": "Verified against independent pure-Python exact rational oracle across monoid laws (identity, commutativity, associativity), minValidCov gating, fail-closed validation, and native/WASM byte parity in validation/mod-pileup-merge/verify_reference.py. Component conformance only."
+    },
+    {
+      "id": "suite.mod-pileup-to-features-v1",
+      "version": "1",
+      "name": "mod-pileup-to-features v1 independent oracle parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python oracle in validation/mod-pileup-to-features/verify_reference.py. Component conformance only."
     },
     {
       "id": "suite.redact-v1",
@@ -9287,6 +9789,10 @@
       "summary": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bam-bin-counts-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-bin-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0037). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-cat-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-cat-wasm for wasm32-unknown-unknown (moonwater-stream-v2 variadic streaming, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0026). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -9407,12 +9913,20 @@
       "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.linear-infer-wasm.0.1.0",
+      "summary": "Release build of moonwater-linear-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero external crates, zero host imports, ADR-0037). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.mlp-infer-wasm.1.0.0",
       "summary": "Release build of moonwater-mlp-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.mod-pileup-merge-wasm.1.0.0",
       "summary": "Release build of moonwater-mod-pileup-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.mod-pileup-to-features-wasm.0.1.0",
+      "summary": "Release build of moonwater-mod-pileup-to-features-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero external crates, zero host imports, ADR-0037). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.redact-wasm.1.0.0",
@@ -9538,7 +10052,7 @@
     },
     {
       "id": "semantic.intervals.plain-text-bed3",
-      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, compressed input rejected)."
     },
     {
       "id": "semantic.alignments.chimeric-fusions-v1",
@@ -9622,15 +10136,15 @@
     },
     {
       "id": "semantic.inference.safetensors-v1",
-      "summary": "Frozen HuggingFace safetensors binary model containing finite F32 or F64 little-endian tensors; truncated headers, out-of-bounds offsets, unsupported dtypes, and NaN/Inf weights are rejected fail-closed."
+      "summary": "HuggingFace safetensors binary containing F32 or F64 little-endian tensors; NaN/Inf weights, truncated headers, and invalid offsets fail closed."
     },
     {
       "id": "semantic.inference.feature-table-v1",
-      "summary": "Plain-text UTF-8 headered TSV feature table (sample_id + numeric feature columns); under Decision 4A, dynamically resolves to semantic.intervals.plain-text-bed3 when config.format is `bed_values`."
+      "summary": "Plain-text tab-separated feature table (feature_tsv from mod-pileup-to-features or headered wide_tsv) with explicit missing-feature masking."
     },
     {
       "id": "semantic.inference.predictions-v1",
-      "summary": "Canonical JSON MLP prediction report (moonwater.mlp-infer.predictions v1) containing modelSha256, inputDim, outputDim, outputActivation, classLabels, sampleCount, and per-sample 6-decimal logits, probabilities, predictedIndex, and predictedLabel."
+      "summary": "Canonical JSON prediction report with embedded modelSha256, abstention gates, and scientificValidation: not-provided."
     },
     {
       "id": "semantic.privacy.plain-text-genomics-record",
@@ -9777,6 +10291,12 @@
       "summary": "Exact canonical JSON annotation summary emitted by moonwater.gff-stats v1.0.0."
     },
     {
+      "id": "moonwater.linear-infer.predictions",
+      "version": "1",
+      "name": "moonwater.linear-infer.predictions",
+      "summary": "Canonical JSON prediction & deconvolution report emitted by moonwater.linear-infer v0.1.0."
+    },
+    {
       "id": "moonwater.mlp-infer.predictions",
       "version": "1",
       "name": "moonwater.mlp-infer.predictions",
@@ -9851,6 +10371,10 @@
     {
       "id": "doc.command.bam-allele-counts-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-allele-counts -- -a sample.bam -s sites.vcf`, `moonwater bam-allele-counts --alignments sample.bam --sites sites.vcf`, or `moonwater run moonwater.bam-allele-counts --config '{}' --input-port alignments=sample.bam --input-port sites=sites.vcf`, or verify via `python3 validation/bam-allele-counts/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bam-bin-counts-v1",
+      "markdown": "Run locally with `moonwater run moonwater.bam-bin-counts --config '{\"binSizeBp\":1000}' --input-port alignments=sample.bam --input-port windows=empty.bed`, or verify via `python3 validation/bam-bin-counts/verify_reference.py`."
     },
     {
       "id": "doc.command.bam-cat-v1",
@@ -9973,12 +10497,20 @@
       "markdown": "Run locally with `cargo run -p moonwater-gzip-decompress -- sample.fa.gz` or `moonwater run moonwater.gzip-decompress --config '{}' --input sample.fa.gz`, or verify via `python3 validation/gzip-decompress/verify_reference.py`."
     },
     {
+      "id": "doc.command.linear-infer-v1",
+      "markdown": "Run locally with `moonwater run moonwater.linear-infer --input-port model=demo.safetensors --input-port features=features.tsv`, or verify via `python3 validation/linear-infer/verify_reference.py`."
+    },
+    {
       "id": "doc.command.mlp-infer-v1",
       "markdown": "Run locally with `cargo run -p moonwater-mlp-infer -- --model demo-mlp.safetensors --features samples.tsv --config '{...}'` or `moonwater run moonwater.mlp-infer --config '{...}' --input-port model=demo-mlp.safetensors --input-port features=samples.tsv`, or verify via `python3 validation/mlp-infer/verify_reference.py`."
     },
     {
       "id": "doc.command.mod-pileup-merge-v1",
       "markdown": "Run locally with `cargo run -p moonwater-mod-pileup-merge -- batch-1.bed batch-2.bed > merged.bed` or `moonwater run moonwater.mod-pileup-merge --input-port left=batch-1.bed --input-port right=batch-2.bed --output merged.bed`, or verify via `python3 validation/mod-pileup-merge/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.mod-pileup-to-features-v1",
+      "markdown": "Run locally with `moonwater run moonwater.mod-pileup-to-features --input-port manifest=manifest.bed --input-port pileup=pileup.bed`, or verify via `python3 validation/mod-pileup-to-features/verify_reference.py`."
     },
     {
       "id": "doc.command.redact-v1",
@@ -11782,6 +12314,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.bam-bin-counts",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bam-cat",
         "version": "1.0.0"
       },
@@ -11992,6 +12531,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.linear-infer",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.mlp-infer",
         "version": "1.0.0"
       },
@@ -12001,6 +12547,13 @@
       "subject": {
         "id": "moonwater.mod-pileup-merge",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.mod-pileup-to-features",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

@@ -76,7 +76,7 @@ test('inspects all ten Lean 4 proof files on /about/validation/formal with GitHu
   const axiomsSource = page.getByLabel('Lean 4 proof source for VerifyAxioms.lean');
   await expect(axiomsSource).toBeVisible();
   await expect(axiomsSource).toContainText('#print axioms');
-  await expect(proofTabs).toContainText('94 / 94 theorems audited');
+  await expect(proofTabs).toContainText('100 / 100 theorems audited');
 });
 
 test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normalize validation tab and expands source', async ({ page }) => {

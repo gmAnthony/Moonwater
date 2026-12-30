@@ -38,13 +38,17 @@ export const SUPPORTED_QC_TOOL_IDS = [
   'moonwater.fastq-pair-check',
   'moonwater.bam-stats',
   'moonwater.bam-depth',
+  'moonwater.bam-bin-counts',
   'moonwater.bam-allele-counts',
   'moonwater.bam-umi-stats',
+  'moonwater.mod-pileup-to-features',
   'moonwater.vcf-stats',
   'moonwater.vcf-concordance',
   'moonwater.allele-concordance',
   'moonwater.bed-stats',
   'moonwater.gff-stats',
+  'moonwater.mlp-infer',
+  'moonwater.linear-infer',
 ] as const;
 
 export type SupportedQcToolId = (typeof SUPPORTED_QC_TOOL_IDS)[number];
@@ -64,6 +68,115 @@ export function tryParseJsonObject(text: string): JsonObject | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Parse either a JSON object or a recognized Goal 6 TSV output (`mod-pileup-to-features`
+ * or `bam-bin-counts`) into a plain object suitable for `extractQcSummary`.
+ */
+export function tryParseStructuredOutput(toolId: string | undefined, text: string): JsonObject | null {
+  const json = tryParseJsonObject(text);
+  if (json) return json;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const lines = trimmed.split(/\r?\n/).filter((line) => line.length > 0);
+  if (lines.length < 2) return null;
+  const header = lines[0].split('\t');
+
+  if (
+    toolId === 'moonwater.mod-pileup-to-features'
+    && header.length >= 5
+    && header[0] === 'feature_id'
+    && header[2] === 'observed'
+  ) {
+    let observedFeatures = 0;
+    let totalValidCoverage = 0;
+    let totalModCount = 0;
+    const features: JsonObject[] = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const cols = lines[i].split('\t');
+      if (cols.length < 5) continue;
+      const observed = cols[2] === '1';
+      const validCov = Number(cols[3]);
+      const modCount = Number(cols[4]);
+      if (observed) observedFeatures += 1;
+      if (Number.isFinite(validCov)) totalValidCoverage += validCov;
+      if (Number.isFinite(modCount)) totalModCount += modCount;
+      features.push({
+        featureId: cols[0],
+        value: cols[1],
+        observed,
+        validCoverage: Number.isFinite(validCov) ? validCov : cols[3],
+        modCount: Number.isFinite(modCount) ? modCount : cols[4],
+      });
+    }
+    const totalFeatures = features.length;
+    return {
+      format: 'tsv',
+      totalFeatures,
+      observedFeatures,
+      missingFeatures: totalFeatures - observedFeatures,
+      observedFraction: totalFeatures > 0 ? (observedFeatures / totalFeatures).toFixed(6) : '0.000000',
+      totalValidCoverage,
+      totalModCount,
+      features,
+    };
+  }
+
+  if (
+    toolId === 'moonwater.bam-bin-counts'
+    && header.length >= 7
+    && header[0] === 'chrom'
+    && header[3] === 'count'
+    && header[4] === 'short_count'
+  ) {
+    let nonEmptyBins = 0;
+    let totalCounts = 0;
+    let totalShortCount = 0;
+    let totalLongCount = 0;
+    const hasGc = header.includes('gc');
+    const hasMappability = header.includes('mappability');
+    const gcIdx = header.indexOf('gc');
+    const mapIdx = header.indexOf('mappability');
+    const bins: JsonObject[] = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const cols = lines[i].split('\t');
+      if (cols.length < 7) continue;
+      const count = Number(cols[3]);
+      const shortCount = Number(cols[4]);
+      const longCount = Number(cols[5]);
+      if (Number.isFinite(count)) {
+        totalCounts += count;
+        if (count > 0) nonEmptyBins += 1;
+      }
+      if (Number.isFinite(shortCount)) totalShortCount += shortCount;
+      if (Number.isFinite(longCount)) totalLongCount += longCount;
+      bins.push({
+        chrom: cols[0],
+        start: cols[1],
+        end: cols[2],
+        count: Number.isFinite(count) ? count : cols[3],
+        shortCount: Number.isFinite(shortCount) ? shortCount : cols[4],
+        longCount: Number.isFinite(longCount) ? longCount : cols[5],
+        shortLongRatio: cols[6],
+        ...(hasGc && gcIdx >= 0 ? { gc: cols[gcIdx] ?? '—' } : {}),
+        ...(hasMappability && mapIdx >= 0 ? { mappability: cols[mapIdx] ?? '—' } : {}),
+      });
+    }
+    return {
+      format: 'tsv',
+      totalBins: bins.length,
+      nonEmptyBins,
+      totalCounts,
+      totalShortCount,
+      totalLongCount,
+      hasGc,
+      hasMappability,
+      bins,
+    };
+  }
+
+  return null;
 }
 
 function fmtValue(value: unknown): string {
@@ -487,6 +600,174 @@ function extractToolQcSection(
         (r) => [fmtValue(r.seqid), fmtValue(r.recordCount), fmtValue(r.totalSpanBases)],
       );
       if (seqids) tables.push(seqids);
+      break;
+    }
+
+    case 'moonwater.mod-pileup-to-features': {
+      title = 'Methylation Feature Projection';
+      const total = typeof data.totalFeatures === 'number' ? data.totalFeatures : undefined;
+      const observed = typeof data.observedFeatures === 'number' ? data.observedFeatures : undefined;
+      if (total !== undefined && observed !== undefined) {
+        verdict = {
+          label: 'observed features',
+          value: `${observed.toLocaleString('en-US')} / ${total.toLocaleString('en-US')}`,
+        };
+      }
+      pushMetric(metrics, data, 'observedFeatures', 'Observed features');
+      pushMetric(metrics, data, 'missingFeatures', 'Missing features');
+      pushMetric(metrics, data, 'observedFraction', 'Observed fraction');
+      pushMetric(metrics, data, 'totalValidCoverage', 'Total valid coverage');
+      pushMetric(metrics, data, 'totalModCount', 'Total modified calls');
+      const featuresTable = cappedTable(
+        'Projected probe features',
+        ['Feature ID', 'Value', 'Observed', 'Valid cov', 'Mod count'],
+        data.features,
+        (r) => [
+          fmtValue(r.featureId),
+          fmtValue(r.value),
+          r.observed ? '1' : '0',
+          fmtValue(r.validCoverage),
+          fmtValue(r.modCount),
+        ],
+      );
+      if (featuresTable) tables.push(featuresTable);
+      break;
+    }
+
+    case 'moonwater.bam-bin-counts': {
+      title = 'BAM Window Counts & cfDNA Fragments';
+      pushMetric(metrics, data, 'totalBins', 'Total bins');
+      pushMetric(metrics, data, 'nonEmptyBins', 'Non-empty bins');
+      pushMetric(metrics, data, 'totalCounts', 'Total count');
+      pushMetric(metrics, data, 'totalShortCount', 'Short fragments');
+      pushMetric(metrics, data, 'totalLongCount', 'Long fragments');
+      const cols = ['Chrom', 'Start', 'End', 'Count', 'Short', 'Long', 'Short/Long'];
+      if (data.hasGc === true) cols.push('GC');
+      if (data.hasMappability === true) cols.push('Mappability');
+      const binsTable = cappedTable(
+        'Per-window counts',
+        cols,
+        data.bins,
+        (r) => {
+          const row = [
+            fmtValue(r.chrom),
+            fmtValue(r.start),
+            fmtValue(r.end),
+            fmtValue(r.count),
+            fmtValue(r.shortCount),
+            fmtValue(r.longCount),
+            fmtValue(r.shortLongRatio),
+          ];
+          if (data.hasGc === true) row.push(fmtValue(r.gc));
+          if (data.hasMappability === true) row.push(fmtValue(r.mappability));
+          return row;
+        },
+      );
+      if (binsTable) tables.push(binsTable);
+      break;
+    }
+
+    case 'moonwater.linear-infer': {
+      title = 'BYOW Linear / NNLS Inference & Abstention Gates';
+      const preds = Array.isArray(data.predictions) ? data.predictions.filter(isPlainObject) : [];
+      const abstained = preds.filter((p) => p.abstain === true);
+      if (preds.length > 0) {
+        if (abstained.length > 0) {
+          const reasonList = Array.from(
+            new Set(
+              abstained.flatMap((p) =>
+                Array.isArray(p.abstainReasons)
+                  ? p.abstainReasons.filter((x): x is string => typeof x === 'string')
+                  : [],
+              ),
+            ),
+          );
+          verdict = {
+            label: 'abstention gate',
+            value: reasonList.length > 0
+              ? `ABSTAIN (${abstained.length}/${preds.length}: ${reasonList.join(', ')})`
+              : `ABSTAIN (${abstained.length}/${preds.length})`,
+          };
+        } else {
+          verdict = {
+            label: 'abstention gate',
+            value: `PASS (${preds.length}/${preds.length} called)`,
+          };
+        }
+      }
+      pushMetric(metrics, data, 'mode', 'Mode');
+      pushMetric(metrics, data, 'activation', 'Activation');
+      pushMetric(metrics, data, 'sampleCount', 'Samples');
+      pushMetric(metrics, data, 'inputDim', 'Input dim');
+      pushMetric(metrics, data, 'outputDim', 'Output dim');
+      if (preds.length === 1) {
+        const p = preds[0];
+        if (typeof p.observedFeatures === 'number' && typeof p.totalFeatures === 'number') {
+          metrics.push({
+            label: 'Observed features',
+            value: `${p.observedFeatures} / ${p.totalFeatures}`,
+          });
+        }
+        pushMetric(metrics, p, 'observedFraction', 'Observed fraction');
+        pushMetric(metrics, p, 'predictedClass', 'Predicted class');
+        pushMetric(metrics, p, 'topProbability', 'Top probability');
+        pushMetric(metrics, p, 'topMargin', 'Top margin');
+      }
+      if (typeof data.modelSha256 === 'string') {
+        metrics.push({ label: 'Model SHA-256', value: `${data.modelSha256.slice(0, 16)}…` });
+      }
+      const isNnls = data.mode === 'nnls';
+      const predCols = isNnls
+        ? ['Sample', 'Observed', 'Abstain', 'Class', 'Top prob', 'Residual L2', 'Reasons']
+        : ['Sample', 'Observed', 'Abstain', 'Class', 'Top prob', 'Margin', 'Reasons'];
+      const predTable = cappedTable(
+        'Sample predictions & abstention status',
+        predCols,
+        data.predictions,
+        (r) => {
+          const obsStr =
+            typeof r.observedFeatures === 'number' && typeof r.totalFeatures === 'number'
+              ? `${r.observedFeatures}/${r.totalFeatures}`
+              : fmtValue(r.observedFeatures);
+          const reasons = Array.isArray(r.abstainReasons) && r.abstainReasons.length > 0
+            ? r.abstainReasons.map(fmtValue).join(', ')
+            : '—';
+          return [
+            fmtValue(r.sampleId),
+            obsStr,
+            r.abstain === true ? 'ABSTAIN' : 'no',
+            fmtValue(r.predictedClass),
+            fmtValue(r.topProbability),
+            isNnls ? fmtValue(r.residualL2) : fmtValue(r.topMargin),
+            reasons,
+          ];
+        },
+      );
+      if (predTable) tables.push(predTable);
+      break;
+    }
+
+    case 'moonwater.mlp-infer': {
+      title = 'BYOW Frozen MLP Inference';
+      pushMetric(metrics, data, 'outputActivation', 'Activation');
+      pushMetric(metrics, data, 'sampleCount', 'Samples');
+      pushMetric(metrics, data, 'inputDim', 'Input dim');
+      pushMetric(metrics, data, 'outputDim', 'Output dim');
+      if (typeof data.modelSha256 === 'string') {
+        metrics.push({ label: 'Model SHA-256', value: `${data.modelSha256.slice(0, 16)}…` });
+      }
+      const mlpTable = cappedTable(
+        'Sample predictions',
+        ['Sample', 'Predicted class', 'Index', 'Probabilities'],
+        data.predictions,
+        (r) => [
+          fmtValue(r.sampleId),
+          fmtValue(r.predictedLabel),
+          fmtValue(r.predictedIndex),
+          Array.isArray(r.probabilities) ? r.probabilities.map(fmtValue).join(', ') : fmtValue(r.probabilities),
+        ],
+      );
+      if (mlpTable) tables.push(mlpTable);
       break;
     }
 

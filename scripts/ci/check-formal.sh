@@ -168,6 +168,12 @@ required_theorems = [
     "Moonwater.CodecAndMetrics.longreadQc_adaptive_partition",
     "Moonwater.CodecAndMetrics.vcfPhaseStats_het_conservation",
     "Moonwater.CodecAndMetrics.vcfPhaseStats_blockSpan_nonneg_and_mono",
+    "Moonwater.CodecAndMetrics.modPileupToFeatures_weighted_assoc",
+    "Moonwater.CodecAndMetrics.modPileupToFeatures_observed_mono",
+    "Moonwater.CodecAndMetrics.bamBinCounts_midpoint_in_bounds",
+    "Moonwater.CodecAndMetrics.bamBinCounts_short_long_disjoint_bound",
+    "Moonwater.CodecAndMetrics.linearInfer_masked_dot_zero_unobserved",
+    "Moonwater.CodecAndMetrics.linearInfer_abstention_mono",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

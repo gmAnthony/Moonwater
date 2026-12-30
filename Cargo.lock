@@ -73,6 +73,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-bin-counts"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bam-bin-counts-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-bin-counts",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-cat"
 version = "1.0.0"
 dependencies = [
@@ -492,6 +508,7 @@ version = "1.7.0"
 dependencies = [
  "moonwater-allele-concordance",
  "moonwater-bam-allele-counts",
+ "moonwater-bam-bin-counts",
  "moonwater-bam-cat",
  "moonwater-bam-chimeric",
  "moonwater-bam-depth",
@@ -525,8 +542,10 @@ dependencies = [
  "moonwater-gff-to-bed",
  "moonwater-gffio",
  "moonwater-gzip-decompress",
+ "moonwater-linear-infer",
  "moonwater-mlp-infer",
  "moonwater-mod-pileup-merge",
+ "moonwater-mod-pileup-to-features",
  "moonwater-redact",
  "moonwater-seq-detect",
  "moonwater-seq-filter",
@@ -629,6 +648,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-linear-infer"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-linear-infer-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-linear-infer",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-mlp-infer"
 version = "1.0.0"
 
@@ -649,6 +680,21 @@ name = "moonwater-mod-pileup-merge-wasm"
 version = "1.0.0"
 dependencies = [
  "moonwater-mod-pileup-merge",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-mod-pileup-to-features"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-mod-pileup-to-features-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-mod-pileup-to-features",
  "moonwater-wasm-abi",
 ]
 

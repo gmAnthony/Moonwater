@@ -1,0 +1,361 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.mod-pileup-to-features",
+      "version": "0.1.0"
+    },
+    "name": "Methylation pileup to feature vector",
+    "summary": "Zero-dependency deterministic projection of 8-column bedMethyl pileup rows onto an ordered BED4+ CpG/probe manifest with exact u64 weighted-beta summation and explicit missing-site masks (ADR-0037).",
+    "domain": "intervals",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "methylation",
+      "bedmethyl",
+      "bed",
+      "features",
+      "epigenetics",
+      "multi-input",
+      "streaming",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "manifest",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      },
+      {
+        "name": "pileup",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "features",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.feature-table-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.mod-pileup-to-features.0.1.0",
+    "configSchemaRef": "schema.moonwater.mod-pileup-to-features.v1",
+    "resolvedDefaults": {
+      "aggregation": "weighted_beta",
+      "belowMinObservedPolicy": "warn",
+      "binaryThreshold": "0.5",
+      "chromMismatchPolicy": "reject",
+      "imputeValue": "0.0",
+      "minObservedFraction": null,
+      "minValidCoverage": 1,
+      "missingPolicy": "mask_and_emit_na",
+      "missingValue": "NA",
+      "outputFormat": "tsv",
+      "sampleId": "sample_1"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.mod-pileup-to-features.0.1.0",
+    "title": "Methylation pileup to feature vector 0.1.0",
+    "whenToUse": "Use it to project bedMethyl pileup rows from moonwater.bam-mod-pileup or moonwater.mod-pileup-merge onto an ordered BED4+ probe/CpG manifest with exact weighted-beta aggregation and explicit missing-site masks ready for moonwater.linear-infer or moonwater.mlp-infer.",
+    "whenNotToUse": "Do not feed compressed .gz inputs directly (decompress first) and do not treat software projection conformance as clinical or assay validation.",
+    "assumptions": [
+      "Port manifest is plain-text BED4+ where column 4 (feature_id) is unique and non-empty; duplicates and missing column 4 fail closed with exit code 2.",
+      "Port pileup is plain-text 8-column Moonwater bedMethyl (chrom, start, end, mod_fraction, n_valid, n_mod, n_unmod, strand).",
+      "Weighted beta sums exact u64 n_mod and n_valid across all overlapping pileup rows per probe before exact u128 6-decimal round-half-to-even division, guaranteeing batch-merge associativity and row-order invariance."
+    ],
+    "limitations": [
+      "Shipped core depends only on zero-dependency moonwater-bedio (0 external crates, #![forbid(unsafe_code)], 0 WASM host imports).",
+      "Component conformance is verified against an independent Python oracle; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/mod-pileup-to-features-v1.md",
+        "note": "Approved contract for moonwater.mod-pileup-to-features 0.1.0 (ADR-0037)."
+      },
+      {
+        "label": "docs/decisions/0037-goal-6-edge-oncology-workbench-and-additive-byow.md",
+        "note": "ADR-0037 recording accepted Goal 6 contracts."
+      },
+      {
+        "label": "validation/mod-pileup-to-features/verify_reference.py",
+        "note": "Independent pure-Python reference oracle verifying projection, associativity, and edge cases."
+      }
+    ],
+    "complexity": {
+      "summary": "Indexes BED4+ probe intervals by contig and streams bedMethyl rows in one pass to accumulate exact integer coverage and modification counts per probe",
+      "time": "O(M log M + P log M)",
+      "space": "O(M)",
+      "variables": [
+        "M = probe count in manifest",
+        "P = bedMethyl row count in pileup"
+      ],
+      "note": "Streams pileup line-by-line after indexing manifest probes."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "manifest",
+          "role": "materialize-index"
+        },
+        {
+          "port": "pileup",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Drain manifest (BED4+) to EOF first, then stream pileup (bedMethyl) in 256 KiB chunks."
+    },
+    "markdown": "Deterministic bedMethyl-to-probe feature projector (`moonwater-mod-pileup-to-features`, ADR-0037).\n\n- **Associative weighted beta**: sums exact `u64` `n_mod` and `n_valid` across overlapping sites before exact `u128` 6-decimal rounding.\n- **Explicit missing-site mask**: emits `observed` (`0`/`1`) alongside `NA` or constant imputation for `moonwater.linear-infer` and `moonwater.mlp-infer`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.mod-pileup-to-features.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minValidCoverage",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 1
+      },
+      {
+        "name": "aggregation",
+        "kind": "enum",
+        "values": [
+          "weighted_beta",
+          "binary_call"
+        ],
+        "default": "weighted_beta"
+      },
+      {
+        "name": "binaryThreshold",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.5"
+      },
+      {
+        "name": "missingPolicy",
+        "kind": "enum",
+        "values": [
+          "mask_and_emit_na",
+          "impute_constant",
+          "reject"
+        ],
+        "default": "mask_and_emit_na"
+      },
+      {
+        "name": "missingValue",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "NA"
+      },
+      {
+        "name": "imputeValue",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.0"
+      },
+      {
+        "name": "outputFormat",
+        "kind": "enum",
+        "values": [
+          "tsv",
+          "mlp_tsv",
+          "json"
+        ],
+        "default": "tsv"
+      },
+      {
+        "name": "sampleId",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "default": "sample_1"
+      },
+      {
+        "name": "minObservedFraction",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Optional minimum observed probe fraction guardrail in [0.0, 1.0] (null disables).",
+        "default": null
+      },
+      {
+        "name": "belowMinObservedPolicy",
+        "kind": "enum",
+        "values": [
+          "warn",
+          "reject"
+        ],
+        "default": "warn"
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, compressed input rejected)."
+    },
+    {
+      "id": "semantic.inference.feature-table-v1",
+      "summary": "Plain-text tab-separated feature table (or JSON feature projection) emitted by moonwater.mod-pileup-to-features and consumed by moonwater.linear-infer / moonwater.mlp-infer."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.mod-pileup-to-features-v1",
+    "markdown": "Run locally with `moonwater run moonwater.mod-pileup-to-features --input-port manifest=manifest.bed --input-port pileup=pileup.bed`, or verify via `python3 validation/mod-pileup-to-features/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.mod-pileup-to-features-v1",
+    "version": "1",
+    "name": "mod-pileup-to-features v1 independent oracle parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python oracle in validation/mod-pileup-to-features/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/mod-pileup-to-features/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-mod-pileup-to-features-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_mod_pileup_to_features_wasm.wasm",
+    "assetName": "moonwater_mod_pileup_to_features_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.mod-pileup-to-features-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-mod-pileup-to-features-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero external crates, zero host imports, ADR-0037). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-mod-pileup-to-features-default",
+      "label": "Weighted-beta probe projection with NA missing-site mask (5 probes, 4 observed)",
+      "inputPaths": {
+        "manifest": "fixtures/manifest.bed",
+        "pileup": "fixtures/pileup.bed"
+      },
+      "assetNames": {
+        "manifest": "manifest-default.bed",
+        "pileup": "pileup-default.bed"
+      },
+      "inputMediaTypes": {
+        "manifest": "text/plain",
+        "pileup": "text/plain"
+      },
+      "config": {
+        "aggregation": "weighted_beta",
+        "belowMinObservedPolicy": "warn",
+        "binaryThreshold": "0.5",
+        "chromMismatchPolicy": "reject",
+        "imputeValue": "0.0",
+        "minObservedFraction": null,
+        "minValidCoverage": 1,
+        "missingPolicy": "mask_and_emit_na",
+        "missingValue": "NA",
+        "outputFormat": "tsv",
+        "sampleId": "sample_1"
+      },
+      "expectedPath": "fixtures/expected-default.tsv",
+      "expectedAssetName": "expected-default.tsv",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mod-pileup-to-features-default",
+        "detailsAssetName": "evidence-default.json",
+        "referenceName": "python-oracle-and-bedtools",
+        "referenceVersion": "bedtools-2.31.1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact weighted-beta integer summation and missing-site mask against independent Python oracle and bedtools intersect. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-mod-pileup-to-features-mlp-tsv",
+      "label": "Binary call with minValidCoverage=3, constant imputation, and mlp_tsv output",
+      "inputPaths": {
+        "manifest": "fixtures/manifest.bed",
+        "pileup": "fixtures/pileup.bed"
+      },
+      "assetNames": {
+        "manifest": "manifest-mlp.bed",
+        "pileup": "pileup-mlp.bed"
+      },
+      "inputMediaTypes": {
+        "manifest": "text/plain",
+        "pileup": "text/plain"
+      },
+      "config": {
+        "aggregation": "binary_call",
+        "belowMinObservedPolicy": "warn",
+        "binaryThreshold": "0.5",
+        "chromMismatchPolicy": "reject",
+        "imputeValue": "0.25",
+        "minObservedFraction": null,
+        "minValidCoverage": 3,
+        "missingPolicy": "impute_constant",
+        "missingValue": "NA",
+        "outputFormat": "mlp_tsv",
+        "sampleId": "sample_demo"
+      },
+      "expectedPath": "fixtures/expected-mlp.tsv",
+      "expectedAssetName": "expected-mlp.tsv",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mod-pileup-to-features-mlp-tsv",
+        "detailsAssetName": "evidence-mlp.json",
+        "referenceName": "python-oracle-and-bedtools",
+        "referenceVersion": "bedtools-2.31.1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified binary_call threshold, minValidCoverage=3 filtering, constant imputation, and mlp_tsv formatting. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

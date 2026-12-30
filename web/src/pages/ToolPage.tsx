@@ -42,7 +42,7 @@ import { ToolFormalProofCard } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
 import { QcSummaryCard } from '../components/QcSummaryCard.tsx';
-import { extractQcSummary, tryParseJsonObject } from '../components/qc-summary-model.ts';
+import { extractQcSummary, tryParseStructuredOutput } from '../components/qc-summary-model.ts';
 import { RegionSlicePanel } from '../components/RegionSlicePanel.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
@@ -1574,7 +1574,7 @@ function ExamplesPanel(props: {
           ) {
             return null;
           }
-          const parsed = tryParseJsonObject(props.view.preview);
+          const parsed = tryParseStructuredOutput(props.tool.ref.id, props.view.preview);
           if (!parsed) return null;
           const qcInputFilenames: Record<string, string> = multiInputs
             ? Object.fromEntries(

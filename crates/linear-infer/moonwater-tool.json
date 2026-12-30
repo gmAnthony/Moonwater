@@ -1,0 +1,430 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.linear-infer",
+      "version": "0.1.0"
+    },
+    "name": "Frozen-model masked linear & NNLS inference",
+    "summary": "Tier B zero-dependency frozen-model masked linear/logistic/softmax classifier and Lawson-Hanson NNLS deconvolution runner (safetensors F32/F64, embedded modelSha256, abstention gates; zero clinical weights shipped; ADR-0037).",
+    "domain": "inference",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "inference",
+      "linear",
+      "logistic",
+      "nnls",
+      "deconvolution",
+      "safetensors",
+      "methylation",
+      "abstention",
+      "multi-input",
+      "streaming",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "model",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.safetensors-v1"
+      },
+      {
+        "name": "features",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.feature-table-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "predictions",
+        "type": {
+          "id": "moonwater.linear-infer.predictions",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.predictions-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.linear-infer.0.1.0",
+    "configSchemaRef": "schema.moonwater.linear-infer.v1",
+    "resolvedDefaults": {
+      "activation": "softmax",
+      "biasTensor": "bias",
+      "classLabels": null,
+      "featureNames": null,
+      "format": "feature_tsv",
+      "minObservedFeatures": null,
+      "minObservedFraction": null,
+      "minTopMargin": null,
+      "minTopProbability": null,
+      "mode": "linear",
+      "nnlsMaxIterations": 1000,
+      "normalizeWeights": true,
+      "renormalizeMissing": true,
+      "sampleId": "sample_1",
+      "temperature": "1.0",
+      "weightTensor": "weight"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.linear-infer.0.1.0",
+    "title": "Frozen-model masked linear & NNLS inference 0.1.0",
+    "whenToUse": "Use it to evaluate user-supplied frozen masked linear/logistic/softmax models or non-negative least squares (NNLS) cell-type/tissue deconvolution matrices exported in HuggingFace safetensors format over sparse methylation feature tables (moonwater.mod-pileup-to-features) or wide TSV matrices with deterministic abstention gates.",
+    "whenNotToUse": "Do not use it as a general ML framework or for clinical diagnosis without independent laboratory validation; Project Moonwater ships zero clinical model weights.",
+    "assumptions": [
+      "Input port model is a valid HuggingFace safetensors binary with F32 or F64 little-endian tensors; NaN/Inf weights and shape mismatches fail closed with exit code 2.",
+      "Output JSON always embeds modelSha256 (FIPS 180-4 SHA-256 of raw model bytes) and scientificValidation: not-provided.",
+      "In linear mode, unobserved entries (observed == 0 or NA/.) are skipped and observed dot products are optionally renormalized by D / |O|.",
+      "In nnls mode, Lawson-Hanson active-set optimization uses deterministic lowest-index pivot tie-breaking.",
+      "Triggered abstention gates exit with code 0 and emit abstain: true, predictedClass: null, and abstainReasons[] while preserving raw scores (ADR-0037 §4 #2)."
+    ],
+    "limitations": [
+      "Tier B additive frozen-model primitive only; zero clinical weights shipped (scientificValidation: not-provided).",
+      "Shipped core has 0 external dependencies (pure Rust std only), #![forbid(unsafe_code)], and 0 WASM host imports."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/linear-infer-v1.md",
+        "note": "Approved contract for moonwater.linear-infer 0.1.0 (ADR-0037)."
+      },
+      {
+        "label": "docs/decisions/0037-goal-6-edge-oncology-workbench-and-additive-byow.md",
+        "note": "ADR-0037 recording accepted Goal 6 additive BYOW contracts."
+      },
+      {
+        "label": "validation/linear-infer/verify_reference.py",
+        "note": "Independent pure-Python oracle verifying masked linear, NNLS deconvolution, abstention gates, and safetensors SHA-256."
+      }
+    ],
+    "complexity": {
+      "summary": "Validates safetensors weights once on model EOF, then evaluates masked linear scoring or Lawson-Hanson NNLS over observed features",
+      "time": "O(B_m + S * (D * C + K^3))",
+      "space": "O(D * C + K^2)",
+      "variables": [
+        "B_m = model safetensors bytes",
+        "S = evaluated sample count",
+        "D = feature dimension",
+        "C, K = output class or NNLS signature count"
+      ],
+      "note": "Frees raw safetensors bytes on end_port(\"model\") before streaming features."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "model",
+          "role": "materialize-index"
+        },
+        {
+          "port": "features",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Drain model (.safetensors) to EOF first, then stream features (TSV) in 256 KiB chunks."
+    },
+    "markdown": "Additive zero-dependency frozen-model masked linear/logistic/softmax and Lawson-Hanson NNLS runner (`moonwater-linear-infer`, ADR-0037).\n\n- **Missing-feature masking & renormalization**: natively consumes `moonwater.mod-pileup-to-features` (`observed` `0`/`1`) and `NA` wide TSV tables.\n- **Auditable abstention gates**: exits `0` with `abstain: true`, `predictedClass: null`, and explicit `abstainReasons[]` while preserving raw scores.\n- **Zero clinical weights shipped**: synthetic toy fixtures only (`scientificValidation: \"not-provided\"`)."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.linear-infer.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "mode",
+        "kind": "enum",
+        "values": [
+          "linear",
+          "nnls"
+        ],
+        "default": "linear"
+      },
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": [
+          "feature_tsv",
+          "wide_tsv"
+        ],
+        "default": "feature_tsv"
+      },
+      {
+        "name": "weightTensor",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "default": "weight"
+      },
+      {
+        "name": "biasTensor",
+        "kind": "unsupported",
+        "construct": "nullable-string",
+        "note": "Optional bias tensor name in linear mode (null disables bias).",
+        "default": "bias"
+      },
+      {
+        "name": "activation",
+        "kind": "enum",
+        "values": [
+          "softmax",
+          "sigmoid",
+          "identity"
+        ],
+        "default": "softmax"
+      },
+      {
+        "name": "renormalizeMissing",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "temperature",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "1.0"
+      },
+      {
+        "name": "normalizeWeights",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "nnlsMaxIterations",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000,
+        "default": 1000
+      },
+      {
+        "name": "featureNames",
+        "kind": "unsupported",
+        "construct": "nullable-string-array",
+        "note": "Optional ordered model feature IDs matching inputDim.",
+        "default": null
+      },
+      {
+        "name": "classLabels",
+        "kind": "unsupported",
+        "construct": "nullable-string-array",
+        "note": "Optional output class or NNLS cell-type labels matching outputDim.",
+        "default": null
+      },
+      {
+        "name": "sampleId",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "default": "sample_1"
+      },
+      {
+        "name": "minObservedFeatures",
+        "kind": "unsupported",
+        "construct": "nullable-integer",
+        "note": "Minimum observed features required before abstaining.",
+        "default": null
+      },
+      {
+        "name": "minObservedFraction",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Minimum observed feature fraction required before abstaining.",
+        "default": null
+      },
+      {
+        "name": "minTopProbability",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Minimum top class probability required before abstaining.",
+        "default": null
+      },
+      {
+        "name": "minTopMargin",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Minimum probability margin between top-1 and top-2 classes before abstaining.",
+        "default": null
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.inference.safetensors-v1",
+      "summary": "HuggingFace safetensors binary containing F32 or F64 little-endian tensors; NaN/Inf weights, truncated headers, and invalid offsets fail closed."
+    },
+    {
+      "id": "semantic.inference.feature-table-v1",
+      "summary": "Plain-text tab-separated feature table (feature_tsv from mod-pileup-to-features or headered wide_tsv) with explicit missing-feature masking."
+    },
+    {
+      "id": "semantic.inference.predictions-v1",
+      "summary": "Canonical JSON prediction report with embedded modelSha256, abstention gates, and scientificValidation: not-provided."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.linear-infer.predictions",
+      "version": "1",
+      "name": "moonwater.linear-infer.predictions",
+      "summary": "Canonical JSON prediction & deconvolution report emitted by moonwater.linear-infer v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.linear-infer-v1",
+    "markdown": "Run locally with `moonwater run moonwater.linear-infer --input-port model=demo.safetensors --input-port features=features.tsv`, or verify via `python3 validation/linear-infer/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.linear-infer-v1",
+    "version": "1",
+    "name": "linear-infer v1 independent oracle parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python oracle in validation/linear-infer/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/linear-infer/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-linear-infer-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_linear_infer_wasm.wasm",
+    "assetName": "moonwater_linear_infer_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.linear-infer-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-linear-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero external crates, zero host imports, ADR-0037). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-linear-infer-masked-softmax",
+      "label": "Masked linear/softmax scoring with 50% observed CpGs and renormalization (synthetic toy weights)",
+      "inputPaths": {
+        "model": "fixtures/demo-linear.safetensors",
+        "features": "fixtures/features-masked.tsv"
+      },
+      "assetNames": {
+        "model": "demo-linear.safetensors",
+        "features": "features-masked.tsv"
+      },
+      "inputMediaTypes": {
+        "model": "application/octet-stream",
+        "features": "text/tab-separated-values"
+      },
+      "config": {
+        "activation": "softmax",
+        "biasTensor": "bias",
+        "classLabels": [
+          "synthetic_pos",
+          "synthetic_neg"
+        ],
+        "featureNames": [
+          "cg0001",
+          "cg0002",
+          "cg0003",
+          "cg0004"
+        ],
+        "format": "feature_tsv",
+        "minObservedFeatures": 2,
+        "minObservedFraction": null,
+        "minTopMargin": null,
+        "minTopProbability": "0.9",
+        "mode": "linear",
+        "nnlsMaxIterations": 1000,
+        "normalizeWeights": true,
+        "renormalizeMissing": true,
+        "sampleId": "sample_1",
+        "temperature": "1.0",
+        "weightTensor": "weight"
+      },
+      "expectedPath": "fixtures/expected-linear.json",
+      "expectedAssetName": "expected-linear.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-linear-infer-masked-softmax",
+        "detailsAssetName": "evidence-linear.json",
+        "referenceName": "python-oracle",
+        "referenceVersion": "python-3.12-stdlib",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified masked linear dot product, 4/2 coverage renormalization, softmax probabilities, and SHA-256 model binding against independent Python oracle. Synthetic toy fixture only."
+      }
+    },
+    {
+      "id": "ex-linear-infer-nnls-deconv",
+      "label": "Lawson-Hanson NNLS cell-type deconvolution on complete and partial NA samples (synthetic toy matrix)",
+      "inputPaths": {
+        "model": "fixtures/demo-nnls.safetensors",
+        "features": "fixtures/features-nnls.tsv"
+      },
+      "assetNames": {
+        "model": "demo-nnls.safetensors",
+        "features": "features-nnls.tsv"
+      },
+      "inputMediaTypes": {
+        "model": "application/octet-stream",
+        "features": "text/tab-separated-values"
+      },
+      "config": {
+        "activation": "softmax",
+        "biasTensor": null,
+        "classLabels": [
+          "cell_A",
+          "cell_B",
+          "cell_C"
+        ],
+        "featureNames": null,
+        "format": "wide_tsv",
+        "minObservedFeatures": null,
+        "minObservedFraction": null,
+        "minTopMargin": null,
+        "minTopProbability": null,
+        "mode": "nnls",
+        "nnlsMaxIterations": 1000,
+        "normalizeWeights": true,
+        "renormalizeMissing": true,
+        "sampleId": "sample_1",
+        "temperature": "1.0",
+        "weightTensor": "signature"
+      },
+      "expectedPath": "fixtures/expected-nnls.json",
+      "expectedAssetName": "expected-nnls.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-linear-infer-nnls-deconv",
+        "detailsAssetName": "evidence-nnls.json",
+        "referenceName": "python-oracle",
+        "referenceVersion": "python-3.12-stdlib",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact Lawson-Hanson NNLS mixture recovery [0.6, 0.4, 0.0] and L2 residual 0.000000 on complete and missing-feature samples. Synthetic toy fixture only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

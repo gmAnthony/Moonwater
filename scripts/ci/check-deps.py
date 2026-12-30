@@ -51,6 +51,8 @@ APPROVED_ADAPTER_CRATES: dict[str, str] = {
     "moonwater-bgzf-compress-wasm": "ADR-0012 Option 1A (WASM moonwater-abi-v1 wrapper for bgzf-compress reusing ADR-0004 flate2)",
     "moonwater-gzip-decompress": "ADR-0004 (RFC 1952 gzip/BGZF optional boundary adapter)",
     "moonwater-gzip-decompress-wasm": "ADR-0004 (WASM moonwater-abi-v1 wrapper for gzip-decompress)",
+    "moonwater-bam-bin-counts": "ADR-0037 (streaming SAMv1 fixed-window BAM & cfDNA fragment binner reusing moonwater-bamio + moonwater-bedio)",
+    "moonwater-bam-bin-counts-wasm": "ADR-0037 (WASM moonwater-abi-v2 + moonwater-stream-v1 wrapper for bam-bin-counts)",
     "moonwater-bam-longread-qc": "ADR-0036 (streaming SAMv1 long-read & adaptive-sampling enrichment QC adapter reusing moonwater-bamio + moonwater-bedio)",
     "moonwater-bam-longread-qc-wasm": "ADR-0036 (WASM moonwater-abi-v2 + moonwater-stream-v1 wrapper for bam-longread-qc)",
     "moonwater-bam-time-slice": "ADR-0036 (streaming SAMv1 st:Z: timestamp window slicer reusing moonwater-bamio / ADR-0004 flate2)",

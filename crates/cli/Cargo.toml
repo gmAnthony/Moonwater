@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 moonwater-allele-concordance = { path = "../allele-concordance" }
 moonwater-bam-allele-counts = { path = "../bam-allele-counts" }
+moonwater-bam-bin-counts = { path = "../bam-bin-counts" }
 moonwater-bam-cat = { path = "../bam-cat" }
 moonwater-bam-chimeric = { path = "../bam-chimeric" }
 moonwater-bam-depth = { path = "../bam-depth" }
@@ -52,8 +53,10 @@ moonwater-gff-stats = { path = "../gff-stats" }
 moonwater-gff-to-bed = { path = "../gff-to-bed" }
 moonwater-gffio = { path = "../gffio" }
 moonwater-gzip-decompress = { path = "../gzip-decompress" }
+moonwater-linear-infer = { path = "../linear-infer" }
 moonwater-mlp-infer = { path = "../mlp-infer" }
 moonwater-mod-pileup-merge = { path = "../mod-pileup-merge" }
+moonwater-mod-pileup-to-features = { path = "../mod-pileup-to-features" }
 moonwater-redact = { path = "../redact" }
 moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }
