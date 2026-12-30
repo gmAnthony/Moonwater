@@ -1,0 +1,179 @@
+{
+  "schema": "moonwater.benchmark.bam-cat-index-large.v1",
+  "machine": {
+    "recorded_at": "2026-12-30T04:43:26Z",
+    "git_rev": "d2e7b67b6002",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz",
+    "logical_cpus": 4,
+    "os": "Linux 6.18.65 (x86_64)",
+    "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "python": "3.12.16",
+    "moonwater": "moonwater 1.7.0",
+    "samtools": "samtools 1.19.2"
+  },
+  "config": {
+    "warmups": 1,
+    "repeats": 5
+  },
+  "workload": {
+    "num_shards": 4,
+    "reads_per_shard": 820000,
+    "total_reads": 3280000,
+    "total_bytes": 110330151,
+    "total_mib": 105.22,
+    "concat_bytes": 110329299,
+    "concat_mib": 105.22
+  },
+  "parity": {
+    "bam_cat_records_sha256": "e426c16ed291e81470762f63d3617e8f2ebd368c1a027460836a51b628a42e71",
+    "bai_sha256": "3bf2a67db0706c1bfbf1e8b3a5c1b43fb072a32122c9988640d3eb5c7d171473",
+    "samtools_bai_sha256": "3f6a4e75d218d6279811b7620d3ee69cc1f6dc21a4172df6ee80a1bc28b4a336",
+    "bai_bytes": 590480,
+    "samtools_bai_bytes": 158032,
+    "bai_regions_verified": [
+      "chr1:1-1000000",
+      "chr1:8000000-9000000",
+      "chr2:16000000-17000000",
+      "chr3:24000000-26000000",
+      "chr4:1-50000000"
+    ],
+    "csi_regions_verified": [
+      "chr1:1000000-5000000",
+      "chr2:1000000-5000000",
+      "chr3:1000000-5000000",
+      "chr4:1000000-5000000"
+    ],
+    "recipe_records_sha256": "e426c16ed291e81470762f63d3617e8f2ebd368c1a027460836a51b628a42e71",
+    "recipe_bai_sha256": "3bf2a67db0706c1bfbf1e8b3a5c1b43fb072a32122c9988640d3eb5c7d171473"
+  },
+  "results": {
+    "bam_cat": {
+      "moonwater_bam_cat_default": {
+        "runs": 5,
+        "wall_median_ms": 111.43,
+        "wall_iqr_ms": 11.58,
+        "wall_min_ms": 99.13,
+        "wall_max_ms": 112.89,
+        "throughput_mib_s": 944.26,
+        "cpu_median_ms": 94.77,
+        "rss_median_mib": 4.66
+      },
+      "moonwater_bam_cat_verify_blocks": {
+        "runs": 5,
+        "wall_median_ms": 1461.38,
+        "wall_iqr_ms": 50.01,
+        "wall_min_ms": 1445.27,
+        "wall_max_ms": 1531.74,
+        "throughput_mib_s": 72.0,
+        "cpu_median_ms": 1439.29,
+        "rss_median_mib": 4.73
+      },
+      "samtools_cat": {
+        "runs": 5,
+        "wall_median_ms": 119.87,
+        "wall_iqr_ms": 4.97,
+        "wall_min_ms": 117.35,
+        "wall_max_ms": 125.21,
+        "throughput_mib_s": 877.8,
+        "cpu_median_ms": 84.87,
+        "rss_median_mib": 2.2
+      }
+    },
+    "bam_index_bai": {
+      "moonwater_bam_index_bai_1T": {
+        "runs": 5,
+        "wall_median_ms": 1691.35,
+        "wall_iqr_ms": 15.88,
+        "wall_min_ms": 1677.27,
+        "wall_max_ms": 1696.64,
+        "throughput_mib_s": 62.21,
+        "cpu_median_ms": 1668.94,
+        "rss_median_mib": 6.41
+      },
+      "samtools_index_bai_1T": {
+        "runs": 5,
+        "wall_median_ms": 737.37,
+        "wall_iqr_ms": 14.5,
+        "wall_min_ms": 728.98,
+        "wall_max_ms": 755.68,
+        "throughput_mib_s": 142.69,
+        "cpu_median_ms": 720.01,
+        "rss_median_mib": 3.54
+      },
+      "samtools_index_bai_4T": {
+        "runs": 5,
+        "wall_median_ms": 446.44,
+        "wall_iqr_ms": 33.72,
+        "wall_min_ms": 430.97,
+        "wall_max_ms": 472.54,
+        "throughput_mib_s": 235.68,
+        "cpu_median_ms": 1169.81,
+        "rss_median_mib": 4.62
+      }
+    },
+    "bam_index_csi": {
+      "moonwater_bam_index_csi_1T": {
+        "runs": 5,
+        "wall_median_ms": 1722.2,
+        "wall_iqr_ms": 36.71,
+        "wall_min_ms": 1708.81,
+        "wall_max_ms": 1776.49,
+        "throughput_mib_s": 61.1,
+        "cpu_median_ms": 1703.49,
+        "rss_median_mib": 6.98
+      },
+      "samtools_index_csi_1T": {
+        "runs": 5,
+        "wall_median_ms": 740.4,
+        "wall_iqr_ms": 20.27,
+        "wall_min_ms": 728.15,
+        "wall_max_ms": 759.23,
+        "throughput_mib_s": 142.11,
+        "cpu_median_ms": 723.51,
+        "rss_median_mib": 3.48
+      },
+      "samtools_index_csi_4T": {
+        "runs": 5,
+        "wall_median_ms": 457.0,
+        "wall_iqr_ms": 78.5,
+        "wall_min_ms": 435.05,
+        "wall_max_ms": 563.0,
+        "throughput_mib_s": 230.24,
+        "cpu_median_ms": 1184.23,
+        "rss_median_mib": 4.59
+      }
+    },
+    "bam_cat_and_index_recipe": {
+      "moonwater_recipe_bam_cat_and_index": {
+        "runs": 5,
+        "wall_median_ms": 1737.13,
+        "wall_iqr_ms": 119.12,
+        "wall_min_ms": 1659.44,
+        "wall_max_ms": 1796.28,
+        "throughput_mib_s": 60.57,
+        "cpu_median_ms": 2517.32,
+        "rss_median_mib": 11.07
+      },
+      "samtools_cat_plus_index_1T": {
+        "runs": 5,
+        "wall_median_ms": 869.41,
+        "wall_iqr_ms": 41.08,
+        "wall_min_ms": 848.7,
+        "wall_max_ms": 912.33,
+        "throughput_mib_s": 121.02,
+        "cpu_median_ms": 809.82,
+        "rss_median_mib": 3.47
+      },
+      "samtools_cat_plus_index_4T": {
+        "runs": 5,
+        "wall_median_ms": 584.79,
+        "wall_iqr_ms": 29.6,
+        "wall_min_ms": 542.15,
+        "wall_max_ms": 591.79,
+        "throughput_mib_s": 179.92,
+        "cpu_median_ms": 1244.74,
+        "rss_median_mib": 4.55
+      }
+    }
+  }
+}
