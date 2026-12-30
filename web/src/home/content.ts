@@ -27,7 +27,7 @@ export const ADR = {
 export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'tabix', 'bgzip'] as const;
 
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
-export const FORMAL_THEOREM_COUNT = 94;
+export const FORMAL_THEOREM_COUNT = 97;
 
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 
@@ -177,11 +177,11 @@ export const DOMAIN_ORDER = ['sequence', 'alignments', 'variants', 'intervals', 
  * PR #176). Change these only from a new recorded run.
  */
 export const LAST_REFERENCE_RUN = {
-  date: '28 December 2026',
+  date: '30 December 2026',
   version: 'v1.7.0',
-  differentialCases: 63,
-  fuzzChecks: 8500,
-  malformedFiles: 28,
+  differentialCases: 94,
+  fuzzChecks: 14500,
+  malformedFiles: 38,
 } as const;
 
 /** The real first-run example on the home page: `moonwater seq-stats` from the v1.6.0 release on a two-read FASTQ. */

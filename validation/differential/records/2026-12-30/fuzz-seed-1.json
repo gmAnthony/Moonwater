@@ -1,0 +1,285 @@
+{
+  "casesPerSuite": 50,
+  "incumbents": {
+    "bcftools": "bcftools 1.19 / Using htslib 1.19",
+    "bedtools": "bedtools v2.31.1",
+    "bgzip": "bgzip (htslib) 1.19",
+    "cutadapt": "4.4",
+    "fastp": "fastp 0.23.4",
+    "gffread": "0.12.7",
+    "jellyfish": "jellyfish 2.3.1",
+    "samtools": "samtools 1.19.2 / Using htslib 1.19",
+    "seqkit": "seqkit v2.3.0",
+    "tabix": "tabix (htslib) 1.19"
+  },
+  "platform": "Linux-6.18.65-x86_64-with-glibc2.39 (x86_64)",
+  "pythonVersion": "3.12.16",
+  "recordedAtUtc": "2026-12-30T22:40:15Z",
+  "schemaVersion": "1",
+  "scientificValidation": "not-provided",
+  "seed": 1,
+  "suites": [
+    {
+      "byTool": {
+        "seq-filter": 50,
+        "seq-qual": 50,
+        "seq-revcomp": 50,
+        "seq-stats": 50
+      },
+      "cases": 50,
+      "checksPassed": 200,
+      "divergences": 0,
+      "elapsedSec": 14.973,
+      "incumbent": "seqkit",
+      "suite": "sequence"
+    },
+    {
+      "byTool": {
+        "bed-complement": 50,
+        "bed-intersect": 50,
+        "bed-merge": 50,
+        "bed-slop": 50
+      },
+      "cases": 50,
+      "checksPassed": 200,
+      "divergences": 0,
+      "elapsedSec": 2.714,
+      "incumbent": "bedtools",
+      "suite": "intervals"
+    },
+    {
+      "byTool": {
+        "vcf-bed-intersect": 50,
+        "vcf-filter": 50,
+        "vcf-normalize": 50,
+        "vcf-stats": 50
+      },
+      "cases": 50,
+      "checksPassed": 200,
+      "divergences": 0,
+      "elapsedSec": 3.043,
+      "incumbent": "bcftools",
+      "suite": "variants"
+    },
+    {
+      "byTool": {
+        "bam-allele-counts": 50,
+        "bam-depth": 50,
+        "bam-stats": 50
+      },
+      "cases": 50,
+      "checksPassed": 150,
+      "divergences": 0,
+      "elapsedSec": 2.867,
+      "incumbent": "samtools",
+      "suite": "alignments"
+    },
+    {
+      "byTool": {
+        "bgzf-compress->bgzip": 50,
+        "bgzip->gzip-decompress": 50
+      },
+      "cases": 50,
+      "checksPassed": 100,
+      "divergences": 0,
+      "elapsedSec": 1.242,
+      "incumbent": "bgzip",
+      "suite": "compression"
+    },
+    {
+      "byTool": {
+        "bed-map": 50,
+        "bed-nuc": 50,
+        "bed-stats": 50,
+        "bed-windows": 50,
+        "gff-to-bed": 50
+      },
+      "cases": 50,
+      "checksPassed": 250,
+      "divergences": 0,
+      "elapsedSec": 2.575,
+      "incumbent": "bedtools",
+      "suite": "intervals-ext"
+    },
+    {
+      "byTool": {
+        "bcf-to-vcf": 50,
+        "vcf-to-bcf": 50
+      },
+      "cases": 50,
+      "checksPassed": 100,
+      "divergences": 0,
+      "elapsedSec": 1.56,
+      "incumbent": "bcftools",
+      "suite": "bcf"
+    },
+    {
+      "byTool": {
+        "redact": 50
+      },
+      "cases": 50,
+      "checksPassed": 50,
+      "divergences": 0,
+      "elapsedSec": 8.58,
+      "incumbent": "seqkit+bedtools+bcftools",
+      "suite": "redact"
+    },
+    {
+      "byTool": {
+        "bam-cat": 50,
+        "bam-chimeric": 50,
+        "bam-filter": 50,
+        "bam-index": 50,
+        "bam-redact": 50,
+        "bam-umi-stats": 50
+      },
+      "cases": 50,
+      "checksPassed": 300,
+      "divergences": 0,
+      "elapsedSec": 8.888,
+      "incumbent": "samtools",
+      "suite": "alignments-ext"
+    },
+    {
+      "byTool": {
+        "bam-parser": 50,
+        "bcf-parser": 50,
+        "bed-parser": 50,
+        "bgzf-parser": 50,
+        "chain-parser": 50,
+        "fasta-parser": 50,
+        "fastq-parser": 50,
+        "gff-parser": 50,
+        "safetensors-parser": 50,
+        "vcf-parser": 50
+      },
+      "cases": 50,
+      "checksPassed": 500,
+      "divergences": 0,
+      "elapsedSec": 1.85,
+      "incumbent": "crash-only",
+      "suite": "malformed"
+    },
+    {
+      "byTool": {
+        "bed-sample": 50,
+        "bed-subtract": 50
+      },
+      "cases": 50,
+      "checksPassed": 100,
+      "divergences": 0,
+      "elapsedSec": 1.422,
+      "incumbent": "bedtools",
+      "suite": "bed-ext2"
+    },
+    {
+      "byTool": {
+        "fasta-index": 50
+      },
+      "cases": 50,
+      "checksPassed": 50,
+      "divergences": 0,
+      "elapsedSec": 0.793,
+      "incumbent": "samtools",
+      "suite": "fasta-index"
+    },
+    {
+      "byTool": {
+        "chrom-rename": 50,
+        "vcf-concat": 50,
+        "vcf-phase-stats": 50,
+        "vcf-query": 50
+      },
+      "cases": 50,
+      "checksPassed": 200,
+      "divergences": 0,
+      "elapsedSec": 1.534,
+      "incumbent": "bcftools",
+      "suite": "variants-ext"
+    },
+    {
+      "byTool": {
+        "allele-concordance": 50,
+        "vcf-concordance": 50
+      },
+      "cases": 50,
+      "checksPassed": 100,
+      "divergences": 0,
+      "elapsedSec": 6.934,
+      "incumbent": "bcftools",
+      "suite": "concordance"
+    },
+    {
+      "byTool": {
+        "tabix-index": 50
+      },
+      "cases": 50,
+      "checksPassed": 50,
+      "divergences": 0,
+      "elapsedSec": 1.893,
+      "incumbent": "bgzip+tabix",
+      "suite": "tabix"
+    },
+    {
+      "byTool": {
+        "fastq-pair-check": 50,
+        "seq-detect": 50
+      },
+      "cases": 50,
+      "checksPassed": 100,
+      "divergences": 0,
+      "elapsedSec": 7.315,
+      "incumbent": "seqkit",
+      "suite": "seq-ext"
+    },
+    {
+      "byTool": {
+        "seq-kmer": 50
+      },
+      "cases": 50,
+      "checksPassed": 50,
+      "divergences": 0,
+      "elapsedSec": 0.928,
+      "incumbent": "jellyfish",
+      "suite": "kmer"
+    },
+    {
+      "byTool": {
+        "seq-trim": 50
+      },
+      "cases": 50,
+      "checksPassed": 50,
+      "divergences": 0,
+      "elapsedSec": 63.184,
+      "incumbent": "cutadapt+fastp",
+      "suite": "trim"
+    },
+    {
+      "byTool": {
+        "gff-stats": 50
+      },
+      "cases": 50,
+      "checksPassed": 50,
+      "divergences": 0,
+      "elapsedSec": 0.4,
+      "incumbent": "gffread",
+      "suite": "gff-ext"
+    },
+    {
+      "byTool": {
+        "bam-longread-qc": 50,
+        "bam-time-slice": 50
+      },
+      "cases": 50,
+      "checksPassed": 100,
+      "divergences": 0,
+      "elapsedSec": 2.242,
+      "incumbent": "samtools",
+      "suite": "alignments-longread"
+    }
+  ],
+  "tier": "2-component-differential-fuzzing",
+  "totalChecksPassed": 2900,
+  "totalElapsedSec": 135.188,
+  "totalUnexpectedDivergences": 0
+}

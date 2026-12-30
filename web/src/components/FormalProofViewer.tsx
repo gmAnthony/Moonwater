@@ -187,7 +187,7 @@ export function FormalProofTabs() {
                     {FORMAL_MODULES.reduce((sum, item) => sum + item.theorems.length, 0)} theorems audited
                   </Badge>
                   <span>
-                    Runs <Mono>#print axioms</Mono> across all seven proof modules in{' '}
+                    Runs <Mono>#print axioms</Mono> across all nine proof modules in{' '}
                     <Mono>scripts/ci/check-formal.sh</Mono> to reject <Mono>sorryAx</Mono> and custom axioms.
                   </span>
                 </div>

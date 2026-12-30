@@ -30,10 +30,10 @@ export const VERIFICATION_COUNTS = {
   releasedTools: 44,
   experimentalTools: 8,
   streamingTools: 42,
-  differentialStressChecks: 63,
-  differentialFuzzChecks: 510,
+  differentialStressChecks: 94,
+  differentialFuzzChecks: 14500,
   differentialFuzzedTools: 48,
-  leanTheorems: 94,
+  leanTheorems: 97,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -42,7 +42,7 @@ export const STANDARDS_TRACEABILITY: readonly StandardTraceabilityRow[] = [
     standard: 'hts-specs (SAMv1, VCF 4.x, BGZF, SAMtags MM/ML)',
     body: 'GA4GH',
     scope: 'BAM stats/depth/allele-counts/mod-pileup, VCF stats/filter/intersect/normalize/concordance, BGZF framing',
-    verificationMethod: 'Component goldens, 63/63 live differential checks vs samtools 1.19.2 / bcftools 1.19 / bgzip 1.19, and randomized differential fuzzing',
+    verificationMethod: 'Component goldens, 94/94 live differential checks vs samtools 1.19.2 / bcftools 1.19 / bgzip 1.19 / tabix 1.19, and randomized differential fuzzing',
     statusLabel: 'Tier 2 verified',
     statusKind: 'pass',
     href: '/about/validation/differential',

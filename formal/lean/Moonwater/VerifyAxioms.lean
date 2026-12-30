@@ -24,10 +24,11 @@ import Moonwater
 #print axioms Moonwater.IntervalAlgebra.tileWindows_nonOverlapping
 #print axioms Moonwater.IntervalAlgebra.gff_bed_bijection
 #print axioms Moonwater.IntervalAlgebra.bedMap_sum_append
+#print axioms Moonwater.IntervalAlgebra.bedMap_agg_bounds
 #print axioms Moonwater.IntervalAlgebra.bedNuc_base_conservation
 #print axioms Moonwater.IntervalAlgebra.liftover_revCoord_involutive
 #print axioms Moonwater.IntervalAlgebra.liftover_minMatch_mono
-#print axioms Moonwater.IntervalAlgebra.bedSample_take_subset_and_bound
+#print axioms Moonwater.IntervalAlgebra.bedSample_reservoir_invariants
 #print axioms Moonwater.IntervalAlgebra.subtractSorted_canonical
 #print axioms Moonwater.IntervalAlgebra.mem_subtractSorted
 #print axioms Moonwater.IntervalAlgebra.subtract_minOverlap_mono
@@ -110,13 +111,15 @@ import Moonwater
 #print axioms Moonwater.CodecAndMetrics.mlp_relu_nonneg
 #print axioms Moonwater.CodecAndMetrics.mlp_affine_length
 #print axioms Moonwater.CodecAndMetrics.mlp_reluLayer_nonneg
+#print axioms Moonwater.CodecAndMetrics.mlp_argmax_shift_invariant
 #print axioms Moonwater.CodecAndMetrics.vcfQuery_long_row_count
 #print axioms Moonwater.CodecAndMetrics.vcfQuery_wide_column_count
 #print axioms Moonwater.CodecAndMetrics.timeSlice_window_idempotent
 #print axioms Moonwater.CodecAndMetrics.timeSlice_elapsed_shift_equiv
-#print axioms Moonwater.CodecAndMetrics.longreadQc_read_partition
+#print axioms Moonwater.CodecAndMetrics.timeSlice_adjacent_partition
+#print axioms Moonwater.CodecAndMetrics.longreadQc_n50_n90_order
 #print axioms Moonwater.CodecAndMetrics.longreadQc_adaptive_partition
-#print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_het_conservation
+#print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_ng50_le_n50
 #print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_blockSpan_nonneg_and_mono
 
 
