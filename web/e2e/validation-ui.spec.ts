@@ -75,7 +75,7 @@ test('tool page balances component-verified summary with clinical boundary and s
   await expect(layers).toContainText('Unit tests');
   await expect(layers).toContainText('samtools depth 1.19.2');
   await expect(layers).toContainText('Differential fuzzing');
-  await expect(layers).not.toContainText('Proof');
+  await expect(layers).toContainText('Proof');
   await expect(layers.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/validation/bam-depth/verify_reference.py"]')).toBeVisible();
   await expect(profile).toContainText('1 B–64 KiB verified');
   await expect(profile).toContainText('NIST FIPS 180-4');
