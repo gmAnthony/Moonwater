@@ -1,0 +1,197 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.vcf-concat",
+      "version": "0.1.0"
+    },
+    "name": "VCF variadic shard concatenator",
+    "summary": "Zero-dependency streaming variadic plain-text VCF 4.x shard concatenator with strict header compatibility and non-overlapping boundary verification.",
+    "domain": "variants",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "variants",
+      "vcf",
+      "concat",
+      "shards",
+      "streaming",
+      "variadic",
+      "zero-dependency",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "variants",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "variadic": true,
+        "minItems": 1,
+        "semanticContractRef": "semantic.variants.vcf-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "concatenated",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.vcf-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.vcf-concat.0.1.0",
+    "configSchemaRef": "schema.moonwater.vcf-concat.v1",
+    "resolvedDefaults": {
+      "allowDuplicatePositions": true,
+      "allowOverlaps": false,
+      "headerPolicy": "strict"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.vcf-concat.0.1.0",
+    "title": "VCF variadic shard concatenator 0.1.0",
+    "whenToUse": "Use it to concatenate ordered plain-text VCF 4.x shards—such as per-chromosome or per-interval variant caller shards—into a single valid plain-text VCF 4.x stream with one provenance receipt and fail-closed sample/header/boundary checks.",
+    "whenNotToUse": "Do not use it to merge overlapping multi-sample VCFs or sort unsorted shards (concatenation preserves shard and record order and does not re-sort). Decompress `.vcf.gz` shards first with `moonwater.bgzf-decompress` or `moonwater.gzip-decompress`.",
+    "assumptions": [
+      "Every input shard is plain-text VCF 4.x (`##fileformat=VCFv...` and `#CHROM` headers); compressed magic bytes fail closed with exit code 2.",
+      "Shard #1's header is emitted verbatim without buffering subsequent shards (`O(header + L_max)` streaming).",
+      "Every subsequent shard must declare the exact same `#CHROM` column count and ordered sample names as shard #1 (`sample_header_mismatch`).",
+      "Under default `headerPolicy=\"strict\"`, shared `##INFO` and `##FORMAT` IDs across shards cannot conflict in `Type` or `Number` (`header_definition_conflict`).",
+      "Under default `allowOverlaps=false`, records must stay grouped by contiguous chromosome and monotonic non-decreasing `POS` (`overlapping_shards`)."
+    ],
+    "limitations": [
+      "Plain-text VCF 4.x only; pair with `moonwater.bgzf-decompress` / `moonwater.bgzf-compress` in pipelines when reading or writing `.vcf.gz`.",
+      "Single-pass streaming emits shard #1's header verbatim rather than merging distinct meta lines declared only in shards 2..N (ADR-0033 §4 Decision 4).",
+      "Experimental `0.1.0` maturity; `scientificValidation` is `not-provided`."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/vcf-concat-v1.md",
+        "note": "Approved contract for moonwater.vcf-concat 0.1.0 (ADR-0033)."
+      },
+      {
+        "label": "specs/types/moonwater-stream-v2.md",
+        "note": "Additive variadic push-streaming WASM ABI (`mw_stream_abi_version() == 2`)."
+      },
+      {
+        "label": "docs/decisions/0033-goal-5-wave-a-core-genomics-microtools.md",
+        "note": "ADR-0033 recording Goal 5 Wave A contracts and approved header streaming semantics."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass variadic streaming concatenation in O(header + L_max + C) RAM",
+      "time": "O(sum(B_in)) linear in total uncompressed input bytes across all shards",
+      "space": "O(H + L_max + C)",
+      "variables": [
+        "B_in = total input bytes across all VCF shards",
+        "H = header metadata bytes in shard #1",
+        "L_max = maximum single VCF line length",
+        "C = number of distinct chromosomes seen when allowOverlaps=false"
+      ],
+      "note": "Streams one shard at a time via moonwater-stream-v2 (`mw_stream_push` / `mw_stream_end_item`) with zero external crates."
+    },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "variants",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "light",
+      "hostGuidance": "Streams each VCF shard sequentially via moonwater-stream-v2 (`mw_stream_push` + `mw_stream_end_item`) and writes canonical `\n`-terminated VCF output incrementally."
+    },
+    "markdown": "Zero-dependency variadic streaming plain-text VCF 4.x shard concatenator (`moonwater-vcf-concat`, ADR-0033).\n\n- **Zero external crates (`#![forbid(unsafe_code)]`)**: built directly on `moonwater-vcfio` with zero WASM host imports.\n- **Fail-closed shard validation**: verifies identical `#CHROM` sample columns across every shard, detects `##INFO`/`##FORMAT` `Type`/`Number` conflicts under `headerPolicy=\"strict\"`, and rejects overlapping or out-of-order shards under `allowOverlaps=false`.\n- **Browser & CLI parity (`moonwater-stream-v2`)**: concatenates arbitrarily many local VCF shards via repeated `--input-port variants=...`, `--input-list variants=...`, or browser Worker streaming."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.vcf-concat.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "headerPolicy",
+        "label": "Header policy",
+        "description": "How headers of shards 2..N are validated against shard #1 ('strict' checks sample columns and INFO/FORMAT Type/Number definitions; 'first' checks sample columns only).",
+        "kind": "enum",
+        "default": "strict",
+        "options": [
+          {
+            "value": "strict",
+            "label": "Strict (samples + INFO/FORMAT definitions)"
+          },
+          {
+            "value": "first",
+            "label": "First (samples only, bcftools concat fast path)"
+          }
+        ]
+      },
+      {
+        "name": "allowOverlaps",
+        "label": "Allow overlapping shards",
+        "description": "When false (default), rejects backward POS or re-introduced chromosomes across shard boundaries with overlapping_shards; when true, concatenates shards in input order without coordinate checks.",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "allowDuplicatePositions",
+        "label": "Allow duplicate (CHROM, POS)",
+        "description": "When allowOverlaps is false, permits multiple distinct variant records at the same (CHROM, POS) when true (default); rejects duplicate positions when false.",
+        "kind": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "implementation": {
+    "kind": "rust-crate",
+    "crateName": "moonwater-vcf-concat",
+    "entry": "crates/vcf-concat/src/lib.rs",
+    "wasm": {
+      "crateName": "moonwater-vcf-concat-wasm",
+      "modulePath": "web/public/wasm/moonwater.vcf-concat.0.1.0.wasm",
+      "abi": "moonwater-stream-v2",
+      "target": "wasm32-unknown-unknown"
+    }
+  },
+  "tests": [
+    {
+      "name": "concatenate two ordered shards matching bcftools concat",
+      "inputs": {
+        "variants": [
+          "crates/vcf-concat/fixtures/shard1.vcf",
+          "crates/vcf-concat/fixtures/shard2.vcf"
+        ]
+      },
+      "expectedOutputs": {
+        "concatenated": "crates/vcf-concat/fixtures/expected-concat.vcf"
+      }
+    }
+  ],
+  "conformance": {
+    "goldenFixtures": [
+      "crates/vcf-concat/fixtures/shard1.vcf",
+      "crates/vcf-concat/fixtures/shard2.vcf",
+      "crates/vcf-concat/fixtures/expected-concat.vcf"
+    ],
+    "invariants": [
+      "Shard #1 header emitted verbatim; shards 2..N headers suppressed after validation",
+      "Identical #CHROM column count and sample order enforced across all shards",
+      "Conflicting INFO/FORMAT Type or Number definitions rejected under headerPolicy=strict",
+      "Monotonic contiguous chromosome/POS boundaries enforced under allowOverlaps=false",
+      "Byte-identical streaming output across chunk sizes from 1 byte to full shard"
+    ],
+    "referenceOracle": {
+      "status": "verified",
+      "script": "validation/vcf-concat/verify_reference.py",
+      "notes": "Verified against independent Python oracle and live bcftools concat --no-version -Ov (1.19) across 20 randomized multi-shard cases plus goldens."
+    },
+    "scientificValidation": "not-provided"
+  },
+  "license": "MIT OR Apache-2.0"
+}

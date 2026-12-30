@@ -1,0 +1,14 @@
+[package]
+name = "moonwater-vcf-query-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 + moonwater-stream-v1 entry point for moonwater.vcf-query"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+moonwater-vcf-query = { path = "../vcf-query" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

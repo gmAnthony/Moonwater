@@ -1,0 +1,10 @@
+[package]
+name = "moonwater-tabix-index"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Single-pass streaming BGZF Tabix (.tbi) and CSIv1 (.csi) indexer for VCF, BED, and GFF3/GTF (moonwater.tabix-index 0.1.0)."
+
+[dependencies]
+moonwater-bamio = { path = "../bamio" }
