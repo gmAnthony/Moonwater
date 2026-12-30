@@ -1,10 +1,10 @@
 {
   "recordedOn": "2026-12-30",
-  "commit": "ee7bc9bea26e",
+  "commit": "137014973fa9",
   "version": "v1.7.0",
   "machine": "Linux x86_64, 4 vCPUs",
   "references": "samtools 1.19.2, bcftools 1.19, bedtools v2.31.1, seqkit v2.3.0, bgzip 1.19, tabix 1.19, gzip 1.12, jellyfish 2.3.1, cutadapt 4.4, fastp 0.23.4 and gffread 0.12.7",
-  "differential": { "passed": 94, "total": 94, "exact": 65, "deliberate": 29 },
+  "differential": { "passed": 97, "total": 97, "exact": 68, "deliberate": 29 },
   "fuzz": { "checks": 14500, "seeds": 5, "casesPerSuite": 50, "divergences": 0 },
   "gauntlet": { "passed": 38, "total": 38 },
   "recordDir": "validation/differential/records/2026-12-30"

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-30T22:37:51Z",
+  "generatedAtUtc": "2026-12-30T23:27:35Z",
   "host": {
     "platform": "Linux-6.18.65-x86_64-with-glibc2.39",
     "machine": "x86_64",
@@ -69,10 +69,10 @@
     "tier3-extended (torch, CrossMap, modkit not found)"
   ],
   "summary": {
-    "total": 94,
-    "passed": 94,
+    "total": 97,
+    "passed": 97,
     "failed": 0,
-    "exactAgreement": 65,
+    "exactAgreement": 68,
     "deliberateDivergence": 29
   },
   "cases": [
@@ -1244,6 +1244,45 @@
       "moonwater_observed": "rc=0, het=10, phased=9, n50=3000",
       "reference_observed": "bcftools PASS diploid hets=10, expected n50=3000",
       "rationale": "Closed-form FORMAT/GT and FORMAT/PS aggregation preserves exact het conservation and block N50.",
+      "error": null
+    },
+    {
+      "case_id": "goal6_mod_pileup_to_features_weighted_exact",
+      "family": "goal-6",
+      "moonwater_tool": "moonwater.mod-pileup-to-features",
+      "reference_tool": "bedtools intersect -wa -wb + weighted-beta oracle",
+      "classification": "EXACT_AGREEMENT",
+      "passed": true,
+      "summary": "Exact weighted-beta integer summation and missing-site mask match live bedtools intersect overlap sums",
+      "moonwater_observed": "rc=0, bytes=156",
+      "reference_observed": "bedtools cg0001=(4, 3), cg0002=(7, 3)",
+      "rationale": "ADR-0037 \u00a74 #3 exact u64 count summation matches bedtools intersect overlaps and guarantees batch associativity.",
+      "error": null
+    },
+    {
+      "case_id": "goal6_bam_bin_counts_cfdna_exact",
+      "family": "goal-6",
+      "moonwater_tool": "moonwater.bam-bin-counts",
+      "reference_tool": "samtools view -c -F 0x0704 -f 0x42 -q 20 + cfDNA midpoint oracle",
+      "classification": "EXACT_AGREEMENT",
+      "passed": true,
+      "summary": "Uniform @SQ 1 kb bin counts and short/long cfDNA ratios match live samtools proper-first-in-pair filtering (6/6 fragments)",
+      "moonwater_observed": "rc=0, total_fragments=6",
+      "reference_observed": "samtools proper-R1-MAPQ20 count=6",
+      "rationale": "ADR-0037 \u00a74 #4 integer midpoint binning conserves exact proper-first-in-pair fragment totals.",
+      "error": null
+    },
+    {
+      "case_id": "goal6_linear_infer_masked_and_nnls_exact",
+      "family": "goal-6",
+      "moonwater_tool": "moonwater.linear-infer",
+      "reference_tool": "Python stdlib safetensors + NNLS deconvolution oracle",
+      "classification": "EXACT_AGREEMENT",
+      "passed": true,
+      "summary": "Lawson-Hanson NNLS recovers exact [0.6, 0.4, 0.0] synthetic mixture on complete and NA-masked rows with embedded modelSha256",
+      "moonwater_observed": "rc=0, probs=[0.6, 0.4, 0.0]",
+      "reference_observed": "exact mixture=[0.6, 0.4, 0.0], residualL2=0.0",
+      "rationale": "ADR-0037 Tier B deterministic f64 masked linear & NNLS primitive with zero clinical weights shipped.",
       "error": null
     },
     {

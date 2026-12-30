@@ -182,7 +182,7 @@ export const DOMAIN_ORDER = ['sequence', 'alignments', 'variants', 'intervals', 
 export const LAST_REFERENCE_RUN = {
   date: '30 December 2026',
   version: 'v1.7.0',
-  differentialCases: 94,
+  differentialCases: 97,
   fuzzChecks: 14500,
   malformedFiles: 38,
 } as const;
