@@ -104,7 +104,7 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     sprawlPolicy: '0 new microtools — verification, graduation & browser evidence',
     highlights: [
       'Independent Python oracles, live samtools differential/fuzz coverage, scheduled weekly differential CI, and >=100 MiB benchmarks for bam-cat & bam-index',
-      'Automated Playwright Web Worker/OPFS benchmarks plus byte-identical receipt SHA-256, sorted-BED, and Tier 1 BamRecordView speedups',
+      'Equivariance and invariance checks (BGZF level, read-order/QNAME permutation, strand symmetry) plus automated Playwright Web Worker/OPFS benchmarks and receipt/BED/BAM speedups',
     ],
     exitCriterion:
       '44/44 tools and 17/17 recipes released at 1.0.0, scheduled live differential CI green, and real-browser benchmarks published.',
@@ -123,7 +123,7 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     sprawlPolicy: 'ADR-gated Tier A closed-form tools only · 0 new crates · 0 unsafe core',
     highlights: [
       'Wave A first: bed-subtract, fasta-index (.fai), tabix-index (.tbi/.csi), vcf-concat (variadic stream-v2), and vcf-query',
-      'Wave B (bam-time-slice, bam-longread-qc, vcf-phase-stats) and Wave C (bam-merge, bounded-spill bam-sort) plus drop-in Nextflow modules',
+      'Wave B (bam-time-slice, bam-longread-qc, vcf-phase-stats), Wave C (bam-merge, bounded-spill bam-sort), and drop-in workflow modules bracketing external Tier C callers',
     ],
     exitCriterion:
       'Waves A–C ship with exact reference differential parity, zero-import browser WASM, and audited drop-in workflow modules.',
@@ -142,7 +142,7 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     sprawlPolicy: 'Strict scientificValidation: not-provided · zero shipped clinical weights',
     highlights: [
       'mod-pileup-to-features probe projector + additive BYOW frozen-model primitives alongside mlp-infer@1.0.0 with abstention gates',
-      'bam-bin-counts GC/mappability binning, cfDNA fragment-length QC, OPFS live-progress browser views, and extended Phase E ONT fusion',
+      'bam-bin-counts GC/mappability binning, cfDNA QC, biological null-control gauntlet & 0.5×/2.0× constant-sensitivity ledger, and extended Phase E ONT fusion',
     ],
     exitCriterion:
       'End-to-end local methylation projection, cfDNA binning, and multi-model BYOW inference run offline in browser WASM and native CLI under one ADR-0008 receipt.',
