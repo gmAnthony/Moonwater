@@ -4858,7 +4858,7 @@ class BamRedactAndFilterTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-cat")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
     def test_bam_index_fixtures_fail_closed_and_receipt(self) -> None:
         fx = CRATES_DIR / "bam-index" / "fixtures"
@@ -4895,7 +4895,7 @@ class BamRedactAndFilterTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-index")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
     def test_bcf_to_vcf_and_vcf_to_bcf_roundtrip_and_receipt(self) -> None:
         b2v_fx = CRATES_DIR / "bcf-to-vcf" / "fixtures"

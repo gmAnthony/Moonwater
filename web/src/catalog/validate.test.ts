@@ -53,17 +53,15 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.7.0 release snapshot with 42 released 1.0.0 tools, 7 experimental 0.1.0 tools (bam-cat, bam-index, Wave A), 16 released 1.0.0 recipes, and 1 experimental 0.1.0 recipe (bam-cat-and-index)', async () => {
+  it('publishes official v1.7.0 release snapshot with 44 released 1.0.0 tools, 5 experimental 0.1.0 Wave A tools, and 17 released 1.0.0 recipes', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
     expect(snapshot.snapshotId).toBe('v1.7.0');
 
     const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
     const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');
-    expect(releasedTools).toHaveLength(42);
+    expect(releasedTools).toHaveLength(44);
     expect(releasedTools.every((tool: { ref: { version: string } }) => tool.ref.version === '1.0.0')).toBe(true);
     expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
-      'moonwater.bam-cat@0.1.0',
-      'moonwater.bam-index@0.1.0',
       'moonwater.bed-subtract@0.1.0',
       'moonwater.fasta-index@0.1.0',
       'moonwater.tabix-index@0.1.0',
@@ -73,11 +71,9 @@ describe('shipped catalog', () => {
 
     const releasedRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'released');
     const experimentalRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'experimental');
-    expect(releasedRecipes).toHaveLength(16);
+    expect(releasedRecipes).toHaveLength(17);
     expect(releasedRecipes.every((recipe: { ref: { version: string } }) => recipe.ref.version === '1.0.0')).toBe(true);
-    expect(experimentalRecipes.map((recipe: { ref: { id: string; version: string } }) => `${recipe.ref.id}@${recipe.ref.version}`)).toEqual([
-      'moonwater.bam-cat-and-index@0.1.0',
-    ]);
+    expect(experimentalRecipes).toEqual([]);
   });
 });
 

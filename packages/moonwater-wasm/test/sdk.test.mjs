@@ -786,7 +786,7 @@ describe('ADR-0026 moonwater-stream-v2 variadic streaming (moonwater.bam-cat)', 
     );
     const sealedWasmPath = join(
       repoRoot,
-      'web/public/catalog/assets/moonwater.bam-cat/0.1.0/moonwater_bam_cat_wasm.wasm',
+      'web/public/catalog/assets/moonwater.bam-cat/1.0.0/moonwater_bam_cat_wasm.wasm',
     );
     const wasm = existsSync(wasmPath)
       ? new Uint8Array(readFileSync(wasmPath))
@@ -812,7 +812,7 @@ describe('ADR-0026 moonwater-stream-v2 variadic streaming (moonwater.bam-cat)', 
 
     const run7 = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.bam-cat', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-cat', version: '1.0.0' },
       inputs: { alignments: [new Blob([b1]), new Blob([b2])] },
       config: {},
       chunkBytes: 7,
@@ -823,7 +823,7 @@ describe('ADR-0026 moonwater-stream-v2 variadic streaming (moonwater.bam-cat)', 
     const sinkChunks = [];
     const runSink = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.bam-cat', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-cat', version: '1.0.0' },
       inputs: { alignments: [b1, b2] },
       config: {},
       chunkBytes: 65536,

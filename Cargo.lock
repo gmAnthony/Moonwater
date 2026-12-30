@@ -74,14 +74,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-cat"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bamio",
 ]
 
 [[package]]
 name = "moonwater-bam-cat-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-cat",
  "moonwater-wasm-abi",
@@ -137,14 +137,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-index"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bamio",
 ]
 
 [[package]]
 name = "moonwater-bam-index-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-index",
  "moonwater-wasm-abi",

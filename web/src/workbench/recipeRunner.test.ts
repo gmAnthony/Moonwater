@@ -1542,16 +1542,16 @@ describe('OPFS StageCut checkpoints and streaming disk sinks', () => {
     const executor = createAdapterStepExecutor();
 
     const batch1 = new Uint8Array(
-      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/0.1.0/dorado_batch1.bam')),
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/1.0.0/dorado_batch1.bam')),
     );
     const batch2 = new Uint8Array(
-      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/0.1.0/dorado_batch2.bam')),
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/1.0.0/dorado_batch2.bam')),
     );
     const expectedBam = new Uint8Array(
-      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/0.1.0/dorado_expected.bam')),
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-cat/1.0.0/dorado_expected.bam')),
     );
     const expectedBai = new Uint8Array(
-      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-index/0.1.0/dorado_unaligned.bam.bai')),
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-index/1.0.0/dorado_unaligned.bam.bai')),
     );
 
     const inMem = await runRecipePipeline(

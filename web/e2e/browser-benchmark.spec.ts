@@ -206,7 +206,7 @@ test('benchmarks real Chrome Web Worker streaming, variadic bam-cat-and-index, a
 
   // 3. bam-cat-and-index variadic moonwater-stream-v2 recipe in Chrome Web Worker
   {
-    await page.goto('/recipes/moonwater.bam-cat-and-index/versions/0.1.0');
+    await page.goto('/recipes/moonwater.bam-cat-and-index/versions/1.0.0');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
     const samples: number[] = [];

@@ -1113,7 +1113,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.bam-cat", "0.1.0") => (
+        ("moonwater.bam-cat", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_bam_cat::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -1139,7 +1139,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
-        ("moonwater.bam-index", "0.1.0") => (
+        ("moonwater.bam-index", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_bam_index::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -1942,7 +1942,7 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_bam_filter)",
             end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_filter)?; Ok(true) }",
         },
-        ("moonwater.bam-index", "0.1.0") => StreamToolSpec {
+        ("moonwater.bam-index", "1.0.0") => StreamToolSpec {
             variant: "BamIndex",
             state_type: "Option<moonwater_bam_index::BamIndexStream>",
             err_mapper_def: "fn map_stream_bam_index(err: moonwater_bam_index::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_index::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",

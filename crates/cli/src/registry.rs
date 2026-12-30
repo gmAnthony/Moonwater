@@ -988,7 +988,7 @@ pub static TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bam-cat",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-cat",
         uses_seqio: false,
         uses_bedio: false,
@@ -1040,7 +1040,7 @@ pub static TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bam-index",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-index",
         uses_seqio: false,
         uses_bedio: false,
@@ -1815,7 +1815,7 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.bam-cat", "0.1.0") => moonwater_bam_cat::parse_config(config_json)
+        ("moonwater.bam-cat", "1.0.0") => moonwater_bam_cat::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-chimeric", "1.0.0") => moonwater_bam_chimeric::parse_config(config_json)
@@ -1827,7 +1827,7 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bam-filter", "1.0.0") => moonwater_bam_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bam-index", "0.1.0") => moonwater_bam_index::parse_config(config_json)
+        ("moonwater.bam-index", "1.0.0") => moonwater_bam_index::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-mod-pileup", "1.0.0") => {
@@ -2007,7 +2007,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.bam-allele-counts", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-allele-counts requires multiple named input ports (`alignments`, `sites`); pass `--input-port alignments=<BAM> --input-port sites=<VCF>`",
         )),
-        ("moonwater.bam-cat", "0.1.0") => {
+        ("moonwater.bam-cat", "1.0.0") => {
             let config = moonwater_bam_cat::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let bam_limits = moonwater_bam_cat::Limits::new(limits.max_decompressed_bytes);
@@ -2028,7 +2028,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
             moonwater_bam_filter::filter(reader, writer, &config, bam_limits)
                 .map_err(map_bam_filter_err)
         }
-        ("moonwater.bam-index", "0.1.0") => {
+        ("moonwater.bam-index", "1.0.0") => {
             let config = moonwater_bam_index::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let bam_limits = moonwater_bam_index::Limits::new(limits.max_decompressed_bytes);
@@ -3365,7 +3365,7 @@ where
         return Err(CliError::config("threads must be >= 1").with_tool(tool.id));
     }
     let res = match (tool.id, tool.version) {
-        ("moonwater.bam-cat", "0.1.0") => {
+        ("moonwater.bam-cat", "1.0.0") => {
             if port != "alignments" {
                 return Err(CliError::usage(format!(
                     "unknown variadic input port `{port}` for {}@{}",

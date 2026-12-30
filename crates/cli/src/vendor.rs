@@ -342,7 +342,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-cat",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-cat",
         lib_name: "moonwater_bam_cat",
         layout: VendorLayout::PathCrates,
@@ -386,7 +386,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-index",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-index",
         lib_name: "moonwater_bam_index",
         layout: VendorLayout::PathCrates,
