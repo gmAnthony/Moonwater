@@ -156,13 +156,14 @@ jobs:
             exit 1
           fi
 
-      - name: Install community reference incumbents as test oracles (ADR-0032)
+      - name: Install community reference incumbents as test oracles (ADR-0032, ADR-0034)
         if: steps.changes.outputs.rust == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            samtools bcftools bedtools seqkit tabix gzip
+            samtools bcftools bedtools seqkit tabix gzip \
+            jellyfish cutadapt fastp gffread
           samtools --version | head -n 2
           bcftools --version | head -n 2
           bedtools --version
@@ -170,6 +171,10 @@ jobs:
           bgzip --version | head -n 1
           tabix --version | head -n 1
           gzip --version | head -n 1
+          jellyfish --version
+          cutadapt --version
+          fastp --version
+          gffread --version
 
       - name: Reference verification (auto-discovered suites)
         if: steps.changes.outputs.rust == 'true'

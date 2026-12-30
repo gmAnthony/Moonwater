@@ -8,8 +8,10 @@
       "maturity": "released",
       "unitTests": 12,
       "oracle": "validation/allele-concordance/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -104,8 +106,10 @@
       "maturity": "released",
       "unitTests": 14,
       "oracle": "validation/bam-mod-pileup/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "modkit"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -200,8 +204,10 @@
       "maturity": "released",
       "unitTests": 13,
       "oracle": "validation/bed-liftover/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "CrossMap"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -254,8 +260,10 @@
       "maturity": "released",
       "unitTests": 12,
       "oracle": "validation/bed-sample/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -323,8 +331,10 @@
       "maturity": "released",
       "unitTests": 11,
       "oracle": "validation/chrom-rename/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -335,8 +345,10 @@
       "maturity": "released",
       "unitTests": 19,
       "oracle": "validation/fastq-pair-check/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -347,8 +359,10 @@
       "maturity": "released",
       "unitTests": 11,
       "oracle": "validation/gff-stats/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "gffread"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -388,8 +402,10 @@
       "maturity": "released",
       "unitTests": 21,
       "oracle": "validation/mlp-infer/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "torch"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -400,8 +416,10 @@
       "maturity": "released",
       "unitTests": 12,
       "oracle": "validation/mod-pileup-merge/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "modkit"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -428,8 +446,10 @@
       "maturity": "released",
       "unitTests": 8,
       "oracle": "validation/seq-detect/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "seqkit"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -454,8 +474,10 @@
       "maturity": "released",
       "unitTests": 13,
       "oracle": "validation/seq-kmer/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "jellyfish"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -508,8 +530,11 @@
       "maturity": "released",
       "unitTests": 23,
       "oracle": "validation/seq-trim/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "cutadapt",
+        "fastp"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
@@ -534,8 +559,10 @@
       "maturity": "released",
       "unitTests": 19,
       "oracle": "validation/vcf-concordance/verify_reference.py",
-      "crossCheck": [],
-      "inDifferentialSuite": false,
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
       "fuzzed": false,
       "proved": true
     },
