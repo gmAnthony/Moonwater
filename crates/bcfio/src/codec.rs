@@ -293,7 +293,51 @@ impl<'a> Cursor<'a> {
         };
         Ok((ty, len))
     }
+}
 
+fn is_reserved_int8_sentinel(v: i8) -> bool {
+    (-126..=-121).contains(&v)
+}
+
+fn is_reserved_int16_sentinel(v: i16) -> bool {
+    (-32_766..=-32_761).contains(&v)
+}
+
+fn is_reserved_int32_sentinel(v: i32) -> bool {
+    (-2_147_483_646..=-2_147_483_641).contains(&v)
+}
+
+fn validate_vcf_token_bytes(
+    raw: &[u8],
+    forbid_whitespace: bool,
+    extra_forbidden: Option<u8>,
+    record_index: u64,
+    field: &str,
+) -> Result<(), BcfError> {
+    for &b in raw {
+        if b < 0x20 || b == 0x7F {
+            return Err(BcfError::InvalidRecord {
+                record_index,
+                detail: format!("control character in BCF {field} string"),
+            });
+        }
+        if forbid_whitespace && b == b' ' {
+            return Err(BcfError::InvalidRecord {
+                record_index,
+                detail: format!("whitespace in BCF {field} string"),
+            });
+        }
+        if Some(b) == extra_forbidden {
+            return Err(BcfError::InvalidRecord {
+                record_index,
+                detail: format!("forbidden delimiter in BCF {field} string"),
+            });
+        }
+    }
+    Ok(())
+}
+
+impl<'a> Cursor<'a> {
     /// Read a single scalar integer typed value (used for overflow lengths and dictionary keys).
     fn read_int_scalar(&mut self) -> Result<i32, BcfError> {
         let bt = self.read_u8()?;
@@ -305,19 +349,35 @@ impl<'a> Cursor<'a> {
             )));
         }
         match ty {
-            TYPE_INT8 => Ok(self.read_u8()? as i8 as i32),
+            TYPE_INT8 => {
+                let v = self.read_u8()? as i8;
+                if is_reserved_int8_sentinel(v) {
+                    return Err(self.err(format!("reserved BCF INT8 sentinel {v}")));
+                }
+                Ok(v as i32)
+            }
             TYPE_INT16 => {
                 let b = self.read_exact(2)?;
-                Ok(i16::from_le_bytes([b[0], b[1]]) as i32)
+                let v = i16::from_le_bytes([b[0], b[1]]);
+                if is_reserved_int16_sentinel(v) {
+                    return Err(self.err(format!("reserved BCF INT16 sentinel {v}")));
+                }
+                Ok(v as i32)
             }
-            TYPE_INT32 => self.read_i32_le(),
+            TYPE_INT32 => {
+                let v = self.read_i32_le()?;
+                if is_reserved_int32_sentinel(v) {
+                    return Err(self.err(format!("reserved BCF INT32 sentinel {v}")));
+                }
+                Ok(v)
+            }
             _ => Err(self.err(format!(
                 "expected integer typed scalar (1/2/3), found type={ty}"
             ))),
         }
     }
 
-    /// Read a typed `char` slice (ID, REF, ALT).
+    /// Read a typed `char` slice (ID, REF, ALT), rejecting control characters and spaces.
     fn read_typed_str(&mut self) -> Result<&'a str, BcfError> {
         let (ty, len) = self.read_typed_header()?;
         if ty == TYPE_MISSING && len == 0 {
@@ -327,6 +387,7 @@ impl<'a> Cursor<'a> {
             return Err(self.err(format!("expected BCF char string (type=7), got type={ty}")));
         }
         let raw = self.read_exact(len)?;
+        validate_vcf_token_bytes(raw, true, None, self.record_index, "header/allele")?;
         std::str::from_utf8(raw).map_err(|e| self.err(format!("non-UTF-8 BCF string: {e}")))
     }
 
@@ -344,6 +405,9 @@ impl<'a> Cursor<'a> {
                     let v = b as i8;
                     if v == INT8_EOV {
                         break;
+                    }
+                    if is_reserved_int8_sentinel(v) {
+                        return Err(self.err(format!("reserved BCF INT8 sentinel {v}")));
                     }
                     if v == INT8_MISSING {
                         out.push(INT32_MISSING);
@@ -363,6 +427,9 @@ impl<'a> Cursor<'a> {
                     if v == INT16_EOV {
                         break;
                     }
+                    if is_reserved_int16_sentinel(v) {
+                        return Err(self.err(format!("reserved BCF INT16 sentinel {v}")));
+                    }
                     if v == INT16_MISSING {
                         out.push(INT32_MISSING);
                     } else {
@@ -380,6 +447,9 @@ impl<'a> Cursor<'a> {
                     let v = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                     if v == INT32_EOV {
                         break;
+                    }
+                    if is_reserved_int32_sentinel(v) {
+                        return Err(self.err(format!("reserved BCF INT32 sentinel {v}")));
                     }
                     out.push(v);
                 }
@@ -602,6 +672,12 @@ pub fn decode_record_to_vcf_bytes_with_scratch(
     out.push(b'\t');
 
     // Column 6: QUAL
+    if qual_bits != FLOAT_MISSING_BITS && !f32::from_bits(qual_bits).is_finite() {
+        return Err(BcfError::InvalidRecord {
+            record_index,
+            detail: "non-finite BCF QUAL float".to_string(),
+        });
+    }
     write_f32_vcf_bytes(out, qual_bits, f32_cache, float_tmp);
     out.push(b'\t');
 
@@ -675,10 +751,28 @@ pub fn decode_record_to_vcf_bytes_with_scratch(
             decode_info_value_bytes(ty, len, raw, record_index, out, f32_cache, float_tmp)?;
         }
     }
+    if cur.pos != rec.shared.len() {
+        return Err(BcfError::InvalidRecord {
+            record_index,
+            detail: format!(
+                "trailing {} unconsumed bytes in BCF shared section",
+                rec.shared.len() - cur.pos
+            ),
+        });
+    }
 
     // Columns 9+: FORMAT and samples (when n_sample > 0)
     if n_sample > 0 {
         if n_fmt == 0 {
+            if !rec.indiv.is_empty() {
+                return Err(BcfError::InvalidRecord {
+                    record_index,
+                    detail: format!(
+                        "trailing {} unconsumed bytes in BCF indiv section",
+                        rec.indiv.len()
+                    ),
+                });
+            }
             out.extend_from_slice(b"\t.");
             for _ in 0..n_sample {
                 out.extend_from_slice(b"\t.");
@@ -727,6 +821,15 @@ pub fn decode_record_to_vcf_bytes_with_scratch(
                     is_gt,
                 });
             }
+            if icur.pos != rec.indiv.len() {
+                return Err(BcfError::InvalidRecord {
+                    record_index,
+                    detail: format!(
+                        "trailing {} unconsumed bytes in BCF indiv section",
+                        rec.indiv.len() - icur.pos
+                    ),
+                });
+            }
 
             // Columns 10..: Per-sample values
             for s in 0..n_sample {
@@ -745,14 +848,25 @@ pub fn decode_record_to_vcf_bytes_with_scratch(
                             if (0..=21).contains(&b0) && (0..=21).contains(&b1) {
                                 let a0 = (b0 as u8) >> 1;
                                 let a1 = (b1 as u8) >> 1;
-                                let c0 = if a0 == 0 { b'.' } else { b'0' + (a0 - 1) };
-                                let sep = if (b1 & 1) != 0 { b'|' } else { b'/' };
-                                let c1 = if a1 == 0 { b'.' } else { b'0' + (a1 - 1) };
-                                out.extend_from_slice(&[c0, sep, c1]);
-                                continue;
+                                if (a0 == 0 || usize::from(a0 - 1) < n_allele)
+                                    && (a1 == 0 || usize::from(a1 - 1) < n_allele)
+                                {
+                                    let c0 = if a0 == 0 { b'.' } else { b'0' + (a0 - 1) };
+                                    let sep = if (b1 & 1) != 0 { b'|' } else { b'/' };
+                                    let c1 = if a1 == 0 { b'.' } else { b'0' + (a1 - 1) };
+                                    out.extend_from_slice(&[c0, sep, c1]);
+                                    continue;
+                                }
                             }
                         }
-                        decode_gt_sample_bytes(f.ty, f.per_sample_len, slice, record_index, out)?;
+                        decode_gt_sample_bytes(
+                            f.ty,
+                            f.per_sample_len,
+                            slice,
+                            n_allele,
+                            record_index,
+                            out,
+                        )?;
                     } else {
                         decode_format_sample_bytes(
                             f.ty,
@@ -767,6 +881,14 @@ pub fn decode_record_to_vcf_bytes_with_scratch(
                 }
             }
         }
+    } else if !rec.indiv.is_empty() {
+        return Err(BcfError::InvalidRecord {
+            record_index,
+            detail: format!(
+                "trailing {} unconsumed bytes in BCF indiv section",
+                rec.indiv.len()
+            ),
+        });
     }
 
     out.push(b'\n');
@@ -793,6 +915,11 @@ fn decode_info_value_bytes(
                 let v = raw[0] as i8;
                 if v == INT8_EOV || v == INT8_MISSING {
                     out.push(b'.');
+                } else if is_reserved_int8_sentinel(v) {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("reserved BCF INT8 sentinel {v}"),
+                    });
                 } else {
                     push_i32_bytes(out, i32::from(v));
                 }
@@ -803,6 +930,12 @@ fn decode_info_value_bytes(
                 let v = b as i8;
                 if v == INT8_EOV {
                     break;
+                }
+                if is_reserved_int8_sentinel(v) {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("reserved BCF INT8 sentinel {v}"),
+                    });
                 }
                 if wrote {
                     out.push(b',');
@@ -824,6 +957,11 @@ fn decode_info_value_bytes(
                 let v = i16::from_le_bytes([raw[0], raw[1]]);
                 if v == INT16_EOV || v == INT16_MISSING {
                     out.push(b'.');
+                } else if is_reserved_int16_sentinel(v) {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("reserved BCF INT16 sentinel {v}"),
+                    });
                 } else {
                     push_i32_bytes(out, i32::from(v));
                 }
@@ -834,6 +972,12 @@ fn decode_info_value_bytes(
                 let v = i16::from_le_bytes([chunk[0], chunk[1]]);
                 if v == INT16_EOV {
                     break;
+                }
+                if is_reserved_int16_sentinel(v) {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("reserved BCF INT16 sentinel {v}"),
+                    });
                 }
                 if wrote {
                     out.push(b',');
@@ -855,6 +999,11 @@ fn decode_info_value_bytes(
                 let v = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
                 if v == INT32_EOV || v == INT32_MISSING {
                     out.push(b'.');
+                } else if is_reserved_int32_sentinel(v) {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("reserved BCF INT32 sentinel {v}"),
+                    });
                 } else {
                     push_i32_bytes(out, v);
                 }
@@ -865,6 +1014,12 @@ fn decode_info_value_bytes(
                 let v = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                 if v == INT32_EOV {
                     break;
+                }
+                if is_reserved_int32_sentinel(v) {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!("reserved BCF INT32 sentinel {v}"),
+                    });
                 }
                 if wrote {
                     out.push(b',');
@@ -886,6 +1041,11 @@ fn decode_info_value_bytes(
                 let bits = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
                 if bits == FLOAT_EOV_BITS {
                     out.push(b'.');
+                } else if bits != FLOAT_MISSING_BITS && !f32::from_bits(bits).is_finite() {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: "non-finite BCF float32 value".to_string(),
+                    });
                 } else {
                     write_f32_vcf_bytes(out, bits, f32_cache, float_tmp);
                 }
@@ -896,6 +1056,12 @@ fn decode_info_value_bytes(
                 let bits = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                 if bits == FLOAT_EOV_BITS {
                     break;
+                }
+                if bits != FLOAT_MISSING_BITS && !f32::from_bits(bits).is_finite() {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: "non-finite BCF float32 value".to_string(),
+                    });
                 }
                 if wrote {
                     out.push(b',');
@@ -913,15 +1079,16 @@ fn decode_info_value_bytes(
                 Some(z) => &raw[..z],
                 None => raw,
             };
+            if trimmed.is_empty() || trimmed == [0x07] {
+                out.push(b'.');
+                return Ok(());
+            }
+            validate_vcf_token_bytes(trimmed, false, Some(b';'), record_index, "INFO")?;
             let s = std::str::from_utf8(trimmed).map_err(|e| BcfError::InvalidRecord {
                 record_index,
                 detail: format!("non-UTF-8 INFO string: {e}"),
             })?;
-            if s.is_empty() {
-                out.push(b'.');
-            } else {
-                out.extend_from_slice(s.as_bytes());
-            }
+            out.extend_from_slice(s.as_bytes());
             Ok(())
         }
         _ => Err(BcfError::InvalidRecord {
@@ -935,6 +1102,7 @@ fn decode_gt_sample_bytes(
     ty: u8,
     per_sample_len: usize,
     raw: &[u8],
+    n_allele: usize,
     record_index: u64,
     out: &mut Vec<u8>,
 ) -> Result<(), BcfError> {
@@ -950,7 +1118,7 @@ fn decode_gt_sample_bytes(
                 if v == INT8_EOV || v == INT8_MISSING {
                     break;
                 }
-                write_gt_allele_bytes(v as i32, wrote, out, record_index)?;
+                write_gt_allele_bytes(v as i32, wrote, n_allele, out, record_index)?;
                 wrote += 1;
             }
         }
@@ -960,7 +1128,7 @@ fn decode_gt_sample_bytes(
                 if v == INT16_EOV || v == INT16_MISSING {
                     break;
                 }
-                write_gt_allele_bytes(v as i32, wrote, out, record_index)?;
+                write_gt_allele_bytes(v as i32, wrote, n_allele, out, record_index)?;
                 wrote += 1;
             }
         }
@@ -970,7 +1138,7 @@ fn decode_gt_sample_bytes(
                 if v == INT32_EOV || v == INT32_MISSING {
                     break;
                 }
-                write_gt_allele_bytes(v, wrote, out, record_index)?;
+                write_gt_allele_bytes(v, wrote, n_allele, out, record_index)?;
                 wrote += 1;
             }
         }
@@ -991,6 +1159,7 @@ fn decode_gt_sample_bytes(
 fn write_gt_allele_bytes(
     v: i32,
     idx_in_gt: usize,
+    n_allele: usize,
     out: &mut Vec<u8>,
     record_index: u64,
 ) -> Result<(), BcfError> {
@@ -1011,7 +1180,16 @@ fn write_gt_allele_bytes(
     if allele_plus_one == 0 {
         out.push(b'.');
     } else {
-        push_i32_bytes(out, allele_plus_one - 1);
+        let allele = allele_plus_one - 1;
+        if (allele as usize) >= n_allele {
+            return Err(BcfError::InvalidRecord {
+                record_index,
+                detail: format!(
+                    "BCF GT allele index {allele} out of range for record with {n_allele} alleles"
+                ),
+            });
+        }
+        push_i32_bytes(out, allele);
     }
     Ok(())
 }
@@ -1049,6 +1227,7 @@ fn decode_format_sample_bytes(
                 out.push(b'.');
                 return Ok(());
             }
+            validate_vcf_token_bytes(trimmed, false, Some(b':'), record_index, "FORMAT")?;
             let s = std::str::from_utf8(trimmed).map_err(|e| BcfError::InvalidRecord {
                 record_index,
                 detail: format!("non-UTF-8 FORMAT string: {e}"),

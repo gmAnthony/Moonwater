@@ -418,7 +418,11 @@ mod native {
 
             let recipe_json = JsonValue::Object(root).to_canonical_string();
             check_recipe(&recipe_json).unwrap();
-            let report = compile_recipe_str(
+            let is_variadic = moonwater_cli::registry::tool_input_port_specs(tool)
+                .unwrap()
+                .iter()
+                .any(|p| p.variadic);
+            let res = compile_recipe_str(
                 &recipe_json,
                 &CompileOptions {
                     out_dir: tmp.path().join(tool.crate_name),
@@ -432,9 +436,22 @@ mod native {
                     verify_input: None,
                     verify_input_ports: BTreeMap::new(),
                 },
-            )
-            .unwrap_or_else(|e| panic!("emit-only failed for {}: {}", tool.id, e.message));
-            assert!(report.manifest_path.is_file());
+            );
+            if is_variadic {
+                let err = res.expect_err(&format!(
+                    "expected unsupported_topology for variadic tool {}",
+                    tool.id
+                ));
+                assert_eq!(
+                    err.kind, "unsupported_topology",
+                    "unexpected error kind for variadic tool {}: {}",
+                    tool.id, err.message
+                );
+            } else {
+                let report = res
+                    .unwrap_or_else(|e| panic!("emit-only failed for {}: {}", tool.id, e.message));
+                assert!(report.manifest_path.is_file());
+            }
         }
     }
 
@@ -2750,5 +2767,394 @@ assert.equal(
                 format!("fingerprint_sites={}", sites_vcf.display()),
             ],
         );
+    }
+
+    #[test]
+    fn compile_recipe_rejects_variadic_legacy_and_explicit_recipes() {
+        let tmp = TempDir::new("variadic-reject");
+        let root = repo_root();
+
+        let explicit_recipe =
+            std::fs::read_to_string(root.join("recipes/bam-cat-and-index.json")).unwrap();
+        let explicit_err = compile_recipe_str(
+            &explicit_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("explicit-bam-cat"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: true,
+                offline: true,
+                force: false,
+                fuse: false,
+                target_dir: None,
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect_err("explicit variadic recipe must be rejected");
+        assert_eq!(explicit_err.kind, "unsupported_topology");
+        assert_eq!(explicit_err.exit_code, 3);
+
+        let legacy_bam_cat = r#"{
+            "ref": {"id": "test.legacy-bam-cat", "version": "0.1.0"},
+            "steps": [
+                {
+                    "id": "s0",
+                    "tool": {"id": "moonwater.bam-cat", "version": "1.0.0"},
+                    "config": {
+                        "compressionLevel": 6,
+                        "headerPolicy": "strict",
+                        "requireBgzfEof": false,
+                        "verifyBlocks": false
+                    }
+                }
+            ],
+            "edges": [],
+            "scientificValidation": "not-provided"
+        }"#;
+        check_recipe(legacy_bam_cat).unwrap();
+        let legacy_err = compile_recipe_str(
+            legacy_bam_cat,
+            &CompileOptions {
+                out_dir: tmp.path().join("legacy-bam-cat"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: true,
+                offline: true,
+                force: false,
+                fuse: false,
+                target_dir: None,
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect_err("legacy single-step variadic recipe must be rejected");
+        assert_eq!(legacy_err.kind, "unsupported_topology");
+        assert_eq!(legacy_err.exit_code, 3);
+    }
+
+    #[test]
+    fn fused_vcf_pipeline_matches_unfused_post_filter_error_line_and_record_1t_and_4t() {
+        let tmp = TempDir::new("vcf-post-filter-parity");
+        let shared_target_dir = tmp.path().join("shared-target");
+
+        let recipe = r#"{
+            "ref": {"id": "test.vcf-filter-norm-stats", "version": "0.1.0"},
+            "inputs": [
+                {"name": "variants", "toStep": "filt", "toPort": "variants"},
+                {"name": "reference", "toStep": "norm", "toPort": "reference"}
+            ],
+            "steps": [
+                {
+                    "id": "filt",
+                    "tool": {"id": "moonwater.vcf-filter", "version": "1.0.0"},
+                    "config": {
+                        "biallelicOnly": false,
+                        "chrom": "",
+                        "minQual": 20,
+                        "missingQualPolicy": "drop",
+                        "passOnly": true,
+                        "variantType": "all"
+                    }
+                },
+                {
+                    "id": "norm",
+                    "tool": {"id": "moonwater.vcf-normalize", "version": "1.0.0"},
+                    "config": {
+                        "chromMismatchPolicy": "reject",
+                        "refMismatchPolicy": "reject"
+                    }
+                },
+                {
+                    "id": "stats",
+                    "tool": {"id": "moonwater.vcf-stats", "version": "1.0.0"},
+                    "config": {}
+                }
+            ],
+            "edges": [
+                {"fromStep": "filt", "fromPort": "filtered", "toStep": "norm", "toPort": "variants"},
+                {"fromStep": "norm", "fromPort": "normalized", "toStep": "stats", "toPort": "variants"}
+            ],
+            "scientificValidation": "not-provided"
+        }"#;
+        check_recipe(recipe).unwrap();
+
+        let ref_fa = tmp.path().join("ref.fa");
+        let seq = "ACGT".repeat(4000);
+        std::fs::write(&ref_fa, format!(">chr1\n{seq}\n")).unwrap();
+
+        // Build >300 KiB VCF so 4T parallel chunking activates (256 KiB chunk boundary).
+        let mut vcf = String::from(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=16000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        );
+        let pad_info = "NOTE=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let mut i = 0usize;
+        while vcf.len() < 300 * 1024 {
+            let pos = (i % 15000) + 1;
+            let ref_base = seq.as_bytes()[pos - 1] as char;
+            let alt_base = if ref_base == 'A' { 'G' } else { 'A' };
+            // Drop every third record so post-filter (line, record) diverges sharply from input.
+            let (qual, flt) = if i.is_multiple_of(3) {
+                ("5", "LowQual")
+            } else {
+                ("50", "PASS")
+            };
+            vcf.push_str(&format!(
+                "chr1\t{pos}\t.\t{ref_base}\t{alt_base}\t{qual}\t{flt}\t{pad_info}\n"
+            ));
+            i += 1;
+        }
+        // Append a deliberate REF mismatch in a later parallel chunk.
+        let bad_pos = 100usize;
+        let actual_base = seq.as_bytes()[bad_pos - 1] as char;
+        let wrong_ref = if actual_base == 'A' { 'C' } else { 'A' };
+        vcf.push_str(&format!(
+            "chr1\t{bad_pos}\t.\t{wrong_ref}\tG\t50\tPASS\t{pad_info}\n"
+        ));
+        let vcf_path = tmp.path().join("big.vcf");
+        std::fs::write(&vcf_path, vcf.as_bytes()).unwrap();
+
+        let fused_ws = tmp.path().join("fused-ws");
+        let unfused_ws = tmp.path().join("unfused-ws");
+        let fused_report = compile_recipe_str(
+            recipe,
+            &CompileOptions {
+                out_dir: fused_ws,
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let unfused_report = compile_recipe_str(
+            recipe,
+            &CompileOptions {
+                out_dir: unfused_ws,
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: false,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+
+        let fused_bin = fused_report.artifact_path.unwrap();
+        let unfused_bin = unfused_report.artifact_path.unwrap();
+
+        let run_err = |bin: &std::path::Path, threads: &str| -> JsonValue {
+            let out = Command::new(bin)
+                .args([
+                    "--threads",
+                    threads,
+                    "--input-port",
+                    &format!("variants={}", vcf_path.display()),
+                    "--input-port",
+                    &format!("reference={}", ref_fa.display()),
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success(),
+                "expected ref_mismatch failure for {} ({threads}T)",
+                bin.display()
+            );
+            parse_json(&String::from_utf8(out.stderr).unwrap()).unwrap()
+        };
+
+        let ref_err = run_err(&unfused_bin, "1");
+        let fused_1t = run_err(&fused_bin, "1");
+        let fused_4t = run_err(&fused_bin, "4");
+        let ref_obj = ref_err.as_object().unwrap();
+        for (label, cand) in [("fused-1T", &fused_1t), ("fused-4T", &fused_4t)] {
+            let cand_obj = cand.as_object().unwrap();
+            for field in [
+                "exitCode", "kind", "step", "tool", "port", "line", "record", "message",
+            ] {
+                assert_eq!(
+                    cand_obj.get(field),
+                    ref_obj.get(field),
+                    "field `{field}` mismatch for {label}: cand={cand:?} vs unfused={ref_err:?}"
+                );
+            }
+        }
+        assert_eq!(
+            ref_obj.get("kind").and_then(JsonValue::as_str),
+            Some("ref_mismatch")
+        );
+    }
+
+    #[test]
+    fn wasm_streaming_buffered_ports_enforce_max_input_bytes() {
+        if Command::new("node").arg("--version").output().is_err() {
+            return;
+        }
+        let tmp = TempDir::new("wasm-max-input");
+        let shared_target_dir = tmp.path().join("shared-target");
+
+        let unfused_recipe = r#"{
+            "ref": {"id": "test.unfused-win-bed-limit", "version": "0.1.0"},
+            "inputs": [
+                {"name": "genome", "toStep": "win", "toPort": "genome"}
+            ],
+            "steps": [
+                {
+                    "id": "win",
+                    "tool": {"id": "moonwater.bed-windows", "version": "1.0.0"},
+                    "config": {
+                        "emitName": false,
+                        "minWindowSize": 1,
+                        "stepSize": 10,
+                        "windowSize": 10
+                    }
+                },
+                {
+                    "id": "merge",
+                    "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"},
+                    "config": {"distance": 0}
+                }
+            ],
+            "edges": [
+                {"fromStep": "win", "fromPort": "windows", "toStep": "merge", "toPort": "intervals"}
+            ],
+            "scientificValidation": "not-provided"
+        }"#;
+        let fused_recipe = r#"{
+            "ref": {"id": "test.fused-win-vcf-bed-limit", "version": "0.1.0"},
+            "inputs": [
+                {"name": "genome", "toStep": "win", "toPort": "genome"},
+                {"name": "variants", "toStep": "isect", "toPort": "variants"}
+            ],
+            "steps": [
+                {
+                    "id": "win",
+                    "tool": {"id": "moonwater.bed-windows", "version": "1.0.0"},
+                    "config": {
+                        "emitName": false,
+                        "minWindowSize": 1,
+                        "stepSize": 10,
+                        "windowSize": 10
+                    }
+                },
+                {
+                    "id": "isect",
+                    "tool": {"id": "moonwater.vcf-bed-intersect", "version": "1.0.0"},
+                    "config": {
+                        "chromMismatchPolicy": "reject",
+                        "mode": "keep"
+                    }
+                },
+                {
+                    "id": "stats",
+                    "tool": {"id": "moonwater.vcf-stats", "version": "1.0.0"},
+                    "config": {}
+                }
+            ],
+            "edges": [
+                {"fromStep": "win", "fromPort": "windows", "toStep": "isect", "toPort": "regions"},
+                {"fromStep": "isect", "fromPort": "filtered", "toStep": "stats", "toPort": "variants"}
+            ],
+            "scientificValidation": "not-provided"
+        }"#;
+
+        let unfused_wasm = compile_recipe_str(
+            unfused_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("unfused-win-bed"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: false,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap()
+        .artifact_path
+        .unwrap();
+
+        let fused_wasm = compile_recipe_str(
+            fused_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("fused-win-vcf-bed"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap()
+        .artifact_path
+        .unwrap();
+
+        let probe_js = r#"
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const wasmPath = process.argv[1];
+const mod = new WebAssembly.Module(fs.readFileSync(wasmPath));
+const inst = new WebAssembly.Instance(mod, {});
+const ex = inst.exports;
+const mem = ex.memory;
+function allocWrite(bytes) {
+  const ptr = ex.mw_alloc(bytes.length);
+  assert.notEqual(ptr, 0);
+  new Uint8Array(mem.buffer, ptr, bytes.length).set(bytes);
+  return { ptr, len: bytes.length };
+}
+function readOut() {
+  return Buffer.from(new Uint8Array(mem.buffer, ex.mw_output_ptr(), ex.mw_output_len())).toString('utf8');
+}
+assert.equal(ex.mw_stream_port_order(), 0);
+const order = JSON.parse(readOut());
+const cfg = allocWrite(Buffer.from('{}'));
+const meta = allocWrite(Buffer.from('{"maxInputBytes":120}'));
+assert.equal(ex.mw_stream_begin(cfg.ptr, cfg.len, meta.ptr, meta.len), 0);
+const genome = Buffer.from('chr1\t500\n', 'utf8');
+const port = allocWrite(Buffer.from(order[0], 'utf8'));
+const body = allocWrite(genome);
+let st = ex.mw_stream_push(port.ptr, port.len, body.ptr, body.len);
+if (st === 0) {
+  st = ex.mw_stream_end_port(port.ptr, port.len);
+}
+assert.equal(st, 4, `expected status 4 (limit), got ${st}: ${readOut()}`);
+const err = JSON.parse(readOut());
+assert.equal(err.kind, 'input_too_large');
+"#;
+
+        for (label, wasm) in [
+            ("unfused-buffered", &unfused_wasm),
+            ("fused-vcf-aux", &fused_wasm),
+        ] {
+            let out = Command::new("node")
+                .arg("-e")
+                .arg(probe_js)
+                .arg(wasm)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{label} maxInputBytes probe failed:\nstdout={}\nstderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 }

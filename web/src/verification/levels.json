@@ -90,7 +90,7 @@
       "name": "bam-index",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 13,
+      "unitTests": 15,
       "oracle": "validation/bam-index/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -456,7 +456,7 @@
       "name": "mlp-infer",
       "domain": "inference",
       "maturity": "released",
-      "unitTests": 21,
+      "unitTests": 22,
       "oracle": "validation/mlp-infer/verify_reference.py",
       "crossCheck": [
         "torch"
@@ -599,7 +599,7 @@
       "name": "tabix-index",
       "domain": "variants",
       "maturity": "experimental",
-      "unitTests": 6,
+      "unitTests": 9,
       "oracle": "validation/tabix-index/verify_reference.py",
       "crossCheck": [
         "bgzip",
@@ -642,7 +642,7 @@
       "name": "vcf-concordance",
       "domain": "variants",
       "maturity": "released",
-      "unitTests": 19,
+      "unitTests": 20,
       "oracle": "validation/vcf-concordance/verify_reference.py",
       "crossCheck": [
         "bcftools"

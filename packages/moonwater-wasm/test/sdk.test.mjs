@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 import {
   DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
@@ -854,6 +857,197 @@ describe('ADR-0026 moonwater-stream-v2 variadic streaming (moonwater.bam-cat)', 
     assert.deepEqual(run7.inputDigests.alignments, {
       bytes: b1.byteLength + b2.byteLength,
       sha256: expectedVariadicSha,
+    });
+  });
+
+  it('runMoonwaterRecipe supports streaming gzip decompression with CLI-verifiable receipts and strict config rejections', async () => {
+    const resolveMod = (toolId, version) => readToolWasm(toolId, version);
+    const gzMod = readToolWasm('moonwater.gzip-decompress', '1.0.0');
+
+    // 1. Legacy single-input multi-step streaming recipe: fastq-qc-bundle.json
+    const fqRecipeText = readFileSync(join(recipesDir, 'fastq-qc-bundle.json'), 'utf8');
+    const fqPlain = new TextEncoder().encode(
+      '@r1\nACGTACGTACGTACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n'
+        + '@r2\nTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n',
+    );
+    const fqGz = new Uint8Array(gzipSync(fqPlain));
+
+    const fqPlainRes = await runMoonwaterRecipe({
+      recipe: fqRecipeText,
+      resolveModule: resolveMod,
+      inputs: { input: fqPlain },
+      chunkBytes: 17,
+    });
+    const fqGzRes = await runMoonwaterRecipe({
+      recipe: fqRecipeText,
+      resolveModule: resolveMod,
+      gzipDecompressModule: gzMod,
+      decompress: 'gzip',
+      inputs: { input: fqGz },
+      chunkBytes: 11,
+    });
+    assert.deepEqual(fqGzRes.outputBytes, fqPlainRes.outputBytes);
+    assert.deepEqual(fqGzRes.inputDigests.input, {
+      bytes: fqGz.byteLength,
+      sha256: sha256Hex(fqGz),
+    });
+    const fqParsed = JSON.parse(fqGzRes.receiptJson);
+    assert.equal(fqParsed.kind, 'recipe');
+    assert.equal(fqParsed.decompress, 'gzip');
+
+    // 2. Multi-input multi-step recipe: clinical-panel-vcf-qc.json (per-port gzip on variants)
+    const vcfRecipeText = readFileSync(join(recipesDir, 'clinical-panel-vcf-qc.json'), 'utf8');
+    const vcfPlain = new TextEncoder().encode(
+      '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        + 'chr1\t100\t.\tA\tG\t50\tPASS\t.\n'
+        + 'chr1\t200\t.\tC\tT\t10\tLowQual\t.\n',
+    );
+    const vcfGz = new Uint8Array(gzipSync(vcfPlain));
+    const bedPlain = new TextEncoder().encode('chr1\t50\t150\tpanel1\n');
+
+    const vcfPlainRes = await runMoonwaterRecipe({
+      recipe: vcfRecipeText,
+      resolveModule: resolveMod,
+      inputs: { variants: vcfPlain, panel: bedPlain },
+      chunkBytes: 13,
+    });
+    const vcfGzRes = await runMoonwaterRecipe({
+      recipe: vcfRecipeText,
+      resolveModule: resolveMod,
+      gzipDecompressModule: gzMod,
+      decompress: { variants: 'gzip' },
+      inputs: { variants: vcfGz, panel: bedPlain },
+      chunkBytes: 9,
+    });
+    assert.deepEqual(vcfGzRes.outputBytes, vcfPlainRes.outputBytes);
+    assert.deepEqual(vcfGzRes.inputDigests.variants, {
+      bytes: vcfGz.byteLength,
+      sha256: sha256Hex(vcfGz),
+    });
+    const vcfParsed = JSON.parse(vcfGzRes.receiptJson);
+    assert.equal(vcfParsed.kind, 'recipe');
+    assert.deepEqual(vcfParsed.decompress, { variants: 'gzip' });
+
+    // 3. Multi-input 3-sink DAG recipe: nanopore-multimodal-bam-prep.json
+    // Exercises both runSingleStep (repeats -> bed-intersect) and Step A non-probe port
+    // (sites -> bam-allele-counts) gzip decompression alongside uncompressed BAM + genome.
+    const mmRecipeText = readFileSync(join(recipesDir, 'nanopore-multimodal-bam-prep.json'), 'utf8');
+    const mmBam = readAsset('moonwater.bam-allele-counts/1.0.0/sample-default.bam');
+    const mmSitesPlain = readAsset('moonwater.bam-allele-counts/1.0.0/sites-default.vcf');
+    const mmSitesGz = new Uint8Array(gzipSync(mmSitesPlain));
+    const mmGenome = new TextEncoder().encode('chr1\t500\nchr2\t300\nchrM\t200\n');
+    const mmRepeatsPlain = new TextEncoder().encode('chr1\t0\t50\n');
+    const mmRepeatsGz = new Uint8Array(gzipSync(mmRepeatsPlain));
+
+    const mmPlainRes = await runMoonwaterRecipe({
+      recipe: mmRecipeText,
+      resolveModule: resolveMod,
+      inputs: { alignments: mmBam, genome: mmGenome, repeats: mmRepeatsPlain, sites: mmSitesPlain },
+      chunkBytes: 17,
+    });
+    const mmGzRes = await runMoonwaterRecipe({
+      recipe: mmRecipeText,
+      resolveModule: resolveMod,
+      decompress: { repeats: 'gzip', sites: 'gzip' },
+      inputs: { alignments: mmBam, genome: mmGenome, repeats: mmRepeatsGz, sites: mmSitesGz },
+      chunkBytes: 11,
+    });
+    assert.deepEqual(mmGzRes.outputBytes, mmPlainRes.outputBytes);
+    const mmParsed = JSON.parse(mmGzRes.receiptJson);
+    assert.equal(mmParsed.kind, 'recipe');
+    assert.deepEqual(mmParsed.decompress, { repeats: 'gzip', sites: 'gzip' });
+
+    // Cross-check emitted ADR-0009 multi-sink bundle receipts against native CLI when built.
+    const cliCandidates = [
+      join(repoRoot, 'target/debug/moonwater'),
+      join(repoRoot, 'target/release/moonwater'),
+    ];
+    const cliBin = cliCandidates.find((p) => existsSync(p));
+    if (cliBin) {
+      const tmp = mkdtempSync(join(tmpdir(), 'mw-wasm-recipe-gz-'));
+      try {
+        const fqGzPath = join(tmp, 'in.fastq.gz');
+        const fqRecPath = join(tmp, 'fq.receipt.json');
+        writeFileSync(fqGzPath, fqGz);
+        writeFileSync(fqRecPath, fqGzRes.receiptJson);
+        execFileSync(cliBin, [
+          'verify-receipt',
+          fqRecPath,
+          '--recipe',
+          join(recipesDir, 'fastq-qc-bundle.json'),
+          '--input',
+          fqGzPath,
+        ]);
+
+        const mmBamPath = join(tmp, 'alignments.bam');
+        const mmGenomePath = join(tmp, 'genome.chrom.sizes');
+        const mmRepeatsPath = join(tmp, 'repeats.bed.gz');
+        const mmSitesPath = join(tmp, 'sites.vcf.gz');
+        const mmOutPath = join(tmp, 'mm.bundle.json');
+        const mmRecPath = join(tmp, 'mm.receipt.json');
+        writeFileSync(mmBamPath, mmBam);
+        writeFileSync(mmGenomePath, mmGenome);
+        writeFileSync(mmRepeatsPath, mmRepeatsGz);
+        writeFileSync(mmSitesPath, mmSitesGz);
+        writeFileSync(mmOutPath, mmGzRes.outputBytes);
+        writeFileSync(mmRecPath, mmGzRes.receiptJson);
+        execFileSync(cliBin, [
+          'verify-receipt',
+          mmRecPath,
+          '--recipe',
+          join(recipesDir, 'nanopore-multimodal-bam-prep.json'),
+          '--input-port',
+          `alignments=${mmBamPath}`,
+          '--input-port',
+          `genome=${mmGenomePath}`,
+          '--input-port',
+          `repeats=${mmRepeatsPath}`,
+          '--input-port',
+          `sites=${mmSitesPath}`,
+          '--output',
+          mmOutPath,
+        ]);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+
+    // 3. Strict config error rejections (kind: 'config', status: 3).
+    const assertConfigReject = async (opts) => {
+      await assert.rejects(
+        () => runMoonwaterRecipe(opts),
+        (err) => err instanceof MoonwaterWasmError && err.kind === 'config' && err.status === 3,
+      );
+    };
+    await assertConfigReject({
+      recipe: fqRecipeText,
+      resolveModule: resolveMod,
+      decompress: 'bgzf',
+      inputs: { input: fqGz },
+    });
+    await assertConfigReject({
+      recipe: vcfRecipeText,
+      resolveModule: resolveMod,
+      decompress: 'gzip',
+      inputs: { variants: vcfGz, panel: bedPlain },
+    });
+    await assertConfigReject({
+      recipe: vcfRecipeText,
+      resolveModule: resolveMod,
+      decompress: { nonexistent: 'gzip' },
+      inputs: { variants: vcfGz, panel: bedPlain },
+    });
+    const somRecipeText = readFileSync(join(recipesDir, 'somatic-panel-tumor-normal-qc.json'), 'utf8');
+    await assertConfigReject({
+      recipe: somRecipeText,
+      resolveModule: resolveMod,
+      decompress: { tumor_alignments: 'gzip' },
+      inputs: {
+        tumor_alignments: new Uint8Array(),
+        normal_alignments: new Uint8Array(),
+        panel_targets: bedPlain,
+        fingerprint_sites: vcfPlain,
+      },
     });
   });
 });

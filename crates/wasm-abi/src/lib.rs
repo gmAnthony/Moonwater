@@ -218,6 +218,68 @@ pub unsafe fn abi_dealloc(ptr: u32, len: u32) {
     }
 }
 
+fn output_backing_overlaps(ptr: usize, len: usize) -> bool {
+    if len == 0 {
+        return false;
+    }
+    OUTPUT.with(|cell| {
+        let buf = cell.borrow();
+        let cap = buf.capacity();
+        if cap == 0 {
+            return false;
+        }
+        let base = buf.as_ptr() as usize;
+        ptr < base.saturating_add(cap) && base < ptr.saturating_add(len)
+    })
+}
+
+/// Validate a `(ptr, len)` pair at native `usize` width and construct an immutable slice.
+///
+/// # Safety
+/// For `len > 0`, `[ptr .. ptr + len]` must point to valid initialized bytes
+/// that are disjoint from `OUTPUT` for the duration of the returned borrow.
+unsafe fn borrow_host_slice_usize<'a>(ptr: usize, len: u32) -> Result<&'a [u8], AbiError> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr == 0 {
+        return Err(AbiError::config("null pointer with non-zero length"));
+    }
+    let len_usize = len as usize;
+    if ptr.checked_add(len_usize).is_none() {
+        return Err(AbiError::config("pointer + length overflowed"));
+    }
+    if len_usize > MAX_ALLOC_BYTES {
+        return Err(AbiError::limit(
+            "limit_exceeded",
+            format!("input slice exceeds {MAX_ALLOC_BYTES} byte ABI limit"),
+        ));
+    }
+    if ptr == ZERO_LEN_SENTINEL as usize {
+        return Err(AbiError::config(
+            "zero-length sentinel pointer with non-zero length",
+        ));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mem_bytes = (core::arch::wasm32::memory_size(0) as u64) * 65_536;
+        if (ptr as u64).saturating_add(u64::from(len)) > mem_bytes {
+            return Err(AbiError::config(
+                "input slice exceeds WebAssembly linear memory bounds",
+            ));
+        }
+    }
+    if output_backing_overlaps(ptr, len_usize) {
+        return Err(AbiError::config(
+            "input slice overlaps module-owned output buffer",
+        ));
+    }
+    // SAFETY: Non-null, not ZERO_LEN_SENTINEL, checked against pointer+len overflow,
+    // MAX_ALLOC_BYTES, wasm32 linear-memory bounds, and OUTPUT backing overlap;
+    // host guarantees `[ptr .. ptr + len]` is initialized memory.
+    Ok(unsafe { std::slice::from_raw_parts(ptr as *const u8, len_usize) })
+}
+
 /// Validate a `(ptr, len)` pair from the WASM host and construct an immutable slice.
 ///
 /// # Safety
@@ -227,21 +289,12 @@ unsafe fn borrow_host_slice<'a>(ptr: u32, len: u32) -> Result<&'a [u8], AbiError
     if len == 0 {
         return Ok(&[]);
     }
-    if ptr == 0 {
-        return Err(AbiError::config("null pointer with non-zero length"));
-    }
     if ptr.checked_add(len).is_none() {
         return Err(AbiError::config("pointer + length overflowed u32"));
     }
-    if (len as usize) > MAX_ALLOC_BYTES {
-        return Err(AbiError::limit(
-            "limit_exceeded",
-            format!("input slice exceeds {MAX_ALLOC_BYTES} byte ABI limit"),
-        ));
-    }
-    // SAFETY: Non-null, checked against u32 overflow and MAX_ALLOC_BYTES;
-    // host guarantees `[ptr .. ptr + len]` is initialized linear memory.
-    Ok(unsafe { std::slice::from_raw_parts(ptr as usize as *const u8, len as usize) })
+    // SAFETY: `u32` overflow verified above; all remaining invariants are checked
+    // in `borrow_host_slice_usize`.
+    unsafe { borrow_host_slice_usize(ptr as usize, len) }
 }
 
 /// Execute a pure Rust handler against host-supplied linear-memory slices.
@@ -2281,6 +2334,111 @@ mod tests {
         assert_eq!(stream_finish_abi(), STATUS_OK);
         out.extend_from_slice(&output_bytes());
         assert_eq!(out, b"HELLO\nWORLD\n|targets=0;lines=2");
+
+        // execute_abi (v1) round-trip + OUTPUT overlap rejection.
+        let (ip, il) = alloc_copy(b"abc");
+        let (cp2, cl2) = alloc_copy(b"{}");
+        assert_eq!(
+            unsafe {
+                execute_abi(ip, il, cp2, cl2, |input, _cfg| {
+                    Ok(input.to_ascii_uppercase())
+                })
+            },
+            STATUS_OK
+        );
+        assert_eq!(output_bytes(), b"ABC");
+        let out_p = output_ptr();
+        let out_l = output_len();
+        assert_ne!(out_p, 0);
+        assert_eq!(
+            unsafe {
+                execute_abi(out_p, out_l, cp2, cl2, |input, _cfg| {
+                    Ok(input.to_ascii_uppercase())
+                })
+            },
+            STATUS_CONFIG
+        );
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("overlaps module-owned output buffer"));
+
+        // execute_abi_v2 round-trip.
+        let env = encode_multi_inputs(&[("a", b"hi"), ("b", b"ok")]).unwrap();
+        let (ep, el) = alloc_copy(&env);
+        assert_eq!(
+            unsafe {
+                execute_abi_v2(ep, el, cp2, cl2, |ports, _cfg| {
+                    let mut v = Vec::new();
+                    for (k, d) in ports {
+                        v.extend_from_slice(k.as_bytes());
+                        v.push(b'=');
+                        v.extend_from_slice(d);
+                        v.push(b';');
+                    }
+                    Ok(v)
+                })
+            },
+            STATUS_OK
+        );
+        assert_eq!(output_bytes(), b"a=hi;b=ok;");
+        unsafe {
+            abi_dealloc(ep, el);
+            abi_dealloc(ip, il);
+            abi_dealloc(cp2, cl2);
+        }
+
+        // stream_v2 linear-memory round-trip + OUTPUT overlap rejection on stream_push_abi.
+        static SPECS_V2: &[StreamPortSpec] = &[StreamPortSpec::variadic("items", 1)];
+        let (cv2, cv2l) = alloc_copy(b"{}");
+        let (mv2, mv2l) = alloc_copy(b"{}");
+        let (pv2, pv2l) = alloc_copy(b"items");
+        let (dv2, dv2l) = alloc_copy(b"xy\n");
+        assert_eq!(
+            unsafe {
+                stream_begin_v2_abi(SPECS_V2, cv2, cv2l, mv2, mv2l, |_, _| {
+                    Ok(Box::new(MockVariadicSession {
+                        items: 0,
+                        cur: Vec::new(),
+                    }))
+                })
+            },
+            STATUS_OK
+        );
+        assert_eq!(unsafe { stream_push_abi(pv2, pv2l, dv2, dv2l) }, STATUS_OK);
+        assert_eq!(unsafe { stream_end_item_abi(pv2, pv2l) }, STATUS_OK);
+        assert_eq!(output_bytes(), b"xy\n");
+        let out_p2 = output_ptr();
+        let out_l2 = output_len();
+        assert_eq!(
+            unsafe { stream_push_abi(pv2, pv2l, out_p2, out_l2) },
+            STATUS_CONFIG
+        );
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("overlaps module-owned output buffer"));
+        unsafe {
+            abi_dealloc(dv2, dv2l);
+            abi_dealloc(pv2, pv2l);
+            abi_dealloc(mv2, mv2l);
+            abi_dealloc(cv2, cv2l);
+        }
+
+        // ZERO_LEN_SENTINEL with non-zero len and out-of-bounds wasm32 linear memory.
+        assert_eq!(
+            unsafe { stream_push_abi(ZERO_LEN_SENTINEL, 4, 0, 0) },
+            STATUS_CONFIG
+        );
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mem_bytes = (core::arch::wasm32::memory_size(0) as u32).saturating_mul(65_536);
+            assert_eq!(
+                unsafe { stream_push_abi(mem_bytes.saturating_sub(2), 4, 0, 0) },
+                STATUS_CONFIG
+            );
+            assert!(String::from_utf8(output_bytes())
+                .unwrap()
+                .contains("linear memory bounds"));
+        }
     }
 
     #[test]
@@ -2425,7 +2583,7 @@ mod tests {
         let mut first = warm.clone();
         first.push(b'\n');
         assert_eq!(stream_push_slice(b"alignments", &first), STATUS_OK);
-        let warmed_ptr = output_ptr();
+        let warmed_ptr = OUTPUT.with(|cell| cell.borrow().as_ptr() as usize);
         let warmed_cap = OUTPUT.with(|cell| cell.borrow().capacity());
         assert_ne!(warmed_ptr, 0);
         assert!(warmed_cap >= 1024);
@@ -2436,7 +2594,10 @@ mod tests {
                 stream_push_slice(b"alignments", b"smaller line\n"),
                 STATUS_OK
             );
-            assert_eq!(output_ptr(), warmed_ptr);
+            assert_eq!(
+                OUTPUT.with(|cell| cell.borrow().as_ptr() as usize),
+                warmed_ptr
+            );
             assert_eq!(OUTPUT.with(|cell| cell.borrow().capacity()), warmed_cap);
             assert_eq!(output_bytes(), b"SMALLER LINE\n");
         }
@@ -2591,5 +2752,70 @@ mod tests {
             STATUS_OK
         );
         assert_eq!(stream_end_item_slice(b"header"), STATUS_CONFIG);
+    }
+
+    #[test]
+    fn host_slice_guards_reject_sentinel_overflow_and_output_overlap() {
+        // Zero-length sentinel with non-zero length -> STATUS_CONFIG.
+        let err = unsafe { borrow_host_slice_usize(ZERO_LEN_SENTINEL as usize, 4) }.unwrap_err();
+        assert_eq!(err.status, STATUS_CONFIG);
+        assert!(err.message.contains("zero-length sentinel"));
+
+        // Size > MAX_ALLOC_BYTES still maps to STATUS_LIMIT even when ptr == ZERO_LEN_SENTINEL.
+        let err = unsafe {
+            borrow_host_slice_usize(ZERO_LEN_SENTINEL as usize, (MAX_ALLOC_BYTES + 1) as u32)
+        }
+        .unwrap_err();
+        assert_eq!(err.status, STATUS_LIMIT);
+
+        // Pointer + length overflow -> STATUS_CONFIG.
+        let err = unsafe { borrow_host_slice_usize(usize::MAX - 1, 4) }.unwrap_err();
+        assert_eq!(err.status, STATUS_CONFIG);
+        let err32 = unsafe { borrow_host_slice(u32::MAX - 1, 4) }.unwrap_err();
+        assert_eq!(err32.status, STATUS_CONFIG);
+
+        // Disjoint heap allocation succeeds and round-trips through execute/stream semantics.
+        let payload = b"moonwater\n";
+        let layout = Layout::from_size_align(payload.len(), 1).unwrap();
+        let raw_ptr = unsafe { alloc(layout) };
+        assert!(!raw_ptr.is_null());
+        unsafe {
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), raw_ptr, payload.len());
+            let borrowed = borrow_host_slice_usize(raw_ptr as usize, payload.len() as u32).unwrap();
+            assert_eq!(borrowed, payload);
+            dealloc(raw_ptr, layout);
+        }
+
+        // Exact overlap, partial overlap, and cleared-buffer capacity overlap with OUTPUT -> STATUS_CONFIG.
+        set_output(vec![b'x'; 64]);
+        let (out_addr, out_len, out_cap) = OUTPUT.with(|cell| {
+            let b = cell.borrow();
+            (b.as_ptr() as usize, b.len() as u32, b.capacity())
+        });
+        assert!(out_cap >= 64);
+        assert_eq!(
+            unsafe { borrow_host_slice_usize(out_addr, out_len) }
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            unsafe { borrow_host_slice_usize(out_addr + 8, 4) }
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        // Overlapping the spare capacity after clearing OUTPUT is also rejected.
+        let _ = take_output_buf();
+        OUTPUT.with(|cell| {
+            let mut b = cell.borrow_mut();
+            b.reserve(64);
+        });
+        let spare_addr = OUTPUT.with(|cell| cell.borrow().as_ptr() as usize);
+        let spare_err = unsafe { borrow_host_slice_usize(spare_addr, 4) }.unwrap_err();
+        assert_eq!(spare_err.status, STATUS_CONFIG);
+        assert!(spare_err
+            .message
+            .contains("overlaps module-owned output buffer"));
     }
 }

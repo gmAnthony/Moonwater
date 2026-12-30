@@ -18,6 +18,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 use crate::compile_recipe::{compile_recipe_str, CompileOptions, CompileProfile, CompileTarget};
 use crate::doctor;
@@ -29,13 +30,14 @@ use crate::receipt::{
 };
 use crate::registry::{
     check_recipe, find_tool, list_tools_json, plan_recipe_waves, run_bed_nuc_indexed, run_recipe,
-    run_recipe_multi, run_tool, run_tool_multi, run_vcf_normalize_indexed, tool_input_ports,
-    validate_tool_config, validated_recipe_json, CliError, ExecLimits, RecipeEdgeFlowKind,
+    run_recipe_multi, run_recipe_named_outputs, run_tool, run_tool_multi, run_tool_variadic,
+    run_vcf_normalize_indexed, tool_input_port_specs, tool_input_ports, validate_tool_config,
+    validated_recipe_json, CliError, ExecLimits, RecipeEdgeFlowKind, RecipeInputStreams,
     ValidatedRecipe, EXIT_OK,
 };
 use crate::sha256::{
-    hash_reader, hex_digest, HashingBufReader, Sha256, SharedHashingBufReader,
-    DEFAULT_IO_BUFFER_BYTES,
+    hash_reader, hex_digest, BufferedHashingWriter, HashingBufReader, Sha256,
+    SharedHashingBufReader, DEFAULT_IO_BUFFER_BYTES,
 };
 use crate::vendor;
 
@@ -1445,17 +1447,17 @@ fn handle_tools_list() -> String {
         (
             "moonwater_run_tool",
             "Execute a pinned Moonwater microtool with explicit scientific config and optional gzip decompression, returning output digest, bounded inline UTF-8 preview, and optional ADR-0008 SHA-256 receipt.",
-            r#"{"additionalProperties":false,"properties":{"config":{"description":"Exact scientific config JSON object or raw JSON string (default {})."},"decompress":{"description":"Explicit opt-in decompression for single-input tools (gzip).","enum":["gzip"],"type":"string"},"decompress_ports":{"additionalProperties":{"enum":["gzip"],"type":"string"},"description":"Per-port explicit opt-in gzip decompression map.","type":"object"},"emit_receipt":{"description":"Include ADR-0008 SHA-256 receipt in response (default true).","type":"boolean"},"input_base64":{"description":"Inline base64 input bytes for single-input tools (e.g. small .gz or .bam).","type":"string"},"input_path":{"description":"Input file path for single-input tools (sandboxed inside --root when set).","type":"string"},"input_ports":{"additionalProperties":{"description":"Port binding: file path string or object with exactly one of {path}, {utf8}, or {base64}."},"description":"Named input port bindings for multi-input (or single-input) tools.","type":"object"},"input_utf8":{"description":"Inline UTF-8 input content for single-input tools.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits (never alter scientific output).","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional destination file path (disabled in --read-only mode).","type":"string"},"receipt_path":{"description":"Optional ADR-0008 receipt JSON output path (disabled in --read-only mode).","type":"string"},"reference_fai_path":{"description":"Optional SAMtools .fai index for indexed vcf-normalize or bed-nuc execution (requires reference port bound to a path).","type":"string"},"tool":{"description":"Tool identifier (<id> or <id>@<version>).","type":"string"}},"required":["tool"],"type":"object"}"#,
+            r#"{"additionalProperties":false,"properties":{"config":{"description":"Exact scientific config JSON object or raw JSON string (default {})."},"decompress":{"description":"Explicit opt-in decompression for single-input tools (gzip).","enum":["gzip"],"type":"string"},"decompress_ports":{"additionalProperties":{"enum":["gzip"],"type":"string"},"description":"Per-port explicit opt-in gzip decompression map.","type":"object"},"emit_receipt":{"description":"Include ADR-0008 SHA-256 receipt in response (default true).","type":"boolean"},"input_base64":{"description":"Inline base64 input bytes for single-input tools (e.g. small .gz or .bam).","type":"string"},"input_path":{"description":"Input file path for single-input tools (sandboxed inside --root when set).","type":"string"},"input_ports":{"additionalProperties":{"description":"Port binding: file path string, object with exactly one of {path}, {utf8}, or {base64}, or an ordered array of such sources for variadic ports (ADR-0026)."},"description":"Named input port bindings for multi-input, variadic, or single-input tools.","type":"object"},"input_utf8":{"description":"Inline UTF-8 input content for single-input tools.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits (never alter scientific output).","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional destination file path (disabled in --read-only mode).","type":"string"},"receipt_path":{"description":"Optional ADR-0008 receipt JSON output path (disabled in --read-only mode).","type":"string"},"reference_fai_path":{"description":"Optional SAMtools .fai index for indexed vcf-normalize or bed-nuc execution (requires reference port bound to a path).","type":"string"},"tool":{"description":"Tool identifier (<id> or <id>@<version>).","type":"string"}},"required":["tool"],"type":"object"}"#,
         ),
         (
             "moonwater_run_recipe",
-            "Validate and execute a single-input, fan-out, or multi-port DAG recipe in-process, returning output digest, bounded inline UTF-8 preview, and optional ADR-0008 SHA-256 receipt.",
-            r#"{"additionalProperties":false,"properties":{"decompress":{"description":"Explicit opt-in decompression for single-input recipes (gzip).","enum":["gzip"],"type":"string"},"decompress_ports":{"additionalProperties":{"enum":["gzip"],"type":"string"},"description":"Per-port explicit opt-in gzip decompression map.","type":"object"},"emit_receipt":{"description":"Include ADR-0008 SHA-256 receipt in response (default true).","type":"boolean"},"input_base64":{"description":"Inline base64 input bytes for single-input recipes.","type":"string"},"input_path":{"description":"Input file path for single-input recipes.","type":"string"},"input_ports":{"additionalProperties":{"description":"Port binding: file path string or object with exactly one of {path}, {utf8}, or {base64}."},"description":"Named input port bindings for multi-input recipes.","type":"object"},"input_utf8":{"description":"Inline UTF-8 input content for single-input recipes.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits (never alter scientific output).","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional destination file path (disabled in --read-only mode).","type":"string"},"receipt_path":{"description":"Optional ADR-0008 receipt JSON output path (disabled in --read-only mode).","type":"string"},"recipe":{"description":"Recipe JSON object or raw JSON string."},"recipe_path":{"description":"Path to recipe JSON file.","type":"string"}},"type":"object"}"#,
+            "Validate and execute a single-input, fan-out, multi-port, variadic, or named-output DAG recipe in-process, returning output digest(s), bounded inline UTF-8 preview, and optional ADR-0008 SHA-256 receipt.",
+            r#"{"additionalProperties":false,"properties":{"decompress":{"description":"Explicit opt-in decompression for single-input recipes (gzip).","enum":["gzip"],"type":"string"},"decompress_ports":{"additionalProperties":{"enum":["gzip"],"type":"string"},"description":"Per-port explicit opt-in gzip decompression map.","type":"object"},"emit_receipt":{"description":"Include ADR-0008 SHA-256 receipt in response (default true).","type":"boolean"},"input_base64":{"description":"Inline base64 input bytes for single-input recipes.","type":"string"},"input_path":{"description":"Input file path for single-input recipes.","type":"string"},"input_ports":{"additionalProperties":{"description":"Port binding: file path string, object with exactly one of {path}, {utf8}, or {base64}, or an ordered array of such sources for variadic ports (ADR-0026)."},"description":"Named input port bindings for multi-input or variadic recipes.","type":"object"},"input_utf8":{"description":"Inline UTF-8 input content for single-input recipes.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits (never alter scientific output).","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional destination file path (disabled in --read-only mode).","type":"string"},"output_ports":{"additionalProperties":{"type":"string"},"description":"Optional per-port destination file paths for ADR-0026 recipes declaring named outputs (disabled in --read-only mode).","type":"object"},"receipt_path":{"description":"Optional ADR-0008 receipt JSON output path (disabled in --read-only mode).","type":"string"},"recipe":{"description":"Recipe JSON object or raw JSON string."},"recipe_path":{"description":"Path to recipe JSON file.","type":"string"}},"type":"object"}"#,
         ),
         (
             "moonwater_verify_receipt",
-            "Offline-verify an ADR-0008 SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe, optionally verifying an output artifact file.",
-            r#"{"additionalProperties":false,"properties":{"input_base64":{"description":"Inline base64 input bytes for single-input receipts.","type":"string"},"input_path":{"description":"Input file path for single-input receipts.","type":"string"},"input_ports":{"additionalProperties":{"description":"Port binding: file path string or object with exactly one of {path}, {utf8}, or {base64}."},"description":"Named input port bindings for multi-input receipts.","type":"object"},"input_utf8":{"description":"Inline UTF-8 input content for single-input receipts.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits.","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional existing output artifact file to compare against receipt.output.","type":"string"},"receipt":{"description":"ADR-0008 receipt JSON object or raw JSON string."},"receipt_path":{"description":"Path to receipt JSON file.","type":"string"},"recipe":{"description":"Recipe JSON object or raw JSON string (required for recipe receipts).","type":"string"},"recipe_path":{"description":"Path to recipe JSON file (required for recipe receipts)."}},"type":"object"}"#,
+            "Offline-verify an ADR-0008 SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe, optionally verifying output artifact file(s).",
+            r#"{"additionalProperties":false,"properties":{"input_base64":{"description":"Inline base64 input bytes for single-input receipts.","type":"string"},"input_path":{"description":"Input file path for single-input receipts.","type":"string"},"input_ports":{"additionalProperties":{"description":"Port binding: file path string, object with exactly one of {path}, {utf8}, or {base64}, or an ordered array of such sources for variadic ports (ADR-0026)."},"description":"Named input port bindings for multi-input or variadic receipts.","type":"object"},"input_utf8":{"description":"Inline UTF-8 input content for single-input receipts.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits.","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional existing output artifact file to compare against receipt.output.","type":"string"},"output_ports":{"additionalProperties":{"type":"string"},"description":"Optional existing per-port output artifact files to compare against receipt.outputs.","type":"object"},"receipt":{"description":"ADR-0008 receipt JSON object or raw JSON string."},"receipt_path":{"description":"Path to receipt JSON file.","type":"string"},"recipe":{"description":"Recipe JSON object or raw JSON string (required for recipe receipts).","type":"string"},"recipe_path":{"description":"Path to recipe JSON file (required for recipe receipts)."}},"type":"object"}"#,
         ),
         (
             "moonwater_redact_reproducer",
@@ -1740,11 +1742,118 @@ fn tool_run_tool(
     let config_canonical_val = parse_json(&config_raw)
         .map_err(|e| CliError::config(format!("invalid config JSON: {e}")).with_tool(tool.id))?;
 
+    let declared_port_specs = tool_input_port_specs(tool)?;
     let declared_ports = tool_input_ports(tool)?;
     let mut input_ports = parse_input_ports_arg(args, ctx)?;
     let single_input = parse_optional_single_input(args, ctx)?;
 
-    let (input_digests, receipt_decompress, output_result) = if declared_ports.len() > 1 {
+    let (input_digests, receipt_decompress, output_result) = if declared_port_specs
+        .iter()
+        .any(|p| p.variadic)
+    {
+        if reference_fai.is_some() {
+            return Err(CliError::usage(format!(
+                "`reference_fai_path` is only supported by `moonwater.vcf-normalize` and `moonwater.bed-nuc`, not `{}`",
+                tool.id
+            ))
+            .with_tool(tool.id));
+        }
+        if decompress.is_some() || !decompress_ports.is_empty() {
+            return Err(CliError::config(format!(
+                "cannot combine `decompress` / `decompress_ports` with variadic tool {}",
+                tool.id
+            ))
+            .with_tool(tool.id));
+        }
+        if declared_port_specs.len() != 1 {
+            return Err(CliError::usage(format!(
+                "tool {}@{} has unsupported multi-port variadic layout",
+                tool.id, tool.version
+            ))
+            .with_tool(tool.id));
+        }
+        let vspec = &declared_port_specs[0];
+        let items = if let Some(src) = single_input {
+            if !input_ports.is_empty() {
+                return Err(CliError::usage(
+                    "cannot combine `input_ports` with `input_utf8`/`input_path`/`input_base64`",
+                )
+                .with_tool(tool.id));
+            }
+            vec![src]
+        } else {
+            for provided in input_ports.keys() {
+                if provided != &vspec.name {
+                    return Err(CliError::usage(format!(
+                        "unknown input port `{provided}` for {}@{}",
+                        tool.id, tool.version
+                    ))
+                    .with_tool(tool.id)
+                    .with_port(provided));
+                }
+            }
+            match input_ports.remove(&vspec.name) {
+                Some(PortInputValue::Single(src)) => vec![src],
+                Some(PortInputValue::Variadic(v)) => v,
+                None => Vec::new(),
+            }
+        };
+        if (items.len() as u64) < vspec.min_items {
+            return Err(CliError::config_kind(
+                "too_few_input_items",
+                format!(
+                    "variadic port `{}` requires at least {} item(s) for {}@{}",
+                    vspec.name, vspec.min_items, tool.id, tool.version
+                ),
+            )
+            .with_tool(tool.id)
+            .with_port(&vspec.name));
+        }
+
+        let item_digests_rc = std::rc::Rc::new(std::cell::RefCell::new(Vec::with_capacity(
+            if emit_receipt { items.len() } else { 0 },
+        )));
+        let readers = items.iter().map(|src| LazyMcpItemReader {
+            src: src.clone(),
+            inner: None,
+            hasher: if emit_receipt {
+                Some((Sha256::new(), 0))
+            } else {
+                None
+            },
+            digests: if emit_receipt {
+                Some(std::rc::Rc::clone(&item_digests_rc))
+            } else {
+                None
+            },
+            finalized: false,
+        });
+        let out_res = run_with_output(output_path.as_deref(), ctx.max_inline_bytes, |mut w| {
+            run_tool_variadic(tool, config_bytes, &vspec.name, readers, &mut w, &limits)
+        })?;
+        let mut digests = BTreeMap::new();
+        if emit_receipt {
+            let collected = item_digests_rc.borrow();
+            let final_items = if collected.len() == items.len() {
+                collected.clone()
+            } else {
+                drop(collected);
+                let mut full = Vec::with_capacity(items.len());
+                for item in &items {
+                    full.push(
+                        hash_input_source(item)
+                            .map_err(|e| e.with_tool(tool.id).with_port(&vspec.name))?,
+                    );
+                }
+                full
+            };
+            digests.insert(
+                vspec.name.clone(),
+                StreamDigest::from_variadic_items(&final_items)?,
+            );
+        }
+        (digests, ReceiptDecompress::None, out_res)
+    } else if declared_ports.len() > 1 {
         if single_input.is_some() {
             return Err(CliError::usage(format!(
                 "{} takes multiple named inputs; use `input_ports` instead of `input_utf8`/`input_path`/`input_base64`",
@@ -1798,6 +1907,14 @@ fn tool_run_tool(
             }
         }
 
+        let mut single_ports = BTreeMap::new();
+        for (port_name, val) in &input_ports {
+            single_ports.insert(
+                port_name.clone(),
+                expect_single_source(port_name, val, Some(tool.id))?,
+            );
+        }
+
         let rdec = make_receipt_decompress(None, &decompress_ports);
         if let Some(fai_path) = reference_fai.as_deref() {
             if !matches!(tool.id, "moonwater.vcf-normalize" | "moonwater.bed-nuc") {
@@ -1807,7 +1924,7 @@ fn tool_run_tool(
                 ))
                 .with_tool(tool.id));
             }
-            let ref_src = input_ports.get("reference").ok_or_else(|| {
+            let ref_src = single_ports.get("reference").ok_or_else(|| {
                 CliError::usage("missing required input port `reference`")
                     .with_tool(tool.id)
                     .with_port("reference")
@@ -1831,7 +1948,7 @@ fn tool_run_tool(
             } else {
                 "intervals"
             };
-            let sec_src = input_ports.get(secondary_port).ok_or_else(|| {
+            let sec_src = single_ports.get(secondary_port).ok_or_else(|| {
                 CliError::usage(format!("missing required input port `{secondary_port}`"))
                     .with_tool(tool.id)
                     .with_port(secondary_port)
@@ -1894,7 +2011,7 @@ fn tool_run_tool(
             let mut readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
             let mut handles = BTreeMap::new();
             let mut pre_digests = BTreeMap::new();
-            for (port_name, src) in &input_ports {
+            for (port_name, src) in &single_ports {
                 let codec = decompress_ports.get(port_name).copied();
                 let opened =
                     open_input_source(tool.id, port_name, src, codec, &limits, emit_receipt)?;
@@ -2044,6 +2161,7 @@ fn tool_run_recipe(
     let emit_receipt = optional_bool(args, "emit_receipt")?.unwrap_or(true);
     let output_path_raw = optional_str(args, "output_path")?;
     let receipt_path_raw = optional_str(args, "receipt_path")?;
+    let output_ports_map = parse_output_ports_arg(args, ctx, true)?;
 
     if output_path_raw.is_some() {
         ctx.require_writable("output_path")?;
@@ -2070,6 +2188,288 @@ fn tool_run_recipe(
 
     let mut input_ports = parse_input_ports_arg(args, ctx)?;
     let single_input = parse_optional_single_input(args, ctx)?;
+
+    if validated.has_explicit_outputs() {
+        if output_path_raw.is_some() {
+            return Err(CliError::usage(format!(
+                "recipe {}@{} declares named `outputs`; use `output_ports` instead of `output_path`",
+                validated.id, validated.version
+            )));
+        }
+        if single_input.is_some() {
+            return Err(CliError::usage(format!(
+                "recipe {}@{} declares named `inputs`; use `input_ports` instead of `input_utf8`/`input_path`/`input_base64`",
+                validated.id, validated.version
+            )));
+        }
+        if decompress.is_some() {
+            return Err(CliError::config(format!(
+                "`decompress` is not supported for multi-input recipe {}@{} (use `decompress_ports`)",
+                validated.id, validated.version
+            )));
+        }
+        for provided in output_ports_map.keys() {
+            if !validated.outputs.iter().any(|b| b.name == *provided) {
+                return Err(CliError::usage(format!(
+                    "unknown output port `{provided}` for recipe {}@{}",
+                    validated.id, validated.version
+                ))
+                .with_port(provided));
+            }
+        }
+        for provided in input_ports.keys() {
+            if !validated.input_specs.contains_key(provided) {
+                return Err(CliError::usage(format!(
+                    "unknown input port `{provided}` for recipe {}@{}",
+                    validated.id, validated.version
+                ))
+                .with_port(provided));
+            }
+        }
+        for port_name in decompress_ports.keys() {
+            match validated.input_specs.get(port_name) {
+                None => {
+                    return Err(CliError::usage(format!(
+                        "unknown `decompress_ports` port `{port_name}` for recipe {}@{}",
+                        validated.id, validated.version
+                    ))
+                    .with_port(port_name));
+                }
+                Some(spec) if spec.variadic => {
+                    return Err(CliError::config(format!(
+                        "cannot combine `decompress_ports` with variadic input port `{port_name}` on recipe {}@{}",
+                        validated.id, validated.version
+                    ))
+                    .with_port(port_name));
+                }
+                Some(_) => {}
+            }
+        }
+
+        let mut streams = RecipeInputStreams::default();
+        let mut single_handles = BTreeMap::new();
+        let mut single_pre_digests = BTreeMap::new();
+        let mut variadic_pre_digests: BTreeMap<String, Vec<StreamDigest>> = BTreeMap::new();
+
+        for (port_name, spec) in &validated.input_specs {
+            let val = input_ports.get(port_name).ok_or_else(|| {
+                CliError::usage(format!(
+                    "missing required input port `{port_name}` for recipe {}@{}",
+                    validated.id, validated.version
+                ))
+                .with_port(port_name)
+            })?;
+            if spec.variadic {
+                let items: Vec<InputSource> = match val {
+                    PortInputValue::Single(src) => vec![src.clone()],
+                    PortInputValue::Variadic(v) => v.clone(),
+                };
+                if (items.len() as u64) < spec.min_items {
+                    return Err(CliError::usage(format!(
+                        "variadic input port `{port_name}` requires at least {} item(s) for recipe {}@{}",
+                        spec.min_items, validated.id, validated.version
+                    ))
+                    .with_port(port_name));
+                }
+                let mut readers = Vec::with_capacity(items.len());
+                let mut item_handles = Vec::new();
+                let mut item_pre = Vec::new();
+                for item in &items {
+                    let opened =
+                        open_input_source("", port_name, item, None, &limits, emit_receipt)?;
+                    readers.push(opened.reader);
+                    if emit_receipt {
+                        if let Some(d) = opened.pre_digest {
+                            item_pre.push(d);
+                        } else if let Some(h) = opened.handle {
+                            item_handles.push(h);
+                        }
+                    }
+                }
+                streams.variadic.insert(port_name.clone(), readers);
+                if emit_receipt {
+                    if !item_pre.is_empty() && item_handles.is_empty() {
+                        variadic_pre_digests.insert(port_name.clone(), item_pre);
+                    } else {
+                        // Preserve exact item order when mixing path and inline items.
+                        let mut full = Vec::with_capacity(items.len());
+                        for item in &items {
+                            full.push(hash_input_source(item).map_err(|e| e.with_port(port_name))?);
+                        }
+                        variadic_pre_digests.insert(port_name.clone(), full);
+                        drop(item_handles);
+                    }
+                }
+            } else {
+                let src = expect_single_source(port_name, val, None)?;
+                let codec = decompress_ports.get(port_name).copied();
+                let opened = open_input_source("", port_name, &src, codec, &limits, emit_receipt)?;
+                streams.single.insert(port_name.clone(), opened.reader);
+                if let Some(h) = opened.handle {
+                    single_handles.insert(port_name.clone(), h);
+                }
+                if let Some(d) = opened.pre_digest {
+                    single_pre_digests.insert(port_name.clone(), d);
+                }
+            }
+        }
+
+        let mut writers: BTreeMap<String, Box<dyn Write + Send>> = BTreeMap::new();
+        let mut out_handles: BTreeMap<String, SharedCaptureHandle> = BTreeMap::new();
+        let mut created_files: Vec<PathBuf> = Vec::new();
+        for binding in &validated.outputs {
+            let inner: Box<dyn Write + Send> =
+                if let Some((_, path)) = output_ports_map.get(&binding.name) {
+                    let file = File::create(path).map_err(|e| {
+                        for prev in &created_files {
+                            let _ = fs::remove_file(prev);
+                        }
+                        CliError::io(format!(
+                            "failed to create output file for port `{}`: {e}",
+                            binding.name
+                        ))
+                        .with_port(&binding.name)
+                    })?;
+                    created_files.push(path.clone());
+                    Box::new(file)
+                } else {
+                    Box::new(io::sink())
+                };
+            let (w, h) = SharedCaptureWriter::new(inner, ctx.max_inline_bytes);
+            writers.insert(binding.name.clone(), Box::new(w));
+            out_handles.insert(binding.name.clone(), h);
+        }
+
+        let run_res = run_recipe_named_outputs(&validated, &mut streams, &mut writers, &limits);
+        drop(streams);
+        drop(writers);
+        if let Err(err) = run_res {
+            for created in &created_files {
+                let _ = fs::remove_file(created);
+            }
+            return Err(err);
+        }
+
+        let mut input_digests = single_pre_digests;
+        for (port_name, handle) in single_handles {
+            let (sha, bytes) = handle.snapshot();
+            input_digests.insert(port_name, StreamDigest::new(sha, bytes));
+        }
+        for (port_name, items) in variadic_pre_digests {
+            input_digests.insert(port_name, StreamDigest::from_variadic_items(&items)?);
+        }
+
+        let mut output_captures: BTreeMap<String, OutputCapture> = BTreeMap::new();
+        let mut output_digests: BTreeMap<String, StreamDigest> = BTreeMap::new();
+        for (port_name, handle) in out_handles {
+            let cap = handle.finish().map_err(|e| {
+                CliError::io(format!("failed to finalize output `{port_name}`: {e}"))
+                    .with_port(&port_name)
+            })?;
+            output_digests.insert(port_name.clone(), cap.digest.clone());
+            output_captures.insert(port_name, cap);
+        }
+
+        let receipt = if emit_receipt {
+            let rdec = make_receipt_decompress(None, &decompress_ports);
+            let r = Receipt::for_recipe_named_outputs(
+                &validated.id,
+                &validated.version,
+                &recipe_sha256,
+                rdec,
+                input_digests,
+                output_digests,
+            );
+            if let Some(ref rpath) = receipt_path {
+                write_receipt_path(rpath, &r)?;
+            }
+            Some(r)
+        } else {
+            None
+        };
+
+        let mut outputs_json = BTreeMap::new();
+        for binding in &validated.outputs {
+            let cap = &output_captures[&binding.name];
+            let mut entry = BTreeMap::new();
+            entry.insert(
+                "outputBytes".to_string(),
+                JsonValue::Int(i64::try_from(cap.digest.bytes).unwrap_or(i64::MAX)),
+            );
+            if let Some((raw_path, _)) = output_ports_map.get(&binding.name) {
+                entry.insert(
+                    "outputPath".to_string(),
+                    JsonValue::String(raw_path.clone()),
+                );
+            }
+            entry.insert(
+                "outputSha256".to_string(),
+                JsonValue::String(cap.digest.sha256.clone()),
+            );
+            entry.insert(
+                "outputTruncatedInline".to_string(),
+                JsonValue::Bool(cap.inline_utf8.is_none()),
+            );
+            if let Some(ref text) = cap.inline_utf8 {
+                entry.insert("outputUtf8".to_string(), JsonValue::String(text.clone()));
+            }
+            outputs_json.insert(binding.name.clone(), JsonValue::Object(entry));
+        }
+
+        let primary_name = &validated.outputs[0].name;
+        let primary_cap = &output_captures[primary_name];
+
+        let mut recipe_obj = BTreeMap::new();
+        recipe_obj.insert("id".to_string(), JsonValue::String(validated.id));
+        recipe_obj.insert("sha256".to_string(), JsonValue::String(recipe_sha256));
+        recipe_obj.insert("version".to_string(), JsonValue::String(validated.version));
+
+        let mut root = BTreeMap::new();
+        root.insert(
+            "outputBytes".to_string(),
+            JsonValue::Int(i64::try_from(primary_cap.digest.bytes).unwrap_or(i64::MAX)),
+        );
+        if let Some((raw_path, _)) = output_ports_map.get(primary_name) {
+            root.insert(
+                "outputPath".to_string(),
+                JsonValue::String(raw_path.clone()),
+            );
+        }
+        root.insert(
+            "outputSha256".to_string(),
+            JsonValue::String(primary_cap.digest.sha256.clone()),
+        );
+        root.insert(
+            "outputTruncatedInline".to_string(),
+            JsonValue::Bool(primary_cap.inline_utf8.is_none()),
+        );
+        if let Some(ref text) = primary_cap.inline_utf8 {
+            root.insert("outputUtf8".to_string(), JsonValue::String(text.clone()));
+        }
+        root.insert("outputs".to_string(), JsonValue::Object(outputs_json));
+        if let Some(ref r) = receipt {
+            root.insert("receipt".to_string(), r.to_json_value()?);
+        }
+        if let Some(ref rpath) = receipt_path_raw {
+            root.insert(
+                "receiptPath".to_string(),
+                JsonValue::String(rpath.to_string()),
+            );
+        }
+        root.insert("recipe".to_string(), JsonValue::Object(recipe_obj));
+        root.insert(
+            "scientificValidation".to_string(),
+            JsonValue::String("not-provided".to_string()),
+        );
+        return Ok(JsonValue::Object(root).to_canonical_string());
+    }
+
+    if !output_ports_map.is_empty() {
+        return Err(CliError::usage(format!(
+            "recipe {}@{} does not declare named `outputs`; use `output_path` instead of `output_ports`",
+            validated.id, validated.version
+        )));
+    }
 
     let (input_digests, receipt_decompress, output_result) = if validated.has_explicit_inputs() {
         if single_input.is_some() {
@@ -2115,9 +2515,10 @@ fn tool_run_recipe(
         let mut readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
         let mut handles = BTreeMap::new();
         let mut pre_digests = BTreeMap::new();
-        for (port_name, src) in &input_ports {
+        for (port_name, val) in &input_ports {
+            let src = expect_single_source(port_name, val, None)?;
             let codec = decompress_ports.get(port_name).copied();
-            let opened = open_input_source("", port_name, src, codec, &limits, emit_receipt)?;
+            let opened = open_input_source("", port_name, &src, codec, &limits, emit_receipt)?;
             readers.insert(port_name.clone(), opened.reader);
             if let Some(h) = opened.handle {
                 handles.insert(port_name.clone(), h);
@@ -2253,6 +2654,18 @@ fn tool_verify_receipt(
     let output_path = optional_str(args, "output_path")?
         .map(|p| ctx.resolve_path(p))
         .transpose()?;
+    let output_ports_map = parse_output_ports_arg(args, ctx, false)?;
+
+    if receipt.outputs.is_some() && output_path.is_some() {
+        return Err(CliError::usage(
+            "named-output recipe receipt uses `outputs`; pass `output_ports` instead of `output_path`",
+        ));
+    }
+    if receipt.outputs.is_none() && !output_ports_map.is_empty() {
+        return Err(CliError::usage(
+            "single-output receipt uses `output`; pass `output_path` instead of `output_ports`",
+        ));
+    }
 
     let mut input_ports = parse_input_ports_arg(args, ctx)?;
     let single_input = parse_optional_single_input(args, ctx)?;
@@ -2272,6 +2685,7 @@ fn tool_verify_receipt(
         }
     };
 
+    let mut named_output_file_match: Option<bool> = None;
     let recomputed_output = match &receipt.kind {
         ReceiptKind::Tool {
             tool_id,
@@ -2287,23 +2701,14 @@ fn tool_verify_receipt(
             let tool = find_tool(&format!("{tool_id}@{tool_version}"))?;
             let config_canonical = config.to_canonical_string();
             validate_tool_config(tool, config_canonical.as_bytes())?;
-            let declared_ports = tool_input_ports(tool)?;
+            let declared_port_specs = tool_input_port_specs(tool)?;
 
-            if declared_ports.len() > 1 {
-                if single_input.is_some() {
-                    return Err(CliError::usage(format!(
-                        "{} takes multiple named inputs; use `input_ports`",
-                        tool.id
-                    ))
-                    .with_tool(tool.id));
-                }
-                if global_decompress.is_some()
-                    && !matches!(tool.id, "moonwater.bed-nuc" | "moonwater.chrom-rename")
-                {
+            if declared_port_specs.iter().any(|p| p.variadic) {
+                if global_decompress.is_some() || !port_decompress.is_empty() {
                     return Err(CliError::input(
                         "invalid_receipt",
                         format!(
-                            "multi-input tool {} does not support global decompress in receipt",
+                            "receipt cannot combine decompress with variadic binary tool {}",
                             tool.id
                         ),
                         None,
@@ -2311,12 +2716,258 @@ fn tool_verify_receipt(
                     )
                     .with_tool(tool.id));
                 }
-                for port_name in port_decompress.keys() {
-                    if !declared_ports.iter().any(|(name, _)| name == port_name) {
+                if declared_port_specs.len() != 1 {
+                    return Err(CliError::usage(format!(
+                        "tool {}@{} has unsupported multi-port variadic layout",
+                        tool.id, tool.version
+                    ))
+                    .with_tool(tool.id));
+                }
+                let vspec = &declared_port_specs[0];
+                let items = if let Some(src) = single_input {
+                    if !input_ports.is_empty() {
+                        return Err(CliError::usage(
+                            "cannot combine `input_ports` with `input_utf8`/`input_path`/`input_base64`",
+                        )
+                        .with_tool(tool.id));
+                    }
+                    vec![src]
+                } else {
+                    for provided in input_ports.keys() {
+                        if provided != &vspec.name {
+                            return Err(CliError::usage(format!(
+                                "unknown input port `{provided}` for {}@{}",
+                                tool.id, tool.version
+                            ))
+                            .with_tool(tool.id)
+                            .with_port(provided));
+                        }
+                    }
+                    match input_ports.remove(&vspec.name) {
+                        Some(PortInputValue::Single(src)) => vec![src],
+                        Some(PortInputValue::Variadic(v)) => v,
+                        None => Vec::new(),
+                    }
+                };
+                if (items.len() as u64) < vspec.min_items {
+                    return Err(CliError::config_kind(
+                        "too_few_input_items",
+                        format!(
+                            "variadic port `{}` requires at least {} item(s) for {}@{}",
+                            vspec.name, vspec.min_items, tool.id, tool.version
+                        ),
+                    )
+                    .with_tool(tool.id)
+                    .with_port(&vspec.name));
+                }
+                if receipt.inputs.len() != 1 || !receipt.inputs.contains_key(&vspec.name) {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        format!(
+                            "receipt `inputs` must contain exactly port `{}` for {}@{}",
+                            vspec.name, tool.id, tool.version
+                        ),
+                        None,
+                        None,
+                    )
+                    .with_tool(tool.id)
+                    .with_port(&vspec.name));
+                }
+                let expected_input = &receipt.inputs[&vspec.name];
+                let mut item_digests = Vec::with_capacity(items.len());
+                for item in &items {
+                    item_digests.push(
+                        hash_input_source(item)
+                            .map_err(|e| e.with_tool(tool.id).with_port(&vspec.name))?,
+                    );
+                }
+                let actual_input = StreamDigest::from_variadic_items(&item_digests)?;
+                if &actual_input != expected_input {
+                    return Err(digest_mismatch_error(
+                        &format!("input port `{}`", vspec.name),
+                        expected_input,
+                        &actual_input,
+                    )
+                    .with_tool(tool.id)
+                    .with_port(&vspec.name));
+                }
+                let readers = items.into_iter().map(|src| LazyMcpItemReader {
+                    src,
+                    inner: None,
+                    hasher: None,
+                    digests: None,
+                    finalized: false,
+                });
+                let mut sink = BufferedHashingWriter::new(io::sink());
+                run_tool_variadic(
+                    tool,
+                    config_canonical.as_bytes(),
+                    &vspec.name,
+                    readers,
+                    &mut sink,
+                    &limits,
+                )?;
+                let (sha, bytes) = sink
+                    .finish()
+                    .map_err(|e| CliError::io(format!("failed to hash recomputed output: {e}")))?;
+                StreamDigest::new(sha, bytes)
+            } else {
+                let declared_ports = tool_input_ports(tool)?;
+                if declared_ports.len() > 1 {
+                    if single_input.is_some() {
+                        return Err(CliError::usage(format!(
+                            "{} takes multiple named inputs; use `input_ports`",
+                            tool.id
+                        ))
+                        .with_tool(tool.id));
+                    }
+                    if global_decompress.is_some()
+                        && !matches!(tool.id, "moonwater.bed-nuc" | "moonwater.chrom-rename")
+                    {
                         return Err(CliError::input(
                             "invalid_receipt",
                             format!(
-                                "receipt `decompress` references unknown input port `{port_name}` for {}@{}",
+                                "multi-input tool {} does not support global decompress in receipt",
+                                tool.id
+                            ),
+                            None,
+                            None,
+                        )
+                        .with_tool(tool.id));
+                    }
+                    for port_name in port_decompress.keys() {
+                        if !declared_ports.iter().any(|(name, _)| name == port_name) {
+                            return Err(CliError::input(
+                                "invalid_receipt",
+                                format!(
+                                    "receipt `decompress` references unknown input port `{port_name}` for {}@{}",
+                                    tool.id, tool.version
+                                ),
+                                None,
+                                None,
+                            )
+                            .with_tool(tool.id)
+                            .with_port(port_name));
+                        }
+                        if port_forbids_gzip_decompress(tool.id, port_name) {
+                            return Err(CliError::input(
+                                "invalid_receipt",
+                                format!(
+                                    "receipt cannot combine decompress=gzip on binary/BGZF port `{port_name}` for {}",
+                                    tool.id
+                                ),
+                                None,
+                                None,
+                            )
+                            .with_tool(tool.id)
+                            .with_port(port_name));
+                        }
+                    }
+                    for provided in input_ports.keys() {
+                        if !declared_ports.iter().any(|(name, _)| name == provided) {
+                            return Err(CliError::usage(format!(
+                                "unknown input port `{provided}` for {}@{}",
+                                tool.id, tool.version
+                            ))
+                            .with_tool(tool.id)
+                            .with_port(provided));
+                        }
+                    }
+                    for (name, required) in &declared_ports {
+                        if *required && !input_ports.contains_key(name) {
+                            return Err(CliError::usage(format!(
+                                "missing required input port `{name}` for {}@{}",
+                                tool.id, tool.version
+                            ))
+                            .with_tool(tool.id)
+                            .with_port(name));
+                        }
+                    }
+                    if receipt.inputs.len() != input_ports.len()
+                        || !input_ports.keys().all(|p| receipt.inputs.contains_key(p))
+                    {
+                        return Err(CliError::input(
+                            "invalid_receipt",
+                            format!(
+                                "receipt `inputs` ports do not match declared ports for {}@{}",
+                                tool.id, tool.version
+                            ),
+                            None,
+                            None,
+                        )
+                        .with_tool(tool.id));
+                    }
+
+                    let mut single_ports = BTreeMap::new();
+                    for (port_name, val) in &input_ports {
+                        single_ports.insert(
+                            port_name.clone(),
+                            expect_single_source(port_name, val, Some(tool.id))?,
+                        );
+                    }
+
+                    verify_multi_ports(
+                        tool.id,
+                        &single_ports,
+                        &receipt.inputs,
+                        global_decompress,
+                        &port_decompress,
+                        &limits,
+                        |readers, sink| {
+                            run_tool_multi(
+                                tool,
+                                config_canonical.as_bytes(),
+                                readers,
+                                sink,
+                                &limits,
+                            )
+                        },
+                    )?
+                } else {
+                    let port_name = declared_ports
+                        .first()
+                        .map(|(n, _)| n.as_str())
+                        .unwrap_or("input");
+                    let single_decompress = if let Some(codec) = global_decompress {
+                        Some(codec)
+                    } else if !port_decompress.is_empty() {
+                        let mut chosen = None;
+                        for (p, codec) in &port_decompress {
+                            if p != port_name {
+                                return Err(CliError::input(
+                                    "invalid_receipt",
+                                    format!(
+                                        "receipt `decompress` references unknown input port `{p}` for {}@{}",
+                                        tool.id, tool.version
+                                    ),
+                                    None,
+                                    None,
+                                )
+                                .with_tool(tool.id)
+                                .with_port(p));
+                            }
+                            chosen = Some(*codec);
+                        }
+                        chosen
+                    } else {
+                        None
+                    };
+                    if single_decompress == Some(DecompressCodec::Gzip)
+                        && port_forbids_gzip_decompress(tool.id, port_name)
+                    {
+                        return Err(CliError::input(
+                            "invalid_receipt",
+                            format!("receipt cannot combine decompress=gzip with {}", tool.id),
+                            None,
+                            None,
+                        )
+                        .with_tool(tool.id));
+                    }
+                    if receipt.inputs.len() != 1 || !receipt.inputs.contains_key(port_name) {
+                        return Err(CliError::input(
+                            "invalid_receipt",
+                            format!(
+                                "receipt `inputs` must contain exactly port `{port_name}` for {}@{}",
                                 tool.id, tool.version
                             ),
                             None,
@@ -2325,137 +2976,25 @@ fn tool_verify_receipt(
                         .with_tool(tool.id)
                         .with_port(port_name));
                     }
-                    if port_forbids_gzip_decompress(tool.id, port_name) {
-                        return Err(CliError::input(
-                            "invalid_receipt",
-                            format!(
-                                "receipt cannot combine decompress=gzip on binary/BGZF port `{port_name}` for {}",
-                                tool.id
-                            ),
-                            None,
-                            None,
-                        )
-                        .with_tool(tool.id)
-                        .with_port(port_name));
-                    }
-                }
-                for provided in input_ports.keys() {
-                    if !declared_ports.iter().any(|(name, _)| name == provided) {
-                        return Err(CliError::usage(format!(
-                            "unknown input port `{provided}` for {}@{}",
-                            tool.id, tool.version
-                        ))
-                        .with_tool(tool.id)
-                        .with_port(provided));
-                    }
-                }
-                for (name, required) in &declared_ports {
-                    if *required && !input_ports.contains_key(name) {
-                        return Err(CliError::usage(format!(
-                            "missing required input port `{name}` for {}@{}",
-                            tool.id, tool.version
-                        ))
-                        .with_tool(tool.id)
-                        .with_port(name));
-                    }
-                }
-                if receipt.inputs.len() != input_ports.len()
-                    || !input_ports.keys().all(|p| receipt.inputs.contains_key(p))
-                {
-                    return Err(CliError::input(
-                        "invalid_receipt",
-                        format!(
-                            "receipt `inputs` ports do not match declared ports for {}@{}",
-                            tool.id, tool.version
-                        ),
-                        None,
-                        None,
+                    let src = resolve_single_source(
+                        single_input,
+                        &mut input_ports,
+                        port_name,
+                        Some(tool.id),
+                    )?;
+                    let expected = &receipt.inputs[port_name];
+                    verify_single_source(
+                        &src,
+                        single_decompress,
+                        expected,
+                        &format!("input port `{port_name}`"),
+                        &limits,
+                        |reader, sink| {
+                            run_tool(tool, config_canonical.as_bytes(), reader, sink, &limits)
+                        },
                     )
-                    .with_tool(tool.id));
+                    .map_err(|e| e.with_tool_if_none(tool.id))?
                 }
-
-                verify_multi_ports(
-                    tool.id,
-                    &input_ports,
-                    &receipt.inputs,
-                    global_decompress,
-                    &port_decompress,
-                    &limits,
-                    |readers, sink| {
-                        run_tool_multi(tool, config_canonical.as_bytes(), readers, sink, &limits)
-                    },
-                )?
-            } else {
-                let port_name = declared_ports
-                    .first()
-                    .map(|(n, _)| n.as_str())
-                    .unwrap_or("input");
-                let single_decompress = if let Some(codec) = global_decompress {
-                    Some(codec)
-                } else if !port_decompress.is_empty() {
-                    let mut chosen = None;
-                    for (p, codec) in &port_decompress {
-                        if p != port_name {
-                            return Err(CliError::input(
-                                "invalid_receipt",
-                                format!(
-                                    "receipt `decompress` references unknown input port `{p}` for {}@{}",
-                                    tool.id, tool.version
-                                ),
-                                None,
-                                None,
-                            )
-                            .with_tool(tool.id)
-                            .with_port(p));
-                        }
-                        chosen = Some(*codec);
-                    }
-                    chosen
-                } else {
-                    None
-                };
-                if single_decompress == Some(DecompressCodec::Gzip)
-                    && port_forbids_gzip_decompress(tool.id, port_name)
-                {
-                    return Err(CliError::input(
-                        "invalid_receipt",
-                        format!("receipt cannot combine decompress=gzip with {}", tool.id),
-                        None,
-                        None,
-                    )
-                    .with_tool(tool.id));
-                }
-                if receipt.inputs.len() != 1 || !receipt.inputs.contains_key(port_name) {
-                    return Err(CliError::input(
-                        "invalid_receipt",
-                        format!(
-                            "receipt `inputs` must contain exactly port `{port_name}` for {}@{}",
-                            tool.id, tool.version
-                        ),
-                        None,
-                        None,
-                    )
-                    .with_tool(tool.id)
-                    .with_port(port_name));
-                }
-                let src = resolve_single_source(
-                    single_input,
-                    &mut input_ports,
-                    port_name,
-                    Some(tool.id),
-                )?;
-                let expected = &receipt.inputs[port_name];
-                verify_single_source(
-                    &src,
-                    single_decompress,
-                    expected,
-                    &format!("input port `{port_name}`"),
-                    &limits,
-                    |reader, sink| {
-                        run_tool(tool, config_canonical.as_bytes(), reader, sink, &limits)
-                    },
-                )
-                .map_err(|e| e.with_tool_if_none(tool.id))?
             }
         }
         ReceiptKind::Recipe {
@@ -2482,7 +3021,229 @@ fn tool_verify_receipt(
                 ));
             }
 
-            if validated.has_explicit_inputs() {
+            if validated.has_explicit_outputs() != receipt.outputs.is_some() {
+                return Err(CliError::input(
+                    "invalid_receipt",
+                    if validated.has_explicit_outputs() {
+                        format!(
+                            "recipe {}@{} declares named `outputs`, but receipt is missing `outputs`",
+                            validated.id, validated.version
+                        )
+                    } else {
+                        format!(
+                            "recipe {}@{} does not declare named `outputs`, but receipt contains `outputs`",
+                            validated.id, validated.version
+                        )
+                    },
+                    None,
+                    None,
+                ));
+            }
+
+            if let Some(expected_outputs) = &receipt.outputs {
+                if single_input.is_some() {
+                    return Err(CliError::usage(format!(
+                        "recipe {}@{} declares named `inputs`; use `input_ports`",
+                        validated.id, validated.version
+                    )));
+                }
+                if global_decompress.is_some() {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        format!(
+                            "multi-input recipe {}@{} does not support global decompress in receipt",
+                            validated.id, validated.version
+                        ),
+                        None,
+                        None,
+                    ));
+                }
+                for port_name in port_decompress.keys() {
+                    match validated.input_specs.get(port_name) {
+                        None => {
+                            return Err(CliError::input(
+                                "invalid_receipt",
+                                format!(
+                                    "receipt `decompress` references unknown input port `{port_name}` for recipe {}@{}",
+                                    validated.id, validated.version
+                                ),
+                                None,
+                                None,
+                            )
+                            .with_port(port_name));
+                        }
+                        Some(spec) if spec.variadic => {
+                            return Err(CliError::input(
+                                "invalid_receipt",
+                                format!(
+                                    "receipt cannot combine decompress with variadic input port `{port_name}` for recipe {}@{}",
+                                    validated.id, validated.version
+                                ),
+                                None,
+                                None,
+                            )
+                            .with_port(port_name));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                for provided in input_ports.keys() {
+                    if !validated.input_specs.contains_key(provided) {
+                        return Err(CliError::usage(format!(
+                            "unknown input port `{provided}` for recipe {}@{}",
+                            validated.id, validated.version
+                        ))
+                        .with_port(provided));
+                    }
+                }
+                for provided in output_ports_map.keys() {
+                    if !validated.outputs.iter().any(|b| b.name == *provided) {
+                        return Err(CliError::usage(format!(
+                            "unknown output port `{provided}` for recipe {}@{}",
+                            validated.id, validated.version
+                        ))
+                        .with_port(provided));
+                    }
+                }
+                if expected_outputs.len() != validated.outputs.len()
+                    || !validated
+                        .outputs
+                        .iter()
+                        .all(|b| expected_outputs.contains_key(&b.name))
+                {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        format!(
+                            "receipt `outputs` ports do not match declared recipe outputs for {}@{}",
+                            validated.id, validated.version
+                        ),
+                        None,
+                        None,
+                    ));
+                }
+                if receipt.inputs.len() != validated.input_specs.len()
+                    || !validated
+                        .input_specs
+                        .keys()
+                        .all(|n| receipt.inputs.contains_key(n))
+                {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        format!(
+                            "receipt `inputs` ports do not match declared recipe inputs for {}@{}",
+                            validated.id, validated.version
+                        ),
+                        None,
+                        None,
+                    ));
+                }
+
+                let mut streams = RecipeInputStreams::default();
+                for (port_name, spec) in &validated.input_specs {
+                    let val = input_ports.get(port_name).ok_or_else(|| {
+                        CliError::usage(format!(
+                            "missing required input port `{port_name}` for recipe {}@{}",
+                            validated.id, validated.version
+                        ))
+                        .with_port(port_name)
+                    })?;
+                    let expected_in = &receipt.inputs[port_name];
+                    if spec.variadic {
+                        let items: Vec<InputSource> = match val {
+                            PortInputValue::Single(s) => vec![s.clone()],
+                            PortInputValue::Variadic(v) => v.clone(),
+                        };
+                        if (items.len() as u64) < spec.min_items {
+                            return Err(CliError::usage(format!(
+                                "variadic input port `{port_name}` requires at least {} item(s) for recipe {}@{}",
+                                spec.min_items, validated.id, validated.version
+                            ))
+                            .with_port(port_name));
+                        }
+                        let mut item_digests = Vec::with_capacity(items.len());
+                        let mut readers: Vec<Box<dyn BufRead + Send>> =
+                            Vec::with_capacity(items.len());
+                        for item in &items {
+                            item_digests
+                                .push(hash_input_source(item).map_err(|e| e.with_port(port_name))?);
+                            let opened =
+                                open_input_source("", port_name, item, None, &limits, false)?;
+                            readers.push(opened.reader);
+                        }
+                        let observed = StreamDigest::from_variadic_items(&item_digests)?;
+                        if observed != *expected_in {
+                            return Err(digest_mismatch_error(
+                                &format!("input port `{port_name}`"),
+                                expected_in,
+                                &observed,
+                            )
+                            .with_port(port_name));
+                        }
+                        streams.variadic.insert(port_name.clone(), readers);
+                    } else {
+                        let src = expect_single_source(port_name, val, None)?;
+                        let observed =
+                            hash_input_source(&src).map_err(|e| e.with_port(port_name))?;
+                        if observed != *expected_in {
+                            return Err(digest_mismatch_error(
+                                &format!("input port `{port_name}`"),
+                                expected_in,
+                                &observed,
+                            )
+                            .with_port(port_name));
+                        }
+                        let codec = port_decompress.get(port_name).copied();
+                        let opened = open_input_source("", port_name, &src, codec, &limits, false)?;
+                        streams.single.insert(port_name.clone(), opened.reader);
+                    }
+                }
+
+                let mut writers: BTreeMap<String, Box<dyn Write + Send>> = BTreeMap::new();
+                let mut handles: BTreeMap<String, SharedCaptureHandle> = BTreeMap::new();
+                for binding in &validated.outputs {
+                    let (w, h) = SharedCaptureWriter::new(Box::new(io::sink()), 0);
+                    writers.insert(binding.name.clone(), Box::new(w));
+                    handles.insert(binding.name.clone(), h);
+                }
+
+                run_recipe_named_outputs(&validated, &mut streams, &mut writers, &limits)?;
+                drop(streams);
+                drop(writers);
+
+                for (port_name, handle) in handles {
+                    let cap = handle.finish().map_err(|e| {
+                        CliError::io(format!("failed to finalize output `{port_name}`: {e}"))
+                            .with_port(&port_name)
+                    })?;
+                    let expected_out = &expected_outputs[&port_name];
+                    if cap.digest != *expected_out {
+                        return Err(digest_mismatch_error(
+                            &format!("recomputed output `{port_name}`"),
+                            expected_out,
+                            &cap.digest,
+                        )
+                        .with_port(&port_name));
+                    }
+                }
+
+                if !output_ports_map.is_empty() {
+                    for (port_name, (_, opath)) in &output_ports_map {
+                        let expected_out = &expected_outputs[port_name];
+                        let observed = hash_path(opath)?;
+                        if observed != *expected_out {
+                            return Err(digest_mismatch_error(
+                                &format!("output file `{port_name}`"),
+                                expected_out,
+                                &observed,
+                            )
+                            .with_port(port_name));
+                        }
+                    }
+                    named_output_file_match = Some(true);
+                }
+
+                receipt.output.clone()
+            } else if validated.has_explicit_inputs() {
                 if single_input.is_some() {
                     return Err(CliError::usage(format!(
                         "recipe {}@{} declares named `inputs`; use `input_ports`",
@@ -2535,9 +3296,17 @@ fn tool_verify_receipt(
                     ));
                 }
 
+                let mut single_ports = BTreeMap::new();
+                for (port_name, val) in &input_ports {
+                    single_ports.insert(
+                        port_name.clone(),
+                        expect_single_source(port_name, val, None)?,
+                    );
+                }
+
                 verify_multi_ports(
                     "",
-                    &input_ports,
+                    &single_ports,
                     &receipt.inputs,
                     None,
                     &port_decompress,
@@ -2593,7 +3362,9 @@ fn tool_verify_receipt(
         }
     };
 
-    let output_file_match = if let Some(ref opath) = output_path {
+    let output_file_match = if receipt.outputs.is_some() {
+        named_output_file_match
+    } else if let Some(ref opath) = output_path {
         let observed = hash_path(opath)?;
         if observed != receipt.output {
             return Err(digest_mismatch_error(
@@ -2607,7 +3378,7 @@ fn tool_verify_receipt(
         None
     };
 
-    if recomputed_output != receipt.output {
+    if receipt.outputs.is_none() && recomputed_output != receipt.output {
         return Err(digest_mismatch_error(
             "recomputed output",
             &receipt.output,
@@ -3347,10 +4118,80 @@ fn parse_optional_single_input(
     }
 }
 
+#[derive(Debug, Clone)]
+enum PortInputValue {
+    Single(InputSource),
+    Variadic(Vec<InputSource>),
+}
+
+fn parse_single_port_source(
+    port_label: &str,
+    spec: &RpcValue,
+    port_for_err: &str,
+    ctx: &SessionContext,
+) -> Result<InputSource, CliError> {
+    match spec {
+        RpcValue::String(raw_path) => Ok(InputSource::Path(
+            ctx.resolve_path(raw_path)
+                .map_err(|e| e.with_port(port_for_err))?,
+        )),
+        RpcValue::Object(obj) => {
+            let p_opt = obj.get("path").filter(|v| !matches!(v, RpcValue::Null));
+            let u_opt = obj.get("utf8").filter(|v| !matches!(v, RpcValue::Null));
+            let b_opt = obj.get("base64").filter(|v| !matches!(v, RpcValue::Null));
+            for k in obj.keys() {
+                if !matches!(k.as_str(), "path" | "utf8" | "base64") {
+                    return Err(
+                        CliError::usage(format!("unexpected key `{k}` in `{port_label}`"))
+                            .with_port(port_for_err),
+                    );
+                }
+            }
+            let count = usize::from(p_opt.is_some())
+                + usize::from(u_opt.is_some())
+                + usize::from(b_opt.is_some());
+            if count != 1 {
+                return Err(CliError::usage(format!(
+                    "`{port_label}` must specify exactly one of `path`, `utf8`, or `base64`"
+                ))
+                .with_port(port_for_err));
+            }
+            if let Some(v) = p_opt {
+                let raw_path = v.as_str().ok_or_else(|| {
+                    CliError::usage(format!("`{port_label}.path` must be a string"))
+                        .with_port(port_for_err)
+                })?;
+                Ok(InputSource::Path(
+                    ctx.resolve_path(raw_path)
+                        .map_err(|e| e.with_port(port_for_err))?,
+                ))
+            } else if let Some(v) = u_opt {
+                let s = v.as_str().ok_or_else(|| {
+                    CliError::usage(format!("`{port_label}.utf8` must be a string"))
+                        .with_port(port_for_err)
+                })?;
+                Ok(InputSource::Bytes(s.as_bytes().to_vec()))
+            } else {
+                let raw = b_opt.and_then(RpcValue::as_str).ok_or_else(|| {
+                    CliError::usage(format!("`{port_label}.base64` must be a string"))
+                        .with_port(port_for_err)
+                })?;
+                Ok(InputSource::Bytes(
+                    decode_base64(raw).map_err(|e| e.with_port(port_for_err))?,
+                ))
+            }
+        }
+        _ => Err(CliError::usage(format!(
+            "`{port_label}` must be a file path string or an object with `path`/`utf8`/`base64`"
+        ))
+        .with_port(port_for_err)),
+    }
+}
+
 fn parse_input_ports_arg(
     args: &BTreeMap<String, RpcValue>,
     ctx: &SessionContext,
-) -> Result<BTreeMap<String, InputSource>, CliError> {
+) -> Result<BTreeMap<String, PortInputValue>, CliError> {
     let mut out = BTreeMap::new();
     let Some(val) = args
         .get("input_ports")
@@ -3365,66 +4206,86 @@ fn parse_input_ports_arg(
         if port.is_empty() {
             return Err(CliError::usage("`input_ports` port name must be non-empty"));
         }
-        let src = match spec {
-            RpcValue::String(raw_path) => {
-                InputSource::Path(ctx.resolve_path(raw_path).map_err(|e| e.with_port(port))?)
-            }
-            RpcValue::Object(obj) => {
-                let p_opt = obj.get("path").filter(|v| !matches!(v, RpcValue::Null));
-                let u_opt = obj.get("utf8").filter(|v| !matches!(v, RpcValue::Null));
-                let b_opt = obj.get("base64").filter(|v| !matches!(v, RpcValue::Null));
-                for k in obj.keys() {
-                    if !matches!(k.as_str(), "path" | "utf8" | "base64") {
-                        return Err(CliError::usage(format!(
-                            "unexpected key `{k}` in `input_ports.{port}`"
-                        ))
-                        .with_port(port));
-                    }
+        let parsed = match spec {
+            RpcValue::Array(items) => {
+                let mut srcs = Vec::with_capacity(items.len());
+                for (idx, item) in items.iter().enumerate() {
+                    let label = format!("input_ports.{port}[{idx}]");
+                    srcs.push(parse_single_port_source(&label, item, port, ctx)?);
                 }
-                let count = usize::from(p_opt.is_some())
-                    + usize::from(u_opt.is_some())
-                    + usize::from(b_opt.is_some());
-                if count != 1 {
-                    return Err(CliError::usage(format!(
-                        "`input_ports.{port}` must specify exactly one of `path`, `utf8`, or `base64`"
-                    ))
-                    .with_port(port));
-                }
-                if let Some(v) = p_opt {
-                    let raw_path = v.as_str().ok_or_else(|| {
-                        CliError::usage(format!("`input_ports.{port}.path` must be a string"))
-                            .with_port(port)
-                    })?;
-                    InputSource::Path(ctx.resolve_path(raw_path).map_err(|e| e.with_port(port))?)
-                } else if let Some(v) = u_opt {
-                    let s = v.as_str().ok_or_else(|| {
-                        CliError::usage(format!("`input_ports.{port}.utf8` must be a string"))
-                            .with_port(port)
-                    })?;
-                    InputSource::Bytes(s.as_bytes().to_vec())
-                } else {
-                    let raw = b_opt.and_then(RpcValue::as_str).ok_or_else(|| {
-                        CliError::usage(format!("`input_ports.{port}.base64` must be a string"))
-                            .with_port(port)
-                    })?;
-                    InputSource::Bytes(decode_base64(raw).map_err(|e| e.with_port(port))?)
-                }
+                PortInputValue::Variadic(srcs)
             }
-            _ => {
-                return Err(CliError::usage(format!(
-                    "`input_ports.{port}` must be a file path string or an object with `path`/`utf8`/`base64`"
-                ))
-                .with_port(port));
-            }
+            other => PortInputValue::Single(parse_single_port_source(
+                &format!("input_ports.{port}"),
+                other,
+                port,
+                ctx,
+            )?),
         };
-        out.insert(port.clone(), src);
+        out.insert(port.clone(), parsed);
+    }
+    Ok(out)
+}
+
+fn expect_single_source(
+    port: &str,
+    val: &PortInputValue,
+    tool_id: Option<&str>,
+) -> Result<InputSource, CliError> {
+    match val {
+        PortInputValue::Single(src) => Ok(src.clone()),
+        PortInputValue::Variadic(_) => {
+            let err = CliError::usage(format!(
+                "input port `{port}` is not variadic; expected a single input source, not an array"
+            ))
+            .with_port(port);
+            Err(match tool_id {
+                Some(t) => err.with_tool(t),
+                None => err,
+            })
+        }
+    }
+}
+
+fn parse_output_ports_arg(
+    args: &BTreeMap<String, RpcValue>,
+    ctx: &SessionContext,
+    require_writable: bool,
+) -> Result<BTreeMap<String, (String, PathBuf)>, CliError> {
+    let mut out = BTreeMap::new();
+    let Some(val) = args
+        .get("output_ports")
+        .filter(|v| !matches!(v, RpcValue::Null))
+    else {
+        return Ok(out);
+    };
+    let Some(map) = val.as_object() else {
+        return Err(CliError::usage(
+            "`output_ports` must be a JSON object mapping output port names to file paths",
+        ));
+    };
+    if !map.is_empty() && require_writable {
+        ctx.require_writable("output_ports")?;
+    }
+    for (port, pval) in map {
+        if port.is_empty() {
+            return Err(CliError::usage(
+                "`output_ports` port name must be non-empty",
+            ));
+        }
+        let raw_path = pval.as_str().ok_or_else(|| {
+            CliError::usage(format!("`output_ports.{port}` must be a file path string"))
+                .with_port(port)
+        })?;
+        let resolved = ctx.resolve_path(raw_path).map_err(|e| e.with_port(port))?;
+        out.insert(port.clone(), (raw_path.to_string(), resolved));
     }
     Ok(out)
 }
 
 fn resolve_single_source(
     single_input: Option<InputSource>,
-    input_ports: &mut BTreeMap<String, InputSource>,
+    input_ports: &mut BTreeMap<String, PortInputValue>,
     expected_port: &str,
     tool_id: Option<&str>,
 ) -> Result<InputSource, CliError> {
@@ -3462,14 +4323,149 @@ fn resolve_single_source(
             });
         }
     }
-    input_ports.remove(expected_port).ok_or_else(|| {
+    let val = input_ports.remove(expected_port).ok_or_else(|| {
         let err = CliError::usage(format!("missing input port `{expected_port}`"))
             .with_port(expected_port);
         match tool_id {
             Some(t) => err.with_tool(t),
             None => err,
         }
-    })
+    })?;
+    expect_single_source(expected_port, &val, tool_id)
+}
+
+struct SharedCaptureState {
+    inner: BufWriter<Box<dyn Write + Send>>,
+    hasher: Sha256,
+    bytes: u64,
+    max_inline_bytes: usize,
+    preview: Vec<u8>,
+    truncated: bool,
+}
+
+#[derive(Clone)]
+struct SharedCaptureHandle {
+    state: Arc<Mutex<SharedCaptureState>>,
+}
+
+impl SharedCaptureHandle {
+    fn finish(&self) -> io::Result<OutputCapture> {
+        let mut guard = self.state.lock().expect("capture writer mutex poisoned");
+        guard.inner.flush()?;
+        let digest = StreamDigest::new(hex_digest(guard.hasher.clone().finalize()), guard.bytes);
+        if guard.truncated {
+            return Ok(OutputCapture {
+                digest,
+                inline_utf8: None,
+                inline_raw: None,
+            });
+        }
+        let raw = std::mem::take(&mut guard.preview);
+        match String::from_utf8(raw) {
+            Ok(s) => Ok(OutputCapture {
+                digest,
+                inline_utf8: Some(s),
+                inline_raw: None,
+            }),
+            Err(err) => Ok(OutputCapture {
+                digest,
+                inline_utf8: None,
+                inline_raw: Some(err.into_bytes()),
+            }),
+        }
+    }
+}
+
+struct SharedCaptureWriter {
+    state: Arc<Mutex<SharedCaptureState>>,
+}
+
+impl SharedCaptureWriter {
+    fn new(inner: Box<dyn Write + Send>, max_inline_bytes: usize) -> (Self, SharedCaptureHandle) {
+        let state = Arc::new(Mutex::new(SharedCaptureState {
+            inner: BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, inner),
+            hasher: Sha256::new(),
+            bytes: 0,
+            max_inline_bytes,
+            preview: Vec::new(),
+            truncated: false,
+        }));
+        (
+            Self {
+                state: Arc::clone(&state),
+            },
+            SharedCaptureHandle { state },
+        )
+    }
+}
+
+impl Write for SharedCaptureWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut guard = self.state.lock().expect("capture writer mutex poisoned");
+        let n = guard.inner.write(buf)?;
+        if n > 0 {
+            let chunk = &buf[..n];
+            guard.hasher.update(chunk);
+            guard.bytes = guard.bytes.saturating_add(n as u64);
+            if !guard.truncated {
+                if guard.preview.len().saturating_add(n) <= guard.max_inline_bytes {
+                    guard.preview.extend_from_slice(chunk);
+                } else {
+                    guard.truncated = true;
+                    guard.preview.clear();
+                }
+            }
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let mut guard = self.state.lock().expect("capture writer mutex poisoned");
+        guard.inner.flush()
+    }
+}
+
+struct LazyMcpItemReader {
+    src: InputSource,
+    inner: Option<Box<dyn io::Read>>,
+    hasher: Option<(Sha256, u64)>,
+    digests: Option<std::rc::Rc<std::cell::RefCell<Vec<StreamDigest>>>>,
+    finalized: bool,
+}
+
+impl io::Read for LazyMcpItemReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.inner.is_none() && !self.finalized {
+            let r: Box<dyn io::Read> = match &self.src {
+                InputSource::Path(path) => {
+                    let f = File::open(path)?;
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, f))
+                }
+                InputSource::Bytes(bytes) => Box::new(Cursor::new(bytes.clone())),
+            };
+            self.inner = Some(r);
+        }
+        let Some(reader) = self.inner.as_mut() else {
+            return Ok(0);
+        };
+        let n = reader.read(buf)?;
+        if n > 0 {
+            if let Some((ref mut sha, ref mut count)) = self.hasher {
+                sha.update(&buf[..n]);
+                *count = count.saturating_add(n as u64);
+            }
+        } else if !self.finalized {
+            self.finalized = true;
+            self.inner = None;
+            if let (Some((sha, count)), Some(digests)) = (self.hasher.take(), self.digests.as_ref())
+            {
+                digests
+                    .borrow_mut()
+                    .push(StreamDigest::new(hex_digest(sha.finalize()), count));
+            }
+        }
+        Ok(n)
+    }
 }
 
 struct OpenedPort {

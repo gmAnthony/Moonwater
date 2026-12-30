@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +23,7 @@ jobs:
   ci:
     name: CI (Rust, Python, Web)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,10 +50,10 @@ jobs:
 
           rust=false
           web=false
-          if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|examples/mcp/|examples/byow-mlp-export/|action\.yml$|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|packages/|specs/|examples/mcp/|examples/byow-mlp-export/|benchmarks/|Formula/|Dockerfile$|README\.md$|action\.yml$|Cargo\.toml$|Cargo\.lock$|\.github/workflows/)'; then
             rust=true
           fi
-          if echo "$changed" | grep -Eq '^(web/|packages/|examples/|recipes/|docs/|formal/lean/|validation/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/.+\.rs$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -Eq '^(web/|packages/|crates/|specs/|examples/|recipes/|docs/|formal/lean/|validation/|CONSTITUTION\.md$|\.github/workflows/)'; then
             web=true
           fi
 
@@ -106,6 +108,26 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/rust.sh test
 
+      - name: Install community reference incumbents as test oracles (ADR-0032, ADR-0034)
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            samtools bcftools bedtools seqkit tabix gzip \
+            jellyfish cutadapt fastp gffread
+          samtools --version | head -n 2
+          bcftools --version | head -n 2
+          bedtools --version
+          seqkit version
+          bgzip --version | head -n 1
+          tabix --version | head -n 1
+          gzip --version | head -n 1
+          jellyfish --version
+          cutadapt --version
+          fastp --version
+          gffread --version
+
       - name: Test Python interface and packaging (reusing built moonwater CLI)
         if: steps.changes.outputs.rust == 'true'
         env:
@@ -119,6 +141,7 @@ jobs:
           node --check scripts/build-offline-bundle.mjs
           python3 --version
           python3 -m unittest discover -s python/tests -v
+          python3 -m unittest discover -s validation/tier2b -p 'test_*.py' -v
 
       - name: Validate composite GitHub Action, offline MCP configs, and BYOW MLP exporter
         if: steps.changes.outputs.rust == 'true'
@@ -156,26 +179,6 @@ jobs:
             exit 1
           fi
 
-      - name: Install community reference incumbents as test oracles (ADR-0032, ADR-0034)
-        if: steps.changes.outputs.rust == 'true'
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            samtools bcftools bedtools seqkit tabix gzip \
-            jellyfish cutadapt fastp gffread
-          samtools --version | head -n 2
-          bcftools --version | head -n 2
-          bedtools --version
-          seqkit version
-          bgzip --version | head -n 1
-          tabix --version | head -n 1
-          gzip --version | head -n 1
-          jellyfish --version
-          cutadapt --version
-          fastp --version
-          gffread --version
-
       - name: Reference verification (auto-discovered suites)
         if: steps.changes.outputs.rust == 'true'
         run: |
@@ -204,6 +207,9 @@ jobs:
           python3 validation/differential/ugly_data_gauntlet.py \
             --moonwater "$PWD/target/debug/moonwater" \
             --require-all-refs
+          python3 validation/differential/fuzz_fusion.py \
+            --cli-bin "$PWD/target/debug/moonwater" \
+            --cases 8
 
       - name: Web install (lockfile only)
         if: steps.changes.outputs.web == 'true'
@@ -229,6 +235,17 @@ jobs:
           node --test examples/browser-pipeline-starter/test/*.test.mjs
           web/node_modules/.bin/tsc --noEmit -p examples/oncology-preflight-portal/tsconfig.json
           node --test examples/oncology-preflight-portal/test/*.test.mjs
+
+      - name: Tier 2b component conformance and MLP numerical equivalence
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.web == 'true'
+        run: |
+          set -euo pipefail
+          python3 validation/tier2b/run_conformance.py \
+            --cli-bin "$PWD/target/debug/moonwater" \
+            --quick \
+            --skip-wasi
+          python3 validation/mlp-infer/verify_pytorch_equivalence.py \
+            --cli-bin "$PWD/target/debug/moonwater"
 
       - name: Web type-check and build
         if: steps.changes.outputs.web == 'true'

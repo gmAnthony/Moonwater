@@ -239,5 +239,196 @@ class LiveScaleDifferentialRunnerTests(unittest.TestCase):
             self.assertIn("DELIBERATE_DIVERGENCE", md_text)
 
 
+class OfflineBinaryAndChainDownloadTests(unittest.TestCase):
+    def _manifest_for(self, ds_id: str, fmt: str, url: str, local_file: str, *, compressed: bool) -> dict:
+        return {
+            "schemaVersion": "moonwater.differential-corpus/v1",
+            "datasets": [
+                {
+                    "id": ds_id,
+                    "name": f"Offline synthetic {ds_id}",
+                    "domain": "test",
+                    "format": fmt,
+                    "compressed": compressed,
+                    "sourceOrganization": "Moonwater Test",
+                    "license": "MIT",
+                    "phiStatus": "public-reference-assembly",
+                    "url": url,
+                    "defaultMaxRecords": 100,
+                    "localFiles": [local_file],
+                }
+            ],
+        }
+
+    def test_chain_download_verify_and_corrupt_header_rejection(self) -> None:
+        import gzip
+
+        with tempfile.TemporaryDirectory(prefix="mw-chain-offline-") as tmp:
+            src_dir = Path(tmp) / "src"
+            out_dir = Path(tmp) / "out"
+            src_dir.mkdir()
+            chain_src = src_dir / "sample.over.chain.gz"
+            chain_text = (
+                "# synthetic test chain\n"
+                "chain 1000 chr1 10000 + 100 500 chr1 10000 + 100 500 1\n"
+                "400\n\n"
+            )
+            chain_src.write_bytes(gzip.compress(chain_text.encode("utf-8")))
+            manifest = self._manifest_for(
+                "test-chain", "chain", chain_src.as_uri(), "sample.over.chain", compressed=True
+            )
+            corpus_lib.cmd_download(
+                manifest,
+                out_dir,
+                ["test-chain"],
+                max_download_mb=1.0,
+                max_records_override=None,
+                region=None,
+                timeout_seconds=10,
+            )
+            ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertTrue(ver["ok"], ver)
+
+            # Corrupt target coords (tStart >= tEnd) with refreshed SHA-256 -> fails format check
+            bad = out_dir / "sample.over.chain"
+            bad.write_text("chain 1000 chr1 10000 + 500 100 chr1 10000 + 100 500 1\n", encoding="utf-8")
+            corpus_lib.write_manifest_sha256(out_dir, ["sample.over.chain"])
+            bad_ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertFalse(bad_ver["ok"])
+            self.assertFalse(bad_ver["files"][0]["formatOk"])
+
+            # Bad prefix -> fails format check
+            bad.write_text("not a chain header\n", encoding="utf-8")
+            corpus_lib.write_manifest_sha256(out_dir, ["sample.over.chain"])
+            bad_ver2 = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertFalse(bad_ver2["ok"])
+            self.assertFalse(bad_ver2["files"][0]["formatOk"])
+
+    def test_raw_bcf_download_verify_and_corrupt_header_rejection(self) -> None:
+        import struct
+
+        with tempfile.TemporaryDirectory(prefix="mw-bcf-offline-") as tmp:
+            src_dir = Path(tmp) / "src"
+            out_dir = Path(tmp) / "out"
+            src_dir.mkdir()
+            bcf_src = src_dir / "raw.bcf"
+            hdr_text = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\x00"
+            raw_bcf = b"BCF\x02\x02" + struct.pack("<I", len(hdr_text)) + hdr_text
+            bcf_src.write_bytes(raw_bcf)
+
+            manifest = self._manifest_for(
+                "test-bcf", "bcf", bcf_src.as_uri(), "sample.bcf", compressed=False
+            )
+            corpus_lib.cmd_download(
+                manifest,
+                out_dir,
+                ["test-bcf"],
+                max_download_mb=1.0,
+                max_records_override=None,
+                region=None,
+                timeout_seconds=10,
+            )
+            ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertTrue(ver["ok"], ver)
+
+            # Corrupt BCF magic with refreshed SHA-256 -> fails format check
+            bad = out_dir / "sample.bcf"
+            bad.write_bytes(b"NOT_A_BCF_FILE")
+            corpus_lib.write_manifest_sha256(out_dir, ["sample.bcf"])
+            bad_ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertFalse(bad_ver["ok"])
+            self.assertFalse(bad_ver["files"][0]["formatOk"])
+
+    @unittest.skipUnless(
+        _has_moonwater_bin() or shutil.which("bcftools") is not None,
+        "Requires moonwater binary or bcftools on PATH for VCF->BCF conversion",
+    )
+    def test_vcf_gz_converted_to_bcf_and_verified(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mw-vcf2bcf-offline-") as tmp:
+            src_dir = Path(tmp) / "src"
+            out_dir = Path(tmp) / "out"
+            src_dir.mkdir()
+            vcf_gz = src_dir / "input.vcf.gz"
+            vcf_bytes = (
+                b"##fileformat=VCFv4.2\n"
+                b"##contig=<ID=chr1,length=10000>\n"
+                b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                b"chr1\t10\t.\tA\tG\t50\tPASS\t.\n"
+            )
+            with vcf_gz.open("wb") as fh:
+                corpus_lib._write_bgzf_framed(fh, vcf_bytes)
+
+            manifest = self._manifest_for(
+                "test-vcf-to-bcf", "bcf", vcf_gz.as_uri(), "converted.bcf", compressed=True
+            )
+            corpus_lib.cmd_download(
+                manifest,
+                out_dir,
+                ["test-vcf-to-bcf"],
+                max_download_mb=1.0,
+                max_records_override=None,
+                region=None,
+                timeout_seconds=10,
+            )
+            ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertTrue(ver["ok"], ver)
+            self.assertEqual(ver["files"][0]["formatCheck"], "BCFv2.2 header verified")
+
+    def test_bam_download_verify_and_corrupt_header_rejection(self) -> None:
+        import struct
+
+        with tempfile.TemporaryDirectory(prefix="mw-bam-offline-") as tmp:
+            src_dir = Path(tmp) / "src"
+            out_dir = Path(tmp) / "out"
+            src_dir.mkdir()
+            bam_src = src_dir / "sample.bam"
+            sam_hdr = b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\n"
+            ref_name = b"chr1\x00"
+            plain_bam = (
+                b"BAM\x01"
+                + struct.pack("<I", len(sam_hdr))
+                + sam_hdr
+                + struct.pack("<I", 1)
+                + struct.pack("<I", len(ref_name))
+                + ref_name
+                + struct.pack("<I", 1000)
+            )
+            with bam_src.open("wb") as fh:
+                corpus_lib._write_bgzf_framed(fh, plain_bam)
+
+            manifest = self._manifest_for(
+                "test-bam", "bam", bam_src.as_uri(), "sample.bam", compressed=True
+            )
+            corpus_lib.cmd_download(
+                manifest,
+                out_dir,
+                ["test-bam"],
+                max_download_mb=1.0,
+                max_records_override=None,
+                region=None,
+                timeout_seconds=10,
+            )
+            ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertTrue(ver["ok"], ver)
+
+            # Plain gzip (not BGZF) -> fails format check
+            import gzip
+
+            bad = out_dir / "sample.bam"
+            bad.write_bytes(gzip.compress(plain_bam))
+            corpus_lib.write_manifest_sha256(out_dir, ["sample.bam"])
+            bad_ver = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertFalse(bad_ver["ok"])
+            self.assertFalse(bad_ver["files"][0]["formatOk"])
+
+            # Valid BGZF header with wrong inner magic -> fails format check
+            with bad.open("wb") as fh:
+                corpus_lib._write_bgzf_framed(fh, b"NOT_A_BAM_FILE")
+            corpus_lib.write_manifest_sha256(out_dir, ["sample.bam"])
+            bad_ver2 = corpus_lib.verify_corpus_dir(out_dir)
+            self.assertFalse(bad_ver2["ok"])
+            self.assertFalse(bad_ver2["files"][0]["formatOk"])
+
+
 if __name__ == "__main__":
     unittest.main()

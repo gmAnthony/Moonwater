@@ -360,3 +360,45 @@ fn randomized_conservation_and_symmetry_invariants() {
     // Smoke-check parse_config round-trip
     assert!(parse_config(b"{}").is_ok());
 }
+
+#[test]
+fn unphased_exact_allele_distinguishes_haploid_polyploid_and_multiallelic_other() {
+    let truth = b"##fileformat=VCFv4.2\n\
+                  #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                  chrX\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0\n\
+                  chrX\t20\t.\tA\tG\t50\tPASS\t.\tGT\t1\n\
+                  chr1\t30\t.\tA\tG\t50\tPASS\t.\tGT\t0/0/1\n\
+                  chr1\t40\t.\tA\tG\t50\tPASS\t.\tGT\t0/1/0\n\
+                  chr1\t50\t.\tA\tG,T\t50\tPASS\t.\tGT\t0/2\n\
+                  chr1\t60\t.\tA\tG,T\t50\tPASS\t.\tGT\t1/2\n\
+                  chr1\t70\t.\tA\tG,T\t50\tPASS\t.\tGT\t2/2\n";
+    let query = b"##fileformat=VCFv4.2\n\
+                  #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                  chrX\t10\t.\tA\tG\t50\tPASS\t.\tGT\t1\n\
+                  chrX\t20\t.\tA\tG\t50\tPASS\t.\tGT\t1\n\
+                  chr1\t30\t.\tA\tG\t50\tPASS\t.\tGT\t0/1/1\n\
+                  chr1\t40\t.\tA\tG\t50\tPASS\t.\tGT\t0/0/1\n\
+                  chr1\t50\t.\tA\tG,T\t50\tPASS\t.\tGT\t1/2\n\
+                  chr1\t60\t.\tA\tG,T\t50\tPASS\t.\tGT\t2/1\n\
+                  chr1\t70\t.\tA\tG,T\t50\tPASS\t.\tGT\t1/2\n";
+
+    // ExactAllele yields 10 matched allele keys (3 multiallelic sites x 2 ALT alleles + 4 biallelic):
+    //   chrX:10 A->G: [Ref] vs [TargetAlt] -> DISCORDANT
+    //   chrX:20 A->G: [TargetAlt] vs [TargetAlt] -> CONCORDANT
+    //   chr1:30 A->G: [Ref,Ref,TargetAlt] vs [Ref,TargetAlt,TargetAlt] -> DISCORDANT
+    //   chr1:40 A->G: [Ref,TargetAlt,Ref] vs [Ref,Ref,TargetAlt] -> CONCORDANT
+    //   chr1:50 A->G (a_idx=1): [Ref,OtherAlt] vs [TargetAlt,OtherAlt] -> DISCORDANT
+    //   chr1:50 A->T (a_idx=2): [Ref,TargetAlt] vs [OtherAlt,TargetAlt] -> DISCORDANT
+    //   chr1:60 A->G (a_idx=1): [TargetAlt,OtherAlt] vs [OtherAlt,TargetAlt] -> CONCORDANT
+    //   chr1:60 A->T (a_idx=2): [OtherAlt,TargetAlt] vs [TargetAlt,OtherAlt] -> CONCORDANT
+    //   chr1:70 A->G (a_idx=1): [OtherAlt,OtherAlt] vs [TargetAlt,OtherAlt] -> DISCORDANT
+    //   chr1:70 A->T (a_idx=2): [TargetAlt,TargetAlt] vs [OtherAlt,TargetAlt] -> DISCORDANT
+    let cfg = Config::default();
+    let report = compare_vcf(truth.as_slice(), query.as_slice(), &cfg, &Limits::default()).unwrap();
+    let gt = report.genotype_stats.unwrap();
+    assert_eq!(report.true_positives, 10);
+    assert_eq!(gt.compared, 10);
+    assert_eq!(gt.concordant, 4);
+    assert_eq!(gt.discordant, 6);
+    assert_eq!(gt.missing, 0);
+}

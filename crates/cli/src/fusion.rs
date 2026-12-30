@@ -1338,12 +1338,24 @@ fn run_fused_bam_fanout_{kid}(
     // Open ONE shared `BamReader` + ONE reusable `BamRecordBuf`.
     let first_step_lit = rust_str(&k.consumers[0].step_id);
     let first_tool_lit = rust_str(&k.consumers[0].tool_id);
+    let map_head_bam_err_expr = if matches!(
+        k.consumers[0].kind,
+        BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts
+    ) {
+        format!(
+            "{{ let mut m = map_bamio_err(e); m.message = format!(\"port `alignments`: {{}}\", m.message); m.with_step({first_step_lit}).with_tool({first_tool_lit}).with_port(\"alignments\") }}"
+        )
+    } else {
+        format!(
+            "map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit})"
+        )
+    };
     let _ = writeln!(
         out,
         r#"
     let bam_limits = moonwater_bamio::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);
     let mut bam_reader = moonwater_bamio::BamReader::new(&mut bam_input, bam_limits)
-        .map_err(|e| map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}))?;
+        .map_err(|e| {map_head_bam_err_expr})?;
     let header = bam_reader.header().clone();"#
     );
 
@@ -1385,7 +1397,7 @@ fn run_fused_bam_fanout_{kid}(
     let mut rec = moonwater_bamio::BamRecordBuf::new();
     while bam_reader
         .next_record(&mut rec)
-        .map_err(|e| map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}))?
+        .map_err(|e| {map_head_bam_err_expr})?
     {{"#
     );
 
@@ -1459,7 +1471,7 @@ fn run_fused_bam_fanout_{kid}(
 
     let bgzf_eof_present = bam_reader
         .finish(false)
-        .map_err(|e| map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}))?;
+        .map_err(|e| {map_head_bam_err_expr})?;
     let _ = io::copy(&mut bam_input, &mut io::sink());"#
     );
 
@@ -1584,6 +1596,10 @@ fn emit_seq_filter_fanout_kernel(out: &mut String, k: &SeqFilterFanoutKernel) {
     }
 
     // Acquire the single sequence input reader.
+    let seq_port_attach = match &k.source_input {
+        Some(ext_name) => format!(".with_port({})", rust_str(ext_name)),
+        None => String::new(),
+    };
     match &k.source_input {
         Some(ext_name) => {
             let ext_lit = rust_str(ext_name);
@@ -1722,7 +1738,7 @@ fn emit_seq_filter_fanout_kernel(out: &mut String, k: &SeqFilterFanoutKernel) {
                                         seq_err.record_index(),
                                     )
                                     .with_step({fstep_lit})
-                                    .with_tool("moonwater.seq-filter");
+                                    .with_tool("moonwater.seq-filter"){seq_port_attach};
                                     err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
                                     first_err = Some((rec_idx, mapped));
                                     hit_err = true;
@@ -1826,7 +1842,7 @@ fn emit_seq_filter_fanout_kernel(out: &mut String, k: &SeqFilterFanoutKernel) {
                             seq_err.record_index(),
                         )
                         .with_step({fstep_lit})
-                        .with_tool("moonwater.seq-filter");
+                        .with_tool("moonwater.seq-filter"){seq_port_attach};
                         earliest_err_rec.fetch_min(err_rec, std::sync::atomic::Ordering::AcqRel);
                         reader_err = Some((err_rec, mapped));
                         break;
@@ -1935,7 +1951,7 @@ fn emit_seq_filter_fanout_kernel(out: &mut String, k: &SeqFilterFanoutKernel) {
 {ind}        seq_err.record_index(),
 {ind}    )
 {ind}    .with_step({fstep_lit})
-{ind}    .with_tool("moonwater.seq-filter")
+{ind}    .with_tool("moonwater.seq-filter"){seq_port_attach}
 {ind}}})? {{
 {ind}    if !moonwater_seq_filter::keep_sequence(&rec.seq, &filter_cfg) {{
 {ind}        continue;
@@ -2186,8 +2202,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                     r#"    let cfg_{si} = moonwater_vcf_filter::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
         .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
     let stage_{si} = moonwater_vcf_filter::VcfFilterRecordStage::new(cfg_{si})
-        .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
-    let mut stage_rec_{si}: u64 = 0;"#
+        .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
                 );
             }
             VcfStageKind::VcfBedIntersect => {
@@ -2260,15 +2275,26 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
         Some(ext_name) => format!(".with_port({})", rust_str(ext_name)),
         None => String::new(),
     };
+    let map_head_vcfio_expr = if matches!(
+        head.kind,
+        VcfStageKind::VcfNormalize | VcfStageKind::VcfBedIntersect
+    ) {
+        format!(
+            "{{ let mut m = map_vcfio_err(&format!(\"{{:?}}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()); m.message = format!(\"port `variants`: {{}}\", m.message); m.with_step({head_step_lit}).with_tool({head_tool_lit}).with_port(\"variants\") }}"
+        )
+    } else {
+        format!(
+            "map_vcfio_err(&format!(\"{{:?}}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()).with_step({head_step_lit}).with_tool({head_tool_lit}){port_attach}"
+        )
+    };
     let _ = writeln!(
         out,
         r#"    let vcf_limits = moonwater_vcfio::Limits::new(limits.max_line_bytes, limits.max_records);
     let mut vcf_reader = moonwater_vcfio::VcfReader::with_limits(&mut vcf_input, vcf_limits).map_err(|vcf_err| {{
-        map_vcfio_err(&format!("{{:?}}", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index())
-            .with_step({head_step_lit})
-            .with_tool({head_tool_lit}){port_attach}
+        {map_head_vcfio_expr}
     }})?;
-    let sample_count = vcf_reader.header().sample_count as u64;"#
+    let sample_count = vcf_reader.header().sample_count as u64;
+    let header_line_count = vcf_reader.header().header_lines.len() as u64;"#
     );
 
     // Validate headers for any `VcfFilter` stage up front (matches unfused `filter_vcf`).
@@ -2276,12 +2302,13 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
         if matches!(st.kind, VcfStageKind::VcfFilter) {
             let step_id_lit = rust_str(&st.step_id);
             let tool_id_lit = rust_str(&st.tool_id);
+            let filter_port = if si == 0 { port_attach.as_str() } else { "" };
             let _ = writeln!(
                 out,
                 r#"    stage_{si}.validate_header(vcf_reader.header()).map_err(|err| match err {{
         moonwater_vcf_filter::Error::MissingSample {{ .. }} => RunnerError::input("missing_sample", err.to_string(), None, None),
         other => RunnerError::config(other.to_string()),
-    }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+    }}.with_step({step_id_lit}).with_tool({tool_id_lit}){filter_port})?;"#
             );
         }
     }
@@ -2289,7 +2316,10 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     // 4. Single-pass VCF record loop: parse ONCE, mutate/filter in place, accumulate stats.
     // On native with `threads > 1`, when no stage before `VcfFilter` can silently drop records,
     // split raw VCF lines into 256 KiB chunks and run parse -> stages -> stats in parallel across
-    // `limits.threads` workers with deterministic earliest-error fencing and associative merge.
+    // `limits.threads` workers with deterministic earliest-error fencing, exact post-filter
+    // `(line, record)` remapping, and associative merge.
+    let n_stages = k.stages.len();
+    let n_total = n_stages + 1;
     let mut seen_filter_or_intersect = false;
     let mut can_parallel_static = true;
     let mut norm_guards: Vec<usize> = Vec::new();
@@ -2408,15 +2438,19 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
             "                    let mut bed_state_{si} = moonwater_vcf_bed_intersect::VcfBedIntersectWorkerState::default();"
         );
     }
+    let _ = writeln!(
+        out,
+        "                    let mut chunk_counts: Vec<(u64, [u64; {n_total}])> = Vec::new();"
+    );
     if has_norm {
         let _ = writeln!(
             out,
-            "                    let mut first_err: Option<(u64, RunnerError, Option<(usize, moonwater_vcf_normalize::Error)>)> = None;"
+            "                    let mut first_err: Option<(u64, u64, usize, u64, RunnerError, Option<(usize, moonwater_vcf_normalize::Error)>)> = None;"
         );
     } else {
         let _ = writeln!(
             out,
-            "                    let mut first_err: Option<(u64, RunnerError)> = None;"
+            "                    let mut first_err: Option<(u64, u64, usize, u64, RunnerError)> = None;"
         );
     }
     let _ = writeln!(
@@ -2433,6 +2467,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                             let _ = rec_tx.try_send(chunk);
                             break;
                         }}
+                        let mut local_counts = [0u64; {n_total}];
                         let mut cursor = 0usize;
                         let mut offset: u64 = 0;
                         let mut hit_err = false;
@@ -2451,20 +2486,18 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                                 break;
                             }}
                             if let Err(vcf_err) = moonwater_vcfio::parse_record_line(raw_line, expected_cols, line_no, rec_idx, &mut rec) {{
-                                let mapped = map_vcfio_err(&format!("{{:?}}", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index())
-                                    .with_step({head_step_lit})
-                                    .with_tool({head_tool_lit}){port_attach};
+                                let mapped = {map_head_vcfio_expr};
                                 err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);"#
     );
     if has_norm {
         let _ = writeln!(
             out,
-            "                                first_err = Some((rec_idx, mapped, None));"
+            "                                first_err = Some((rec_idx, first_rec_idx, usize::MAX, 0, mapped, None));"
         );
     } else {
         let _ = writeln!(
             out,
-            "                                first_err = Some((rec_idx, mapped));"
+            "                                first_err = Some((rec_idx, first_rec_idx, usize::MAX, 0, mapped));"
         );
     }
     let _ = writeln!(
@@ -2477,6 +2510,10 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     for (si, st) in k.stages.iter().enumerate() {
         let step_id_lit = rust_str(&st.step_id);
         let tool_id_lit = rust_str(&st.tool_id);
+        let _ = writeln!(
+            out,
+            "                            let local_s_rec_{si} = local_counts[{si}];\n                            local_counts[{si}] += 1;"
+        );
         match st.kind {
             VcfStageKind::VcfNormalize => {
                 let _ = writeln!(
@@ -2490,7 +2527,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                                     let is_unknown = matches!(err, moonwater_vcf_normalize::Error::UnknownChrom {{ .. }});
                                     let mapped = map_norm_err(&err, Some(line_no), Some(rec_idx), {step_id_lit}, {tool_id_lit});
                                     err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
-                                    first_err = Some((rec_idx, mapped, if is_unknown {{ Some(({si}, err)) }} else {{ None }}));
+                                    first_err = Some((rec_idx, first_rec_idx, {si}, local_s_rec_{si}, mapped, if is_unknown {{ Some(({si}, err)) }} else {{ None }}));
                                     hit_err = true;
                                     break;
                                 }}
@@ -2498,10 +2535,11 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                 );
             }
             VcfStageKind::VcfFilter => {
+                let filter_port = if si == 0 { port_attach.as_str() } else { "" };
                 let err_store = if has_norm {
-                    "first_err = Some((rec_idx, mapped, None));"
+                    format!("first_err = Some((rec_idx, first_rec_idx, {si}, local_s_rec_{si}, mapped, None));")
                 } else {
-                    "first_err = Some((rec_idx, mapped));"
+                    format!("first_err = Some((rec_idx, first_rec_idx, {si}, local_s_rec_{si}, mapped));")
                 };
                 let _ = writeln!(
                     out,
@@ -2509,7 +2547,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                                 Ok(true) => {{}}
                                 Ok(false) => continue,
                                 Err(err) => {{
-                                    let mapped = map_filter_err(err, line_no, rec_idx, {step_id_lit}, {tool_id_lit});
+                                    let mapped = map_filter_err(err, line_no, rec_idx, {step_id_lit}, {tool_id_lit}){filter_port};
                                     err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
                                     {err_store}
                                     hit_err = true;
@@ -2520,9 +2558,9 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
             }
             VcfStageKind::VcfBedIntersect => {
                 let err_store = if has_norm {
-                    "first_err = Some((rec_idx, mapped, None));"
+                    format!("first_err = Some((rec_idx, first_rec_idx, {si}, local_s_rec_{si}, mapped, None));")
                 } else {
-                    "first_err = Some((rec_idx, mapped));"
+                    format!("first_err = Some((rec_idx, first_rec_idx, {si}, local_s_rec_{si}, mapped));")
                 };
                 let _ = writeln!(
                     out,
@@ -2543,13 +2581,17 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     }
 
     let sink_err_store = if has_norm {
-        "first_err = Some((rec_idx, mapped, None));"
+        format!(
+            "first_err = Some((rec_idx, first_rec_idx, {n_stages}, local_sink_rec, mapped, None));"
+        )
     } else {
-        "first_err = Some((rec_idx, mapped));"
+        format!("first_err = Some((rec_idx, first_rec_idx, {n_stages}, local_sink_rec, mapped));")
     };
     let _ = writeln!(
         out,
-        r#"                            if let Err(err) = local_sink.observe_record(&rec, raw_line) {{
+        r#"                            let local_sink_rec = local_counts[{n_stages}];
+                            local_counts[{n_stages}] += 1;
+                            if let Err(err) = local_sink.observe_record(&rec, raw_line) {{
                                 let mapped = map_stats_err(err, Some(line_no), Some(rec_idx), {sink_step_lit});
                                 err_fence.fetch_min(rec_idx, std::sync::atomic::Ordering::AcqRel);
                                 {sink_err_store}
@@ -2557,6 +2599,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                                 break;
                             }}
                         }}
+                        chunk_counts.push((first_rec_idx, local_counts));
                         let _ = rec_tx.try_send(chunk);
                         if hit_err {{
                             break;
@@ -2564,18 +2607,21 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                     }}"#
     );
 
-    // Worker return tuple: (local_sink, [bed_states...], first_err)
+    // Worker return tuple: (chunk_counts, local_sink, [bed_states...], first_err)
     let bed_tuple_elems: Vec<String> = bed_stage_indices
         .iter()
         .map(|si| format!("bed_state_{si}"))
         .collect();
     let bed_tuple_expr = format!("({},)", bed_tuple_elems.join(", "));
     if bed_stage_indices.is_empty() {
-        let _ = writeln!(out, "                    (local_sink, first_err)");
+        let _ = writeln!(
+            out,
+            "                    (chunk_counts, local_sink, first_err)"
+        );
     } else {
         let _ = writeln!(
             out,
-            "                    (local_sink, {bed_tuple_expr}, first_err)"
+            "                    (chunk_counts, local_sink, {bed_tuple_expr}, first_err)"
         );
     }
     let _ = writeln!(out, "                }}));");
@@ -2599,9 +2645,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                     Ok(None) => break,
                     Err(vcf_err) => {{
                         let err_rec = vcf_reader.records_read();
-                        let mapped = map_vcfio_err(&format!("{{:?}}", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index())
-                            .with_step({head_step_lit})
-                            .with_tool({head_tool_lit}){port_attach};
+                        let mapped = {map_head_vcfio_expr};
                         earliest_err_rec.fetch_min(err_rec, std::sync::atomic::Ordering::AcqRel);
                         reader_err = Some((err_rec, mapped));
                         break;
@@ -2617,20 +2661,27 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
         }});"#
     );
 
-    // Resolve earliest error across reader_err and all workers.
+    // Resolve earliest error across reader_err and all workers, preserving chunk counts for remapping.
     if has_norm {
         let _ = writeln!(
             out,
-            "        let mut best_err: Option<(u64, RunnerError, Option<(usize, moonwater_vcf_normalize::Error)>)> = reader_err.map(|(r, e)| (r, e, None));"
+            "        let mut best_err: Option<(u64, u64, usize, u64, RunnerError, Option<(usize, moonwater_vcf_normalize::Error)>)> = reader_err.map(|(r, e)| (r, r, usize::MAX, 0, e, None));"
         );
     } else {
         let _ = writeln!(
             out,
-            "        let mut best_err: Option<(u64, RunnerError)> = reader_err;"
+            "        let mut best_err: Option<(u64, u64, usize, u64, RunnerError)> = reader_err.map(|(r, e)| (r, r, usize::MAX, 0, e));"
         );
     }
+    let _ = writeln!(
+        out,
+        "        let mut all_chunk_counts: Vec<(u64, [u64; {n_total}])> = Vec::new();"
+    );
     if bed_stage_indices.is_empty() {
-        let _ = writeln!(out, "        for (local_sink, w_err) in worker_outputs {{");
+        let _ = writeln!(
+            out,
+            "        for (c_counts, local_sink, w_err) in worker_outputs {{"
+        );
     } else {
         let pat_elems: Vec<String> = bed_stage_indices
             .iter()
@@ -2639,24 +2690,25 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
         let pat = format!("({},)", pat_elems.join(", "));
         let _ = writeln!(
             out,
-            "        for (local_sink, {pat}, w_err) in worker_outputs {{"
+            "        for (c_counts, local_sink, {pat}, w_err) in worker_outputs {{"
         );
     }
+    let _ = writeln!(out, "            all_chunk_counts.extend(c_counts);");
     if has_norm {
         let _ = writeln!(
             out,
-            r#"            if let Some((r, e, norm_e)) = w_err {{
-                if best_err.as_ref().is_none_or(|(br, _, _)| r < *br) {{
-                    best_err = Some((r, e, norm_e));
+            r#"            if let Some((r, cfr, est, lsr, e, norm_e)) = w_err {{
+                if best_err.as_ref().is_none_or(|(br, _, _, _, _, _)| r < *br) {{
+                    best_err = Some((r, cfr, est, lsr, e, norm_e));
                 }}
             }}"#
         );
     } else {
         let _ = writeln!(
             out,
-            r#"            if let Some((r, e)) = w_err {{
-                if best_err.as_ref().is_none_or(|(br, _)| r < *br) {{
-                    best_err = Some((r, e));
+            r#"            if let Some((r, cfr, est, lsr, e)) = w_err {{
+                if best_err.as_ref().is_none_or(|(br, _, _, _, _)| r < *br) {{
+                    best_err = Some((r, cfr, est, lsr, e));
                 }}
             }}"#
         );
@@ -2674,11 +2726,32 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     }
     let _ = writeln!(out, "            }}");
     let _ = writeln!(out, "        }}");
+    let remap_block = r#"            let (global_stage_line, global_stage_rec) = if err_stage != usize::MAX && err_stage > 0 {
+                let mut g_rec = err_local_rec;
+                for &(c_first_rec, c_counts) in &all_chunk_counts {
+                    if c_first_rec < err_chunk_first_rec {
+                        g_rec += c_counts[err_stage];
+                    }
+                }
+                let g_line = header_line_count + 1 + g_rec;
+                if let Some(old_l) = mapped.line {
+                    mapped.message = mapped.message.replace(&format!("line {old_l}"), &format!("line {g_line}"));
+                    mapped.line = Some(g_line);
+                }
+                if let Some(old_r) = mapped.record {
+                    mapped.message = mapped.message.replace(&format!("record {old_r}"), &format!("record {g_rec}"));
+                    mapped.record = Some(g_rec);
+                }
+                (g_line, g_rec)
+            } else {
+                (mapped.line.unwrap_or(0), err_rec)
+            };"#;
     if has_norm {
         let _ = writeln!(
             out,
-            "        if let Some((err_rec, mapped, norm_opt)) = best_err {{"
+            "        if let Some((err_rec, err_chunk_first_rec, err_stage, err_local_rec, mut mapped, norm_opt)) = best_err {{"
         );
+        let _ = writeln!(out, "{remap_block}");
         let _ = writeln!(
             out,
             "            if let Some((norm_si, norm_err)) = norm_opt {{"
@@ -2692,7 +2765,12 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                 r#"                    {si} => {{
                         let had_prior = first_exact_{si}.load(std::sync::atomic::Ordering::Acquire) < err_rec;
                         let resolved = stage_{si}.resolve_unknown_chrom(norm_err, had_prior);
-                        return Err(map_norm_err(&resolved, None, Some(err_rec), {step_id_lit}, {tool_id_lit}));
+                        let mut r_err = map_norm_err(&resolved, None, Some(global_stage_rec), {step_id_lit}, {tool_id_lit});
+                        if {si} > 0 {{
+                            if r_err.line.is_some() {{ r_err.line = Some(global_stage_line); }}
+                            if r_err.record.is_some() {{ r_err.record = Some(global_stage_rec); }}
+                        }}
+                        return Err(r_err);
                     }}"#
             );
         }
@@ -2704,20 +2782,25 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     } else {
         let _ = writeln!(
             out,
-            "        if let Some((_, mapped)) = best_err {{ return Err(mapped); }}"
+            "        if let Some((err_rec, err_chunk_first_rec, err_stage, err_local_rec, mut mapped)) = best_err {{"
         );
+        let _ = writeln!(out, "{remap_block}");
+        let _ = writeln!(out, "            return Err(mapped);");
+        let _ = writeln!(out, "        }}");
     }
     let _ = writeln!(out, "    }}");
 
     // Sequential 1T / wasm32 path (exact fallback).
+    let _ = writeln!(out, "\n    if !ran_parallel {{");
+    for si in 1..n_stages {
+        let _ = writeln!(out, "        let mut seq_stage_rec_{si}: u64 = 0;");
+    }
+    let _ = writeln!(out, "        let mut seq_sink_rec: u64 = 0;");
     let _ = writeln!(
         out,
-        r#"    if !ran_parallel {{
-        let mut rec = moonwater_vcfio::VcfRecord::default();
+        r#"        let mut rec = moonwater_vcfio::VcfRecord::default();
         while vcf_reader.read_record(&mut rec).map_err(|vcf_err| {{
-            map_vcfio_err(&format!("{{:?}}", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index())
-                .with_step({head_step_lit})
-                .with_tool({head_tool_lit}){port_attach}
+            {map_head_vcfio_expr}
         }})? {{
             let line_no = vcf_reader.lines_read();
             let rec_idx = vcf_reader.records_read() - 1;
@@ -2727,23 +2810,31 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     for (si, st) in k.stages.iter().enumerate() {
         let step_id_lit = rust_str(&st.step_id);
         let tool_id_lit = rust_str(&st.tool_id);
+        let (l_var, r_var) = if si == 0 {
+            ("line_no".to_string(), "rec_idx".to_string())
+        } else {
+            let _ = writeln!(
+                out,
+                "            let s_rec_{si} = seq_stage_rec_{si};\n            seq_stage_rec_{si} += 1;\n            let s_line_{si} = header_line_count + 1 + s_rec_{si};"
+            );
+            (format!("s_line_{si}"), format!("s_rec_{si}"))
+        };
         match st.kind {
             VcfStageKind::VcfNormalize => {
                 let _ = writeln!(
                     out,
-                    r#"            if !stage_{si}.normalize_in_place(&mut rec, line_no, rec_idx)
-                .map_err(|err| map_norm_err(&err, Some(line_no), Some(rec_idx), {step_id_lit}, {tool_id_lit}))? {{
+                    r#"            if !stage_{si}.normalize_in_place(&mut rec, {l_var}, {r_var})
+                .map_err(|err| map_norm_err(&err, Some({l_var}), Some({r_var}), {step_id_lit}, {tool_id_lit}))? {{
                 continue;
             }}"#
                 );
             }
             VcfStageKind::VcfFilter => {
+                let filter_port = if si == 0 { port_attach.as_str() } else { "" };
                 let _ = writeln!(
                     out,
-                    r#"            let f_idx_{si} = stage_rec_{si};
-            stage_rec_{si} += 1;
-            if !stage_{si}.keep(&rec, raw_line, line_no, f_idx_{si})
-                .map_err(|err| map_filter_err(err, line_no, f_idx_{si}, {step_id_lit}, {tool_id_lit}))? {{
+                    r#"            if !stage_{si}.keep(&rec, raw_line, {l_var}, {r_var})
+                .map_err(|err| map_filter_err(err, {l_var}, {r_var}, {step_id_lit}, {tool_id_lit}){filter_port})? {{
                 continue;
             }}"#
                 );
@@ -2752,7 +2843,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                 let _ = writeln!(
                     out,
                     r#"            if !stage_{si}.keep(&rec, raw_line)
-                .map_err(|err| map_bed_err(err, Some(line_no), Some(rec_idx), {step_id_lit}, {tool_id_lit}))? {{
+                .map_err(|err| map_bed_err(err, Some({l_var}), Some({r_var}), {step_id_lit}, {tool_id_lit}))? {{
                 continue;
             }}"#
                 );
@@ -2762,8 +2853,11 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
 
     let _ = writeln!(
         out,
-        r#"            stats_sink.observe_record(&rec, raw_line)
-                .map_err(|err| map_stats_err(err, Some(line_no), Some(rec_idx), {sink_step_lit}))?;
+        r#"            let s_rec_sink = seq_sink_rec;
+            seq_sink_rec += 1;
+            let s_line_sink = header_line_count + 1 + s_rec_sink;
+            stats_sink.observe_record(&rec, raw_line)
+                .map_err(|err| map_stats_err(err, Some(s_line_sink), Some(s_rec_sink), {sink_step_lit}))?;
         }}
     }}
     let _ = io::copy(&mut vcf_input, &mut io::sink());"#
@@ -2817,6 +2911,10 @@ fn emit_stream_seq_fanout(out: &mut String, k: &SeqFilterFanoutKernel) {
     let fmt_variant = match k.format {
         SeqFormat::Fasta => "Fasta",
         SeqFormat::Fastq => "Fastq",
+    };
+    let seq_port_attach = match &k.source_input {
+        Some(ext_name) => format!(".with_port({})", rust_str(ext_name)),
+        None => String::new(),
     };
 
     let _ = writeln!(out, "\nstruct FusedStreamKernel{kid} {{");
@@ -2965,7 +3063,7 @@ fn emit_stream_seq_fanout(out: &mut String, k: &SeqFilterFanoutKernel) {
                 seq_err.to_string(),
                 seq_err.line(),
                 seq_err.record_index(),
-            ).with_step({fstep_lit}).with_tool("moonwater.seq-filter"),
+            ).with_step({fstep_lit}).with_tool("moonwater.seq-filter"){seq_port_attach},
             moonwater_seqio::PushSeqError::Callback(e) => e,
         }})
     }}
@@ -2985,7 +3083,7 @@ fn emit_stream_seq_fanout(out: &mut String, k: &SeqFilterFanoutKernel) {
                     seq_err.to_string(),
                     seq_err.line(),
                     seq_err.record_index(),
-                ).with_step({fstep_lit}).with_tool("moonwater.seq-filter"),
+                ).with_step({fstep_lit}).with_tool("moonwater.seq-filter"){seq_port_attach},
                 moonwater_seqio::PushSeqError::Callback(e) => e,
             }})?;
         }}
@@ -3259,6 +3357,18 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
     for ci in 0..k.consumers.len() {
         let _ = writeln!(out, "            sink_{ci},");
     }
+    let map_head_bam_err_expr = if matches!(
+        k.consumers[0].kind,
+        BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts
+    ) {
+        format!(
+            "{{ let mut m = map_bamio_err(e); m.message = format!(\"port `alignments`: {{}}\", m.message); m.with_step({first_step_lit}).with_tool({first_tool_lit}).with_port(\"alignments\") }}"
+        )
+    } else {
+        format!(
+            "map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit})"
+        )
+    };
     let _ = writeln!(
         out,
         r#"        }});
@@ -3271,7 +3381,7 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
 {bind_active_sinks}        let mut on_rec = |header: &moonwater_bamio::BamHeader, rec: &moonwater_bamio::BamRecordBuf| -> Result<(), RunnerError> {{
 {dispatch_body}        }};
         active.decoder.push(bytes, &mut on_rec).map_err(|err| match err {{
-            moonwater_bamio::PushBamError::Bam(e) => map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}),
+            moonwater_bamio::PushBamError::Bam(e) => {map_head_bam_err_expr},
             moonwater_bamio::PushBamError::Callback(e) => e,
         }})
     }}
@@ -3294,7 +3404,7 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
 {bind_active_sinks}            let mut on_rec = |header: &moonwater_bamio::BamHeader, rec: &moonwater_bamio::BamRecordBuf| -> Result<(), RunnerError> {{
 {dispatch_body}            }};
             active.decoder.finish(&mut on_rec).map_err(|err| match err {{
-                moonwater_bamio::PushBamError::Bam(e) => map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}),
+                moonwater_bamio::PushBamError::Bam(e) => {map_head_bam_err_expr},
                 moonwater_bamio::PushBamError::Callback(e) => e,
             }})?
         }};
@@ -3367,6 +3477,9 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
                 if self.aux_ended_{ci} {{
                     return Err(RunnerError::config("port has already reached EOF"));
                 }}
+                if chunk.len() > self.limits.max_input_bytes.saturating_sub(self.aux_buf_{ci}.len()) {{
+                    return Err(RunnerError::limit("input_too_large", format!("buffered streaming input exceeded max_input_bytes ({{}})", self.limits.max_input_bytes)));
+                }}
                 self.aux_buf_{ci}.extend_from_slice(chunk);
                 Ok(())
             }}"#
@@ -3386,6 +3499,9 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
                     }}
                     self.feed_bam(chunk)
                 }} else {{
+                    if chunk.len() > self.limits.max_input_bytes.saturating_sub(self.pending_bam.len()) {{
+                        return Err(RunnerError::limit("input_too_large", format!("buffered streaming input exceeded max_input_bytes ({{}})", self.limits.max_input_bytes)).with_port({src_lit}));
+                    }}
                     self.pending_bam.extend_from_slice(chunk);
                     Ok(())
                 }}
@@ -3436,6 +3552,18 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
         Some(ext_name) => format!(".with_port({})", rust_str(ext_name)),
         None => String::new(),
     };
+    let map_head_vcfio_expr = if matches!(
+        head.kind,
+        VcfStageKind::VcfNormalize | VcfStageKind::VcfBedIntersect
+    ) {
+        format!(
+            "{{ let mut m = map_vcfio_err(&format!(\"{{:?}}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()); m.message = format!(\"port `variants`: {{}}\", m.message); m.with_step({head_step_lit}).with_tool({head_tool_lit}).with_port(\"variants\") }}"
+        )
+    } else {
+        format!(
+            "map_vcfio_err(&format!(\"{{:?}}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()).with_step({head_step_lit}).with_tool({head_tool_lit}){port_attach}"
+        )
+    };
 
     let aux_stages: Vec<(usize, &VcfPipelineStage)> = k
         .stages
@@ -3464,7 +3592,6 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                     out,
                     "    stage_{si}: moonwater_vcf_filter::VcfFilterRecordStage,"
                 );
-                let _ = writeln!(out, "    stage_rec_{si}: u64,");
             }
             VcfStageKind::VcfBedIntersect => {
                 let _ = writeln!(
@@ -3473,11 +3600,15 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                 );
             }
         }
+        if si > 0 || matches!(st.kind, VcfStageKind::VcfFilter) {
+            let _ = writeln!(out, "    stage_rec_{si}: u64,");
+        }
     }
     let _ = writeln!(
         out,
         "    stats_sink: moonwater_vcf_stats::VcfStatsRecordSink,"
     );
+    let _ = writeln!(out, "    sink_rec: u64,");
     let _ = writeln!(out, "}}\n");
 
     let _ = writeln!(out, "struct FusedStreamKernel{kid} {{");
@@ -3491,32 +3622,56 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
     let _ = writeln!(out, "    active: Option<FusedVcfActive{kid}>,");
     let _ = writeln!(out, "}}\n");
 
-    let mut dispatch_body = String::new();
+    let mut dispatch_body =
+        String::from("        let header_line_count = hdr.header_lines.len() as u64;\n");
     for (si, st) in k.stages.iter().enumerate() {
         let step_id_lit = rust_str(&st.step_id);
         let tool_id_lit = rust_str(&st.tool_id);
+        if si == 0 {
+            if matches!(st.kind, VcfStageKind::VcfFilter) {
+                let _ = writeln!(
+                    dispatch_body,
+                    "        let s_rec_{si} = *stage_rec_{si};\n        *stage_rec_{si} += 1;\n        let s_line_{si} = line_no;"
+                );
+            } else {
+                let _ = writeln!(
+                    dispatch_body,
+                    "        let s_rec_{si} = rec_idx;\n        let s_line_{si} = line_no;"
+                );
+            }
+        } else {
+            let _ = writeln!(
+                dispatch_body,
+                "        let s_rec_{si} = *stage_rec_{si};\n        *stage_rec_{si} += 1;\n        let s_line_{si} = header_line_count + 1 + s_rec_{si};"
+            );
+        }
         match st.kind {
             VcfStageKind::VcfNormalize => {
                 let _ = writeln!(
                     dispatch_body,
-                    r#"        if !stage_{si}.normalize_in_place(rec, line_no, rec_idx).map_err(|err| match &err {{
+                    r#"        if !stage_{si}.normalize_in_place(rec, s_line_{si}, s_rec_{si}).map_err(|err| match &err {{
             moonwater_vcf_normalize::Error::Overflow => RunnerError::limit("overflow", err.to_string()).with_port("variants"),
             moonwater_vcf_normalize::Error::ChromNamingMismatch {{ .. }} => RunnerError::input("chrom_naming_mismatch", err.to_string(), None, None),
             moonwater_vcf_normalize::Error::UnknownChrom {{ line, record, .. }} => RunnerError::input("unknown_chrom", err.to_string(), Some(*line), Some(*record)).with_port("variants"),
             moonwater_vcf_normalize::Error::CoordinateOutOfBounds {{ line, record, .. }} => RunnerError::input("coordinate_out_of_bounds", err.to_string(), Some(*line), Some(*record)).with_port("variants"),
             moonwater_vcf_normalize::Error::RefMismatch {{ line, record, .. }} => RunnerError::input("ref_mismatch", err.to_string(), Some(*line), Some(*record)).with_port("variants"),
-            _ => RunnerError::input("vcf_normalize_error", err.to_string(), Some(line_no), Some(rec_idx)),
+            _ => RunnerError::input("vcf_normalize_error", err.to_string(), Some(s_line_{si}), Some(s_rec_{si})),
         }}.with_step({step_id_lit}).with_tool({tool_id_lit}))? {{
             return Ok(());
         }}"#
                 );
             }
             VcfStageKind::VcfFilter => {
+                let filter_port = if si == 0 { port_attach.as_str() } else { "" };
                 let _ = writeln!(
                     dispatch_body,
-                    r#"        let f_idx_{si} = *stage_rec_{si};
-        *stage_rec_{si} += 1;
-        if !stage_{si}.keep(rec, raw_line, line_no, f_idx_{si}).map_err(|err| match err {{
+                    r#"        if s_rec_{si} == 0 {{
+            stage_{si}.validate_header(hdr).map_err(|err| match err {{
+                moonwater_vcf_filter::Error::MissingSample {{ .. }} => RunnerError::input("missing_sample", err.to_string(), None, None),
+                other => RunnerError::config(other.to_string()),
+            }}.with_step({step_id_lit}).with_tool({tool_id_lit}){filter_port})?;
+        }}
+        if !stage_{si}.keep(rec, raw_line, s_line_{si}, s_rec_{si}).map_err(|err| match err {{
             moonwater_vcf_filter::Error::InvalidQual {{ line, record, .. }} => RunnerError::input(
                 "invalid_qual",
                 format!("invalid VCF QUAL value; expected `.` or a non-negative finite decimal number (line {{line}}) (record {{record}})"),
@@ -3524,8 +3679,8 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                 Some(record),
             ),
             moonwater_vcf_filter::Error::InvalidFormatValue {{ line, record, .. }} => RunnerError::input("invalid_format_value", err.to_string(), Some(line), Some(record)),
-            other => RunnerError::input("vcf_filter_error", other.to_string(), Some(line_no), Some(f_idx_{si})),
-        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))? {{
+            other => RunnerError::input("vcf_filter_error", other.to_string(), Some(s_line_{si}), Some(s_rec_{si})),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}){filter_port})? {{
             return Ok(());
         }}"#
                 );
@@ -3536,7 +3691,7 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                     r#"        if !stage_{si}.keep(rec, raw_line).map_err(|err| match err {{
             moonwater_vcf_bed_intersect::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
             moonwater_vcf_bed_intersect::Error::ChromNamingMismatch {{ .. }} => RunnerError::input("chrom_naming_mismatch", err.to_string(), None, None),
-            other => RunnerError::input("vcf_bed_intersect_error", other.to_string(), Some(line_no), Some(rec_idx)),
+            other => RunnerError::input("vcf_bed_intersect_error", other.to_string(), Some(s_line_{si}), Some(s_rec_{si})),
         }}.with_step({step_id_lit}).with_tool({tool_id_lit}))? {{
             return Ok(());
         }}"#
@@ -3546,9 +3701,12 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
     }
     let _ = writeln!(
         dispatch_body,
-        r#"        stats_sink.observe_record(rec, raw_line).map_err(|err| match err {{
+        r#"        let sink_r = *sink_rec;
+        *sink_rec += 1;
+        let sink_l = header_line_count + 1 + sink_r;
+        stats_sink.observe_record(rec, raw_line).map_err(|err| match err {{
             moonwater_vcf_stats::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
-            other => RunnerError::input("vcf_stats_error", other.to_string(), Some(line_no), Some(rec_idx)),
+            other => RunnerError::input("vcf_stats_error", other.to_string(), Some(sink_l), Some(sink_r)),
         }}.with_step({sink_step_lit}).with_tool("moonwater.vcf-stats"))"#
     );
 
@@ -3557,10 +3715,6 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
         match st.kind {
             VcfStageKind::VcfFilter => {
                 let _ = writeln!(bind_active, "        let stage_{si} = &active.stage_{si};");
-                let _ = writeln!(
-                    bind_active,
-                    "        let stage_rec_{si} = &mut active.stage_rec_{si};"
-                );
             }
             VcfStageKind::VcfNormalize | VcfStageKind::VcfBedIntersect => {
                 let _ = writeln!(
@@ -3569,8 +3723,15 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                 );
             }
         }
+        if si > 0 || matches!(st.kind, VcfStageKind::VcfFilter) {
+            let _ = writeln!(
+                bind_active,
+                "        let stage_rec_{si} = &mut active.stage_rec_{si};"
+            );
+        }
     }
     bind_active.push_str("        let stats_sink = &mut active.stats_sink;\n");
+    bind_active.push_str("        let sink_rec = &mut active.sink_rec;\n");
 
     let all_aux_expr = if aux_stages.is_empty() {
         "true".to_string()
@@ -3686,28 +3847,24 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
     );
     for (si, st) in k.stages.iter().enumerate() {
         let _ = writeln!(out, "            stage_{si},");
-        if matches!(st.kind, VcfStageKind::VcfFilter) {
+        if si > 0 || matches!(st.kind, VcfStageKind::VcfFilter) {
             let _ = writeln!(out, "            stage_rec_{si}: 0,");
         }
     }
     let _ = writeln!(
         out,
         r#"            stats_sink,
+            sink_rec: 0,
         }});
         Ok(())
     }}
 
     fn feed_vcf(&mut self, bytes: &[u8]) -> Result<(), RunnerError> {{
         let active = self.active.as_mut().expect("active fused VCF kernel initialized");
-{bind_active}        let mut on_rec = |_hdr: &moonwater_vcfio::VcfHeader, rec: &mut moonwater_vcfio::VcfRecord, raw_line: &[u8], line_no: u64, rec_idx: u64| -> Result<(), RunnerError> {{
+{bind_active}        let mut on_rec = |hdr: &moonwater_vcfio::VcfHeader, rec: &mut moonwater_vcfio::VcfRecord, raw_line: &[u8], line_no: u64, rec_idx: u64| -> Result<(), RunnerError> {{
 {dispatch_body}        }};
         active.decoder.push(bytes, &mut on_rec).map_err(|err| match err {{
-            moonwater_vcfio::PushVcfError::Decode(vcf_err) => map_vcfio_err(
-                &format!("{{:?}}", vcf_err.kind()),
-                vcf_err.to_string(),
-                vcf_err.line(),
-                vcf_err.record_index(),
-            ).with_step({head_step_lit}).with_tool({head_tool_lit}){port_attach},
+            moonwater_vcfio::PushVcfError::Decode(vcf_err) => {map_head_vcfio_expr},
             moonwater_vcfio::PushVcfError::Callback(e) => e,
         }})
     }}
@@ -3726,19 +3883,31 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
         }}
         let mut active = self.active.take().expect("active fused VCF kernel present at finish");
         let header = {{
-{bind_active}            let mut on_rec = |_hdr: &moonwater_vcfio::VcfHeader, rec: &mut moonwater_vcfio::VcfRecord, raw_line: &[u8], line_no: u64, rec_idx: u64| -> Result<(), RunnerError> {{
+{bind_active}            let mut on_rec = |hdr: &moonwater_vcfio::VcfHeader, rec: &mut moonwater_vcfio::VcfRecord, raw_line: &[u8], line_no: u64, rec_idx: u64| -> Result<(), RunnerError> {{
 {dispatch_body}            }};
             active.decoder.finish(&mut on_rec).map_err(|err| match err {{
-                moonwater_vcfio::PushVcfError::Decode(vcf_err) => map_vcfio_err(
-                    &format!("{{:?}}", vcf_err.kind()),
-                    vcf_err.to_string(),
-                    vcf_err.line(),
-                    vcf_err.record_index(),
-                ).with_step({head_step_lit}).with_tool({head_tool_lit}){port_attach},
+                moonwater_vcfio::PushVcfError::Decode(vcf_err) => {map_head_vcfio_expr},
                 moonwater_vcfio::PushVcfError::Callback(e) => e,
             }})?
         }};"#
     );
+
+    for (si, st) in k.stages.iter().enumerate() {
+        if matches!(st.kind, VcfStageKind::VcfFilter) {
+            let step_id_lit = rust_str(&st.step_id);
+            let tool_id_lit = rust_str(&st.tool_id);
+            let filter_port = if si == 0 { port_attach.as_str() } else { "" };
+            let _ = writeln!(
+                out,
+                r#"        if active.stage_rec_{si} == 0 {{
+            active.stage_{si}.validate_header(&header).map_err(|err| match err {{
+                moonwater_vcf_filter::Error::MissingSample {{ .. }} => RunnerError::input("missing_sample", err.to_string(), None, None),
+                other => RunnerError::config(other.to_string()),
+            }}.with_step({step_id_lit}).with_tool({tool_id_lit}){filter_port})?;
+        }}"#
+            );
+        }
+    }
 
     for (si, st) in k.stages.iter().enumerate() {
         if matches!(st.kind, VcfStageKind::VcfBedIntersect) {
@@ -3772,6 +3941,9 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                 if self.aux_ended_{si} {{
                     return Err(RunnerError::config("port has already reached EOF"));
                 }}
+                if chunk.len() > self.limits.max_input_bytes.saturating_sub(self.aux_buf_{si}.len()) {{
+                    return Err(RunnerError::limit("input_too_large", format!("buffered streaming input exceeded max_input_bytes ({{}})", self.limits.max_input_bytes)));
+                }}
                 self.aux_buf_{si}.extend_from_slice(chunk);
                 Ok(())
             }}"#
@@ -3791,6 +3963,9 @@ fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
                     }}
                     self.feed_vcf(chunk)
                 }} else {{
+                    if chunk.len() > self.limits.max_input_bytes.saturating_sub(self.pending_vcf.len()) {{
+                        return Err(RunnerError::limit("input_too_large", format!("buffered streaming input exceeded max_input_bytes ({{}})", self.limits.max_input_bytes)){port_attach});
+                    }}
                     self.pending_vcf.extend_from_slice(chunk);
                     Ok(())
                 }}

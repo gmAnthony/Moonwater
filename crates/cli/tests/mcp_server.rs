@@ -1139,3 +1139,169 @@ fn mcp_stdio_subprocess_read_only_smoke() {
         Some("ok")
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn variadic_tool_and_named_output_recipe_roundtrip_and_cli_verify() {
+    let tmp = TempDir::new("variadic-named");
+    let root_dir = tmp.path();
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let b1_src = repo_root.join("crates/bam-cat/fixtures/dorado_batch1.bam");
+    let b2_src = repo_root.join("crates/bam-cat/fixtures/dorado_batch2.bam");
+    let expected_bam = fs::read(repo_root.join("crates/bam-cat/fixtures/dorado_expected.bam"))
+        .expect("read dorado_expected.bam");
+    let recipe_text = fs::read_to_string(repo_root.join("recipes/bam-cat-and-index.json"))
+        .expect("read bam-cat-and-index.json");
+
+    fs::copy(&b1_src, root_dir.join("b1.bam")).unwrap();
+    fs::copy(&b2_src, root_dir.join("b2.bam")).unwrap();
+    fs::write(root_dir.join("bam-cat-and-index.json"), &recipe_text).unwrap();
+
+    let rw_opts = McpOptions {
+        root_dir: Some(root_dir.to_path_buf()),
+        read_only: false,
+        max_inline_bytes: 64 * 1024,
+    };
+    let ro_opts = McpOptions {
+        root_dir: Some(root_dir.to_path_buf()),
+        read_only: true,
+        max_inline_bytes: 64 * 1024,
+    };
+
+    // 1. Variadic tool execution: moonwater.bam-cat with array input_ports.
+    let (is_err, cat_res) = run_one_tool(
+        "moonwater_run_tool",
+        r#"{"config":{"compressionLevel":6,"headerPolicy":"strict","requireBgzfEof":false,"verifyBlocks":false},"input_ports":{"alignments":["b1.bam","b2.bam"]},"output_path":"cat.bam","receipt_path":"cat.receipt.json","tool":"moonwater.bam-cat@1.0.0"}"#,
+        &rw_opts,
+    );
+    assert!(!is_err, "bam-cat failed: {cat_res:?}");
+    let cat_bytes = fs::read(root_dir.join("cat.bam")).unwrap();
+    assert_eq!(cat_bytes, expected_bam);
+    assert_eq!(
+        cat_res.get("outputSha256").and_then(JsonValue::as_str),
+        Some(sha256_hex(&expected_bam).as_str())
+    );
+
+    // Verify variadic tool receipt via MCP and via CLI.
+    let (is_err, vcat) = run_one_tool(
+        "moonwater_verify_receipt",
+        r#"{"input_ports":{"alignments":["b1.bam","b2.bam"]},"output_path":"cat.bam","receipt_path":"cat.receipt.json"}"#,
+        &ro_opts,
+    );
+    assert!(!is_err, "MCP verify-receipt bam-cat failed: {vcat:?}");
+    assert_eq!(vcat.get("verified"), Some(&JsonValue::Bool(true)));
+    assert_eq!(vcat.get("outputMatch"), Some(&JsonValue::Bool(true)));
+
+    let cli_bin = PathBuf::from(env!("CARGO_BIN_EXE_moonwater"));
+    let cli_vcat = std::process::Command::new(&cli_bin)
+        .args([
+            "verify-receipt",
+            root_dir.join("cat.receipt.json").to_str().unwrap(),
+            "--input-port",
+            &format!("alignments={}", root_dir.join("b1.bam").display()),
+            "--input-port",
+            &format!("alignments={}", root_dir.join("b2.bam").display()),
+            "--output",
+            root_dir.join("cat.bam").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run moonwater verify-receipt");
+    assert!(
+        cli_vcat.status.success(),
+        "CLI verify-receipt bam-cat failed: {}",
+        String::from_utf8_lossy(&cli_vcat.stderr)
+    );
+
+    // 2. Named-output variadic recipe: recipes/bam-cat-and-index.json
+    let (is_err, bad_out) = run_one_tool(
+        "moonwater_run_recipe",
+        r#"{"input_ports":{"alignments":["b1.bam","b2.bam"]},"output_path":"bad.bam","recipe_path":"bam-cat-and-index.json"}"#,
+        &rw_opts,
+    );
+    assert!(is_err, "expected output_path rejection: {bad_out:?}");
+    assert_eq!(bad_out.get("exitCode"), Some(&JsonValue::Int(3)));
+
+    let (is_err, rec_res) = run_one_tool(
+        "moonwater_run_recipe",
+        r#"{"input_ports":{"alignments":["b1.bam","b2.bam"]},"output_ports":{"alignments":"merged.bam","index":"merged.bam.bai"},"receipt_path":"recipe.receipt.json","recipe_path":"bam-cat-and-index.json"}"#,
+        &rw_opts,
+    );
+    assert!(!is_err, "bam-cat-and-index failed: {rec_res:?}");
+    let merged_bytes = fs::read(root_dir.join("merged.bam")).unwrap();
+    let bai_bytes = fs::read(root_dir.join("merged.bam.bai")).unwrap();
+    assert_eq!(merged_bytes, expected_bam);
+    assert!(bai_bytes.starts_with(b"BAI\x01"));
+    let outputs_obj = rec_res
+        .get("outputs")
+        .and_then(JsonValue::as_object)
+        .expect("outputs object");
+    assert_eq!(
+        outputs_obj
+            .get("alignments")
+            .and_then(JsonValue::as_object)
+            .and_then(|o| o.get("outputSha256"))
+            .and_then(JsonValue::as_str),
+        Some(sha256_hex(&merged_bytes).as_str())
+    );
+    assert_eq!(
+        outputs_obj
+            .get("index")
+            .and_then(JsonValue::as_object)
+            .and_then(|o| o.get("outputSha256"))
+            .and_then(JsonValue::as_str),
+        Some(sha256_hex(&bai_bytes).as_str())
+    );
+
+    // Read-only in-memory execution omitting output_ports.
+    let (is_err, ro_res) = run_one_tool(
+        "moonwater_run_recipe",
+        r#"{"input_ports":{"alignments":["b1.bam","b2.bam"]},"recipe_path":"bam-cat-and-index.json"}"#,
+        &ro_opts,
+    );
+    assert!(!is_err, "read-only bam-cat-and-index failed: {ro_res:?}");
+    assert_eq!(
+        ro_res
+            .get("outputs")
+            .and_then(JsonValue::as_object)
+            .and_then(|o| o.get("index"))
+            .and_then(JsonValue::as_object)
+            .and_then(|o| o.get("outputSha256"))
+            .and_then(JsonValue::as_str),
+        Some(sha256_hex(&bai_bytes).as_str())
+    );
+
+    // Verify named-output recipe receipt via MCP and via CLI.
+    let (is_err, vrec) = run_one_tool(
+        "moonwater_verify_receipt",
+        r#"{"input_ports":{"alignments":["b1.bam","b2.bam"]},"output_ports":{"alignments":"merged.bam","index":"merged.bam.bai"},"receipt_path":"recipe.receipt.json","recipe_path":"bam-cat-and-index.json"}"#,
+        &ro_opts,
+    );
+    assert!(!is_err, "MCP verify-receipt recipe failed: {vrec:?}");
+    assert_eq!(vrec.get("verified"), Some(&JsonValue::Bool(true)));
+    assert_eq!(vrec.get("outputMatch"), Some(&JsonValue::Bool(true)));
+
+    let cli_vrec = std::process::Command::new(&cli_bin)
+        .args([
+            "verify-receipt",
+            root_dir.join("recipe.receipt.json").to_str().unwrap(),
+            "--recipe",
+            root_dir.join("bam-cat-and-index.json").to_str().unwrap(),
+            "--input-port",
+            &format!("alignments={}", root_dir.join("b1.bam").display()),
+            "--input-port",
+            &format!("alignments={}", root_dir.join("b2.bam").display()),
+            "--output-port",
+            &format!("alignments={}", root_dir.join("merged.bam").display()),
+            "--output-port",
+            &format!("index={}", root_dir.join("merged.bam.bai").display()),
+            "--json",
+        ])
+        .output()
+        .expect("run moonwater verify-receipt recipe");
+    assert!(
+        cli_vrec.status.success(),
+        "CLI verify-receipt recipe failed: {}",
+        String::from_utf8_lossy(&cli_vrec.stderr)
+    );
+}

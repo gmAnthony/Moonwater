@@ -111,9 +111,13 @@ def main() -> int:
                     for _ in range(rng.randint(8, 25)):
                         pos += rng.randint(50, 8000)
                         if preset == "vcf":
-                            if rng.random() < 0.15:
+                            r = rng.random()
+                            if r < 0.15:
                                 end_p = pos + rng.randint(500, 5000)
                                 lines.append(f"{chrom}\t{pos}\t.\tA\t<DEL>\t50\tPASS\tEND={end_p}")
+                            elif r < 0.30:
+                                end_p = pos + rng.randint(500, 5000)
+                                lines.append(f"{chrom}\t{pos}\t.\tA\t.\t50\tPASS\tEND={end_p}")
                             else:
                                 ref = "A" * rng.randint(1, 5)
                                 lines.append(f"{chrom}\t{pos}\t.\t{ref}\tG\t50\tPASS\t.")

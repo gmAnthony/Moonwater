@@ -250,10 +250,22 @@ impl PushBcfDecoder {
             }));
         }
 
-        let gz = self.gz.take().expect("active MultiGzDecoder");
+        let mut gz = self.gz.take().expect("active MultiGzDecoder");
+        if let Err(err) = gz.try_finish() {
+            self.failed = true;
+            if gz.get_ref().limit_exceeded {
+                return Err(PushBcfError::Bcf(BcfError::DecompressedTooLarge {
+                    limit: self.limits.max_decompressed_bytes,
+                }));
+            }
+            return Err(PushBcfError::Bcf(BcfError::CorruptGzip {
+                detail: err.to_string(),
+            }));
+        }
         let sink = match gz.finish() {
             Ok(sink) => sink,
             Err(err) => {
+                self.failed = true;
                 return Err(PushBcfError::Bcf(BcfError::CorruptGzip {
                     detail: err.to_string(),
                 }));

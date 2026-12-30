@@ -1049,7 +1049,7 @@ function resolveDecompressPortSet(
   });
 }
 
-async function compileStreamingGzipModule(
+export async function compileStreamingGzipModule(
   moduleInput: MoonwaterModuleInput,
 ): Promise<WebAssembly.Module> {
   const { compiled } = await compileMoonwaterModule(moduleInput);

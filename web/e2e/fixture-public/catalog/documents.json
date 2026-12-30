@@ -2660,7 +2660,7 @@
       "assumptions": [
         "Input is a valid BGZF-compressed coordinate-sorted VCF, BED, or GFF3/GTF stream (`BC` subfield present in every BGZF block).",
         "`preset` (`\"vcf\"`, `\"bed\"`, or `\"gff\"`) is explicitly selected rather than inferred from filename.",
-        "Under `preset=\"vcf\"`, symbolic ALT alleles (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, `<NON_REF>`, etc.) use `INFO/END` as the interval end coordinate and fail closed if `INFO/END < POS` (ADR-0033 §4 Decision 3).",
+        "Under `preset=\"vcf\"`, symbolic ALT alleles (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, `<NON_REF>`, etc.) and gVCF `ALT=.` reference blocks use `INFO/END` as the interval end coordinate and fail closed if `INFO/END < POS`. Under `preset=\"bed\"`, only `#` comment lines are skipped (matching `htslib`/`tabix 1.19`).",
         "Under `indexFormat=\"tbi\"`, coordinates exceeding 2^29 = 536,870,912 bp fail closed with `coordinate_exceeds_tbi_limit`; switch to `indexFormat=\"csi\"` for longer contigs."
       ],
       "limitations": [
@@ -2836,7 +2836,7 @@
       "assumptions": [
         "Both input ports (`truth` and `query`) are plain-text VCF 4.x streams conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, compressed/empty input rejected).",
         "Under matchMode=exact_allele (default), each non-'.' ALT allele yields a distinct set key (CHROM, POS, REF_upper, ALT_upper); under matchMode=site_pos, each record with at least one non-'.' ALT allele yields a distinct set key (CHROM, POS). Duplicate keys within a single VCF retain the first occurrence deterministically.",
-        "When compareGenotypes=true (default), both truth and query must declare strictly more than sampleIndex sample columns (else exit code 2, kind=missing_sample); exact_allele classifies diploid GT into hom_ref/het/hom_alt/other (or ordered separator+role tuples when phaseSensitive=true), while site_pos compares resolved uppercase allele multisets (or ordered separator+allele tuples when phaseSensitive=true).",
+        "When compareGenotypes=true (default), both truth and query must declare strictly more than sampleIndex sample columns (else exit code 2, kind=missing_sample); exact_allele compares sorted AlleleRole multisets (Ref, TargetAlt, OtherAlt) across all ploidies when phaseSensitive=false (or ordered separator+role tuples when phaseSensitive=true), while site_pos compares resolved uppercase allele multisets (or ordered separator+allele tuples when phaseSensitive=true).",
         "Precision, recall, F1 (2*TP / (2*TP + FP + FN)), and genotype concordanceRate are formatted deterministically to 6 decimal places via exact u128 round-half-to-even arithmetic (or null on zero denominator) with zero floating-point drift across native, WASM, and Python.",
         "Under chromMismatchPolicy=reject (default), if truth and query both have >=1 included variant, share 0 exact chromosomes, and at least one pair matches after canonical contig normalization (chr1<->1, chrM<->MT), execution fails closed with exit code 2 (chrom_naming_mismatch).",
         "When assumeSorted=true (opt-in; default false), both truth and query must be sorted in non-decreasing ASCII byte (CHROM, POS) order across all parsed data records; out-of-order records fail closed with exit code 2 (kind=unsorted_input) while sorted pairs emit output byte-for-byte identical to assumeSorted=false."

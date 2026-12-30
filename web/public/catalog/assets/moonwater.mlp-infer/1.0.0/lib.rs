@@ -2836,7 +2836,15 @@ fn apply_output_activation(
         }
     };
     match output_activation {
-        OutputActivation::None => Ok(None),
+        OutputActivation::None => {
+            if logits.iter().any(|v| !v.is_finite()) {
+                return Err(Error::NonFiniteOutput {
+                    record: record_idx,
+                    message: format!("non-finite logit at sample record {record_idx}"),
+                });
+            }
+            Ok(None)
+        }
         OutputActivation::Softmax => {
             let scaled: Vec<f64> = logits.iter().map(|&l| scale(l)).collect();
             if scaled.iter().any(|v| !v.is_finite()) {
@@ -4709,5 +4717,18 @@ mod tests {
         assert_eq!(err_1t.record(), Some(3));
         assert_eq!(err_4t.record(), Some(3));
         assert_eq!(err_1t.to_string(), err_4t.to_string());
+    }
+
+    #[test]
+    fn output_activation_none_rejects_non_finite_logits() {
+        let err = apply_output_activation(&[0.5, f64::INFINITY], OutputActivation::None, 1.0, 7)
+            .unwrap_err();
+        assert_eq!(err.kind_name(), "non_finite_output");
+        assert_eq!(err.record(), Some(7));
+
+        let err_nan =
+            apply_output_activation(&[f64::NAN], OutputActivation::None, 1.0, 9).unwrap_err();
+        assert_eq!(err_nan.kind_name(), "non_finite_output");
+        assert_eq!(err_nan.record(), Some(9));
     }
 }

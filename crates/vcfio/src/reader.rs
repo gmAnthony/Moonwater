@@ -285,7 +285,7 @@ impl<R: BufRead> VcfReader<R> {
 
             // Fallback for a single line spanning buffer refills or EOF without trailing `\n`.
             self.line_buf.clear();
-            let read_any = match self.read_bounded_line() {
+            let read_any = match self.read_bounded_line_inner(false) {
                 Ok(v) => v,
                 Err(LineReadError::Io(e)) => {
                     self.failed = true;
@@ -496,6 +496,10 @@ impl<R: BufRead> VcfReader<R> {
     }
 
     fn read_bounded_line(&mut self) -> Result<bool, LineReadError> {
+        self.read_bounded_line_inner(true)
+    }
+
+    fn read_bounded_line_inner(&mut self, strip_cr: bool) -> Result<bool, LineReadError> {
         let mut any = false;
         let cap = self.limits.max_line_bytes;
 
@@ -512,7 +516,9 @@ impl<R: BufRead> VcfReader<R> {
             match newline {
                 Some(i) => {
                     self.prefix_pos += i + 1;
-                    strip_trailing_cr(&mut self.line_buf);
+                    if strip_cr {
+                        strip_trailing_cr(&mut self.line_buf);
+                    }
                     return Ok(true);
                 }
                 None => {
@@ -549,7 +555,9 @@ impl<R: BufRead> VcfReader<R> {
                 None => self.inner.consume(take),
             }
         }
-        strip_trailing_cr(&mut self.line_buf);
+        if strip_cr {
+            strip_trailing_cr(&mut self.line_buf);
+        }
         Ok(true)
     }
 }
@@ -1167,5 +1175,50 @@ mod swar_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn read_raw_chunk_slow_fallback_preserves_double_cr() {
+        let vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t30\tPASS\t.\r\r\n";
+        let mut reader = VcfReader::with_limits(
+            std::io::BufReader::with_capacity(4, &vcf[..]),
+            Limits::default(),
+        )
+        .unwrap();
+        let mut chunk = Vec::new();
+        let meta = reader
+            .read_raw_chunk(1024, &mut chunk)
+            .unwrap()
+            .expect("chunk emitted");
+        assert_eq!(meta.2, 1);
+        assert!(
+            chunk.ends_with(b"\r\r\n"),
+            "expected slow boundary fallback to preserve double CR, got {:?}",
+            String::from_utf8_lossy(&chunk)
+        );
+
+        let mut fast_reader = VcfReader::with_limits(
+            std::io::BufReader::with_capacity(4096, &vcf[..]),
+            Limits::default(),
+        )
+        .unwrap();
+        let mut fast_chunk = Vec::new();
+        fast_reader
+            .read_raw_chunk(1024, &mut fast_chunk)
+            .unwrap()
+            .expect("fast chunk emitted");
+        assert_eq!(chunk, fast_chunk);
+
+        let mut line = chunk.strip_suffix(b"\n").unwrap();
+        if line.last() == Some(&b'\r') {
+            line = &line[..line.len() - 1];
+        }
+        let mut rec = VcfRecord::default();
+        let mut direct_rec = VcfRecord::default();
+        let chunk_res = parse_record_line(line, 8, meta.0, meta.1, &mut rec);
+        let mut direct_reader = VcfReader::new(&vcf[..]).unwrap();
+        let direct_res = direct_reader.read_record(&mut direct_rec);
+        assert_eq!(chunk_res.is_ok(), direct_res.is_ok());
+        assert_eq!(line, direct_reader.last_line());
     }
 }

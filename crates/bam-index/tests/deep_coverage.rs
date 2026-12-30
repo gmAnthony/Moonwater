@@ -405,3 +405,61 @@ fn chunk_boundary_invariance_one_byte_reader_push_stream_and_split_bgzf() {
     assert_eq!(stats_full.total_records, stats_1b.total_records);
     assert_eq!(full_bai, streamed_bai);
 }
+
+#[test]
+fn truncated_lying_n_ref_header_fails_closed_without_preallocation_bomb() {
+    // 16-byte BAM header claiming n_ref = 5_000_000 with zero reference entries.
+    let mut raw = Vec::new();
+    raw.extend_from_slice(b"BAM\x01");
+    raw.extend_from_slice(&0i32.to_le_bytes()); // l_text = 0
+    raw.extend_from_slice(&5_000_000i32.to_le_bytes()); // n_ref = 5M
+    let bgzf = rechunk_bgzf(&raw, 65536, true);
+    let err = index_to_vec(&bgzf, &Config::default(), Limits::default()).unwrap_err();
+    assert_eq!(err.kind_name(), "truncated_input");
+}
+
+#[test]
+fn csi_high_coordinate_frontier_avoids_dense_ioffset_oom_and_wasm32_trap() {
+    // Coordinate near 2^30 - 2 (> 512 MiB BAI ceiling, w_end = 2^29 when min_shift=1).
+    let mut raw = Vec::new();
+    raw.extend_from_slice(b"BAM\x01");
+    raw.extend_from_slice(&0i32.to_le_bytes()); // l_text
+    raw.extend_from_slice(&1i32.to_le_bytes()); // n_ref = 1
+    raw.extend_from_slice(&5i32.to_le_bytes()); // l_name
+    raw.extend_from_slice(b"chr1\0");
+    raw.extend_from_slice(&(i32::MAX).to_le_bytes()); // l_ref
+                                                      // One mapped record at pos = 1_073_741_824 (2^30), 10M.
+    let qname = b"r1\0";
+    let cigar = (10u32 << 4).to_le_bytes();
+    let seq = [0x12u8; 5];
+    let qual = [30u8; 10];
+    let block_size = (32 + qname.len() + cigar.len() + seq.len() + qual.len()) as u32;
+    raw.extend_from_slice(&block_size.to_le_bytes());
+    raw.extend_from_slice(&0i32.to_le_bytes()); // refID
+    raw.extend_from_slice(&1_073_741_824i32.to_le_bytes()); // pos
+    raw.push(qname.len() as u8);
+    raw.push(60); // mapq
+    raw.extend_from_slice(&0u16.to_le_bytes()); // bin
+    raw.extend_from_slice(&1u16.to_le_bytes()); // n_cigar_op
+    raw.extend_from_slice(&0u16.to_le_bytes()); // flag
+    raw.extend_from_slice(&10u32.to_le_bytes()); // l_seq
+    raw.extend_from_slice(&(-1i32).to_le_bytes()); // next_refID
+    raw.extend_from_slice(&(-1i32).to_le_bytes()); // next_pos
+    raw.extend_from_slice(&0i32.to_le_bytes()); // tlen
+    raw.extend_from_slice(qname);
+    raw.extend_from_slice(&cigar);
+    raw.extend_from_slice(&seq);
+    raw.extend_from_slice(&qual);
+
+    let bgzf = rechunk_bgzf(&raw, 65536, true);
+    let cfg = Config {
+        format: IndexFormat::Csi,
+        min_shift: 1,
+        depth: 10,
+        compression_level: 6,
+        require_bgzf_eof: false,
+    };
+    let csi = index_to_vec(&bgzf, &cfg, Limits::default()).unwrap();
+    assert!(csi.len() < 4096);
+    assert!(csi.ends_with(&moonwater_bam_index::BGZF_EOF_BLOCK));
+}

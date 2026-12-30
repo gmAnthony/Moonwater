@@ -389,8 +389,10 @@ pub(crate) fn looks_compressed(prefix: &[u8]) -> bool {
 /// Standard UCSC BED header/comment lines skipped deterministically.
 fn is_comment_or_ucsc_header(line: &[u8]) -> bool {
     line.starts_with(b"#")
+        || line == b"track"
         || line.starts_with(b"track ")
         || line.starts_with(b"track\t")
+        || line == b"browser"
         || line.starts_with(b"browser ")
         || line.starts_with(b"browser\t")
 }

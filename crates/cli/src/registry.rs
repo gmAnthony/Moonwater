@@ -4272,9 +4272,14 @@ impl ValidatedRecipe {
         !self.outputs.is_empty()
     }
 
-    /// Returns `true` when any declared external recipe input targets a variadic tool port.
+    /// Returns `true` when any declared external recipe input or step tool input port is variadic.
     pub fn has_variadic_inputs(&self) -> bool {
         self.input_specs.values().any(|spec| spec.variadic)
+            || self.ordered_steps.iter().any(|s| {
+                tool_input_port_specs(s.tool)
+                    .map(|specs| specs.iter().any(|p| p.variadic))
+                    .unwrap_or(false)
+            })
     }
 
     /// Returns `true` when external recipe input `name` targets a variadic tool port.

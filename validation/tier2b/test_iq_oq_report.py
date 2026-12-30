@@ -133,9 +133,11 @@ class TestIqOqReport(unittest.TestCase):
         self.assertNotIn("13 curated", doc)
         self.assertNotIn("18-tool", doc)
         self.assertNotIn("33-WASM", doc)
-        self.assertIn("42 tools", doc)
-        self.assertIn("16 recipes", doc)
-        self.assertIn("32", doc)
+        self.assertNotIn("42 tools", doc)
+        self.assertNotIn("16 recipes", doc)
+        self.assertIn("52 tools", doc)
+        self.assertIn("17 recipes", doc)
+        self.assertIn("42", doc)
 
     def test_42_tool_structure_and_traceability_matrix(self) -> None:
         md = self.render(tool_count=42, streaming_count=32, recipe_count=16)

@@ -266,3 +266,58 @@ fn try_for_each_record_callback_abort_preserves_stream_position() {
     assert!(!r.read_record(&mut next).unwrap());
     assert_eq!(r.records_read(), 3);
 }
+
+#[test]
+fn read_raw_chunk_oversized_lines_report_record_too_large_not_truncated() {
+    let limits = ReaderLimits::new(16);
+    let line_cap = limits.max_record_bytes + 4;
+    let long_a = "A".repeat(line_cap + 10);
+    let long_q = "I".repeat(line_cap + 10);
+
+    let cases: Vec<(&str, String)> = vec![
+        ("header", format!("@{long_a}\nACGT\n+\nIIII\n")),
+        ("seq", format!("@r1\n{long_a}\n+\nIIII\n")),
+        ("sep", format!("@r1\nACGT\n+{long_a}\nIIII\n")),
+        ("qual", format!("@r1\nACGT\n+\n{long_q}\n")),
+    ];
+
+    for (label, input) in cases {
+        let mut reader = FastqReader::with_limits(input.as_bytes(), limits);
+        let mut raw = Vec::new();
+        let meta = reader
+            .read_raw_chunk(1024, &mut raw)
+            .unwrap()
+            .expect("chunk emitted");
+        assert_eq!(meta.2, 1, "{label}");
+        let emitted_line = raw
+            .split(|&b| b == b'\n')
+            .find(|l| l.len() > line_cap)
+            .expect("oversized line must exceed line_cap");
+        if label == "header" {
+            assert_eq!(emitted_line[0], b'@');
+        } else if label == "sep" {
+            assert_eq!(emitted_line[0], b'+');
+        }
+
+        let mut direct = FastqReader::with_limits(input.as_bytes(), limits);
+        let mut direct_rec = FastqRecord::default();
+        let direct_err = direct.read_record(&mut direct_rec).unwrap_err();
+
+        let mut worker = FastqReader::with_limits(raw.as_slice(), limits);
+        let mut rec = FastqRecord::default();
+        let err = worker.read_record(&mut rec).unwrap_err();
+        let expected_kind = if label == "sep" {
+            ErrorKind::SeparatorMismatch
+        } else {
+            ErrorKind::RecordTooLarge { limit: 16 }
+        };
+        assert_eq!(err.kind(), expected_kind, "case={label} got {err:?}");
+        assert_eq!(err.kind(), direct_err.kind(), "case={label} parity");
+        assert_eq!(err.line(), direct_err.line(), "case={label} line parity");
+        assert_eq!(
+            err.record_index(),
+            direct_err.record_index(),
+            "case={label} rec parity"
+        );
+    }
+}

@@ -227,5 +227,126 @@ mod tests {
                 "corrupted BGZF BSIZE must be rejected identically at threads={threads}"
             );
         }
+
+        // Corrupt block 0 BSIZE smaller than header+trailer must also fail closed (not fall back to plain gzip).
+        let mut bad0 = buf.clone();
+        bad0[16..18].copy_from_slice(&5u16.to_le_bytes());
+        for threads in [1usize, 4usize] {
+            let mut slice = bad0.as_slice();
+            let mut prefix = [0u8; 4];
+            std::io::Read::read_exact(&mut slice, &mut prefix).unwrap();
+            let mut dec = BgzfStreamDecoder::from_prefix(slice, prefix, threads).unwrap();
+            let mut tmp = [0u8; 64];
+            let err = dec.read_decompressed(&mut tmp, 64).unwrap_err();
+            assert!(
+                err.to_string().contains("invalid BGZF BSIZE"),
+                "unexpected error for block 0 BSIZE=5 at threads={threads}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn bgzf_optional_rfc1952_headers_decode_identically_1t_4t_and_1b() {
+        use flate2::{Compress, Compression, Crc, FlushCompress};
+
+        let payload = b"chr1\t10\tA\tG\n".repeat(40);
+        let mut comp = Compress::new(Compression::default(), false);
+        let mut raw_deflate = vec![0u8; payload.len() + 128];
+        comp.compress(&payload, &mut raw_deflate, FlushCompress::Finish)
+            .unwrap();
+        raw_deflate.truncate(comp.total_out() as usize);
+
+        let fname = b"sample.vcf\0";
+        let fcomment = b"comment\0";
+        let fhcrc = [0x34u8, 0x12u8];
+        let xlen: u16 = 6;
+        let header_len = 12 + xlen as usize + fname.len() + fcomment.len() + fhcrc.len();
+        let total_len = header_len + raw_deflate.len() + 8;
+        let bsize = (total_len - 1) as u16;
+
+        let mut block = Vec::with_capacity(total_len + BGZF_EOF_BLOCK.len());
+        block.extend_from_slice(&[
+            0x1f, 0x8b, 0x08, 0x1e, // FEXTRA | FNAME | FCOMMENT | FHCRC
+            0, 0, 0, 0, 0, 255,
+        ]);
+        block.extend_from_slice(&xlen.to_le_bytes());
+        block.extend_from_slice(&[b'B', b'C', 2, 0]);
+        block.extend_from_slice(&bsize.to_le_bytes());
+        block.extend_from_slice(fname);
+        block.extend_from_slice(fcomment);
+        block.extend_from_slice(&fhcrc);
+        block.extend_from_slice(&raw_deflate);
+        let mut crc = Crc::new();
+        crc.update(&payload);
+        block.extend_from_slice(&crc.sum().to_le_bytes());
+        block.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        block.extend_from_slice(&BGZF_EOF_BLOCK);
+
+        // Verify optional-header BGZF decodes identically across 1T, 4T, and 1-byte BufReader.
+        for threads in [1usize, 4usize] {
+            let mut slice = block.as_slice();
+            let mut prefix = [0u8; 4];
+            std::io::Read::read_exact(&mut slice, &mut prefix).unwrap();
+            let mut dec = BgzfStreamDecoder::from_prefix(slice, prefix, threads).unwrap();
+            let mut out = Vec::new();
+            let mut tmp = [0u8; 64];
+            loop {
+                let n = dec.read_decompressed(&mut tmp, 64).unwrap();
+                if n == 0 {
+                    break;
+                }
+                out.extend_from_slice(&tmp[..n]);
+            }
+            assert_eq!(out, payload, "threads={threads}");
+            assert!(dec.into_bgzf_eof_present());
+        }
+
+        struct OneByteReader<'a>(&'a [u8]);
+        impl std::io::Read for OneByteReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.is_empty() || buf.is_empty() {
+                    return Ok(0);
+                }
+                buf[0] = self.0[0];
+                self.0 = &self.0[1..];
+                Ok(1)
+            }
+        }
+        let mut r = OneByteReader(&block);
+        let mut prefix = [0u8; 4];
+        std::io::Read::read_exact(&mut r, &mut prefix).unwrap();
+        let mut dec = BgzfStreamDecoder::from_prefix(r, prefix, 1).unwrap();
+        let mut out = Vec::new();
+        let mut tmp = [0u8; 17];
+        loop {
+            let n = dec.read_decompressed(&mut tmp, 17).unwrap();
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&tmp[..n]);
+        }
+        assert_eq!(out, payload);
+        assert!(dec.into_bgzf_eof_present());
+
+        // Inject 1 trailing byte after DEFLATE stream inside the BGZF block and bump BSIZE.
+        let mut trailing_block = block[..block.len() - BGZF_EOF_BLOCK.len()].to_vec();
+        let trailer_at = trailing_block.len() - 8;
+        trailing_block.insert(trailer_at, 0xaa);
+        let bad_bsize = (trailing_block.len() - 1) as u16;
+        trailing_block[16..18].copy_from_slice(&bad_bsize.to_le_bytes());
+        trailing_block.extend_from_slice(&BGZF_EOF_BLOCK);
+
+        for threads in [1usize, 4usize] {
+            let mut slice = trailing_block.as_slice();
+            let mut prefix = [0u8; 4];
+            std::io::Read::read_exact(&mut slice, &mut prefix).unwrap();
+            let mut dec = BgzfStreamDecoder::from_prefix(slice, prefix, threads).unwrap();
+            let mut tmp = [0u8; 64];
+            let err = dec.read_decompressed(&mut tmp, 64).unwrap_err();
+            assert!(
+                err.to_string().contains("trailing bytes"),
+                "unexpected error at threads={threads}: {err}"
+            );
+        }
     }
 }

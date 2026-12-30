@@ -537,7 +537,7 @@ impl VariantKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AlleleRole {
     Ref,
     TargetAlt,
@@ -548,7 +548,7 @@ enum AlleleRole {
 enum GenotypeState {
     NotCompared,
     Missing,
-    ExactUnphased(UnphasedExactClass),
+    ExactUnphased(Vec<AlleleRole>),
     ExactPhased {
         seps: Vec<u8>,
         roles: Vec<AlleleRole>,
@@ -558,14 +558,6 @@ enum GenotypeState {
         seps: Vec<u8>,
         alleles: Vec<String>,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UnphasedExactClass {
-    HomRef,
-    Het,
-    HomAlt,
-    Other,
 }
 
 struct ParsedGt {
@@ -659,20 +651,10 @@ fn classify_exact_allele_gt(
             seps: gt.seps.clone(),
             roles,
         }
-    } else if gt.alleles.len() == 2 {
-        let r1 = map_role(gt.alleles[0]);
-        let r2 = map_role(gt.alleles[1]);
-        let class = match (r1, r2) {
-            (AlleleRole::Ref, AlleleRole::Ref) => UnphasedExactClass::HomRef,
-            (AlleleRole::Ref, AlleleRole::TargetAlt) | (AlleleRole::TargetAlt, AlleleRole::Ref) => {
-                UnphasedExactClass::Het
-            }
-            (AlleleRole::TargetAlt, AlleleRole::TargetAlt) => UnphasedExactClass::HomAlt,
-            _ => UnphasedExactClass::Other,
-        };
-        GenotypeState::ExactUnphased(class)
     } else {
-        GenotypeState::ExactUnphased(UnphasedExactClass::Other)
+        let mut roles: Vec<AlleleRole> = gt.alleles.iter().copied().map(map_role).collect();
+        roles.sort_unstable();
+        GenotypeState::ExactUnphased(roles)
     }
 }
 

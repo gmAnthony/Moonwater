@@ -40,8 +40,8 @@ mismatches (`chr1` vs `1`, `chrX` vs `X`, `chrM` vs `MT`/`M`).
 - Auditing exact variant-set overlap (`TP`, `FP`, `FN`, `precision`, `recall`,
   `f1`, per-chromosome `byChrom`) between two normalized plain-text VCF 4.x
   files in native Rust, unified CLI, Python, or offline browser WebAssembly.
-- Measuring single-sample genotype concordance (diploid `hom_ref`/`het`/`hom_alt`
-  and multiallelic/haploid/polyploid `other` states in `exact_allele` mode, or
+- Measuring single-sample genotype concordance (sorted `AlleleRole`
+  multisets of `Ref`/`TargetAlt`/`OtherAlt` in `exact_allele` mode, or
   resolved allele-base multisets / phased tuples in `site_pos` mode), with
   optional phase sensitivity (`phaseSensitive: true`).
 - Catching silent contig-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`) at
@@ -179,13 +179,12 @@ Map each parsed integer allele index `idx` to a role relative to `a_idx`:
 - any other integer -> `OtherAlt`
 
 - When **`phaseSensitive == false`**:
-  - Diploid (`2` alleles `(r1, r2)`):
-    - `(Ref, Ref)` -> `HomRef` (`0/0`, `0|0`)
-    - `(Ref, TargetAlt)` or `(TargetAlt, Ref)` -> `Het` (`0/1`, `1/0`, `0|1`, `1|0`)
-    - `(TargetAlt, TargetAlt)` -> `HomAlt` (`1/1`, `1|1`)
-    - all other diploid combinations (e.g. `1/2`, `0/2`, `2/2`) -> `Other`
-  - Haploid (`1` allele) or polyploid (`>= 3` alleles) -> `Other`.
-  - Two non-missing genotypes are concordant iff they map to the same class.
+  - Sort the mapped `AlleleRole` values across all alleles (canonical multiset
+    with ordering `Ref < TargetAlt < OtherAlt`), regardless of ploidy.
+  - Two non-missing genotypes are concordant iff their sorted `AlleleRole`
+    multisets are equal (so haploid `0` != `1`, polyploid `0/0/1` != `0/1/1`,
+    and multiallelic diploid `0/2` != `1/2` != `2/2`, while `0/1` == `1/0` and
+    `1/2` == `2/1`).
 - When **`phaseSensitive == true`**:
   - Preserve the exact ordered separator sequence and ordered allele-role
     sequence `(seps, roles)`.

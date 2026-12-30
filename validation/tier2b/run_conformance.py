@@ -4,15 +4,15 @@
 Zero external dependencies (Python 3.10+ stdlib only). Verifies:
   1. Constitution Article 10 dependency boundary (`scripts/ci/check-deps.py`).
   2. All sealed tool manifests and passing golden examples discovered dynamically
-     from `web/public/catalog/snapshot.json` (currently 42 tools) via native
+     from `web/public/catalog/snapshot.json` (currently 52 tools) via native
      `moonwater run --receipt` + `moonwater verify-receipt` + sealed expected
      asset verification (honoring each example's declared comparisonPolicyRef).
   3. All curated recipes discovered dynamically from `recipes/*.json`
-     (currently 16 recipes) via `moonwater check-recipe --json`,
+     (currently 17 recipes) via `moonwater check-recipe --json`,
      `moonwater run-recipe --receipt`, and offline `moonwater verify-receipt`.
   4. `@moonwater/wasm` SDK suite, zero-host-import audit across all sealed
      `.wasm` artifacts, and streaming chunk-boundary invariance & adversarial
-     zero-trap tests across all `moonwater-stream-v1` tools (currently 32
+     zero-trap tests across all `moonwater-stream-v1` tools (currently 42
      streaming WASMs) via `node --test packages/moonwater-wasm/test/*.test.mjs`.
   5. Optional WASI target test suite (`cargo test --target wasm32-wasip1 --workspace`),
      skipped when `--skip-wasi` is provided.
@@ -192,10 +192,13 @@ def check_sealed_tools(
                 verify_args += ["--input", str(in_path)]
             elif "inputs" in ex:
                 for port_name in sorted(ex["inputs"].keys()):
-                    port_path = CATALOG_DIR / ex["inputs"][port_name]["path"]
-                    binding = f"{port_name}={port_path}"
-                    run_args += ["--input-port", binding]
-                    verify_args += ["--input-port", binding]
+                    raw_port_val = ex["inputs"][port_name]
+                    items = raw_port_val if isinstance(raw_port_val, list) else [raw_port_val]
+                    for item in items:
+                        port_path = CATALOG_DIR / item["path"]
+                        binding = f"{port_name}={port_path}"
+                        run_args += ["--input-port", binding]
+                        verify_args += ["--input-port", binding]
             else:
                 failures.append(f"{ex_id}: missing input/inputs in snapshot.json")
                 continue
@@ -534,6 +537,17 @@ def prepare_recipe_inputs(recipe_name: str, work_dir: Path) -> tuple[str, Path |
             },
         )
 
+    if recipe_name == "bam-cat-and-index.json":
+        return (
+            "multi",
+            {
+                "alignments": [
+                    REPO_ROOT / "crates" / "bam-cat" / "fixtures" / "dorado_batch1.bam",
+                    REPO_ROOT / "crates" / "bam-cat" / "fixtures" / "dorado_batch2.bam",
+                ],
+            },
+        )
+
     raise KeyError(f"No Tier 2b sample inputs registered for recipe `{recipe_name}`")
 
 
@@ -640,15 +654,14 @@ def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
                 )
                 continue
 
-            out_path = sub_dir / "recipe.out"
+            declared_outputs = recipe_doc.get("outputs")
+            has_named_outputs = isinstance(declared_outputs, list) and len(declared_outputs) > 0
             receipt_path = sub_dir / "recipe.receipt.json"
 
             run_args = [
                 str(cli_bin),
                 "run-recipe",
                 str(recipe_path),
-                "--output",
-                str(out_path),
                 "--receipt",
                 str(receipt_path),
             ]
@@ -658,10 +671,20 @@ def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
                 str(receipt_path),
                 "--recipe",
                 str(recipe_path),
-                "--output",
-                str(out_path),
                 "--json",
             ]
+            if has_named_outputs:
+                for out_binding in declared_outputs:
+                    out_name = out_binding["name"]
+                    out_file = sub_dir / f"out_{out_name}"
+                    o_arg = f"{out_name}={out_file}"
+                    run_args += ["--output-port", o_arg]
+                    verify_args += ["--output-port", o_arg]
+            else:
+                out_path = sub_dir / "recipe.out"
+                run_args += ["--output", str(out_path)]
+                verify_args += ["--output", str(out_path)]
+
             if mode == "single":
                 assert isinstance(binding, Path)
                 run_args += ["--input", str(binding)]
@@ -669,9 +692,12 @@ def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
             else:
                 assert isinstance(binding, dict)
                 for port_name in sorted(binding.keys()):
-                    b_arg = f"{port_name}={binding[port_name]}"
-                    run_args += ["--input-port", b_arg]
-                    verify_args += ["--input-port", b_arg]
+                    val = binding[port_name]
+                    items = val if isinstance(val, list) else [val]
+                    for item in items:
+                        b_arg = f"{port_name}={item}"
+                        run_args += ["--input-port", b_arg]
+                        verify_args += ["--input-port", b_arg]
 
             r_run = run_cmd(run_args)
             if r_run.returncode != 0:
