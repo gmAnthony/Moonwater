@@ -190,4 +190,92 @@ theorem vcfQuery_wide_column_count (isFormat : List Bool) (sampleCount : Nat) :
   | cons b rest ih =>
     cases b <;> simp [vcfQueryWideColumns, ih, Nat.add_mul, Nat.one_mul] <;> omega
 
+/-! ### Goal 5 Wave B: Time Slicing, Long-Read Enrichment & Phasing Stats (ADR-0036) -/
+
+/-- Half-open integer nanosecond timestamp window filter (`moonwater.bam-time-slice`). -/
+def timeSlice (lo hi : Int) (xs : List Int) : List Int :=
+  xs.filter (fun ts => decide (lo ≤ ts ∧ ts < hi))
+
+/-- Slicing a timestamped BAM stream twice with identical half-open bounds `[lo, hi)`
+    is idempotent (`moonwater.bam-time-slice`, ADR-0036 §3.1). -/
+theorem timeSlice_window_idempotent (lo hi : Int) (xs : List Int) :
+    timeSlice lo hi (timeSlice lo hi xs) = timeSlice lo hi xs := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+    unfold timeSlice at ih ⊢
+    by_cases h : lo ≤ x ∧ x < hi
+    · simp [h]
+    · simp [h]
+
+/-- Translating both `runStart` and a read timestamp `ts` by any fixed timezone offset
+    `delta` leaves the elapsed-second window predicate invariant
+    (`moonwater.bam-time-slice`, ADR-0036 §3.1). -/
+theorem timeSlice_elapsed_shift_equiv (runStart minE maxE ts delta : Int) :
+    (runStart + minE ≤ ts ∧ ts < runStart + maxE) ↔
+      ((runStart + delta) + minE ≤ (ts + delta) ∧ (ts + delta) < (runStart + delta) + maxE) := by
+  omega
+
+/-- Exact mapped/unmapped partition conservation (`moonwater.bam-longread-qc`, ADR-0036 §3.2):
+    `mappedReads + unmappedReads = readCount`. -/
+theorem longreadQc_read_partition (isMapped : List Bool) :
+    (isMapped.filter (fun b => b)).length + (isMapped.filter (fun b => !b)).length =
+      isMapped.length := by
+  induction isMapped with
+  | nil => rfl
+  | cons b rest ih =>
+    cases b <;> simp <;> omega
+
+/-- Total read bases over a list of `(overlapBp, readLen)` mapped QC-pass reads. -/
+def sumReadBases (reads : List (Nat × Nat)) : Nat :=
+  match reads with
+  | [] => 0
+  | (_, len) :: rest => len + sumReadBases rest
+
+/-- Exact adaptive-sampling on-target/off-target base conservation
+    (`moonwater.bam-longread-qc`, ADR-0036 §3.2):
+    `onTargetBases + offTargetBases = mappedQcPassBases`. -/
+theorem longreadQc_adaptive_partition (minOv : Nat) (reads : List (Nat × Nat)) :
+    sumReadBases (reads.filter (fun r => decide (minOv ≤ r.1))) +
+      sumReadBases (reads.filter (fun r => !decide (minOv ≤ r.1))) =
+        sumReadBases reads := by
+  induction reads with
+  | nil => rfl
+  | cons r rest ih =>
+    rcases r with ⟨ov, len⟩
+    by_cases h : minOv ≤ ov
+    · simp only [List.filter_cons, decide_eq_true h, Bool.not_true, Bool.false_eq_true,
+        ite_true, ite_false, sumReadBases]
+      omega
+    · simp only [List.filter_cons, decide_eq_false h, Bool.not_false, Bool.false_eq_true,
+        ite_true, ite_false, sumReadBases]
+      omega
+
+/-- Heterozygous site phasing classification (`moonwater.vcf-phase-stats`, ADR-0036 §3.3). -/
+inductive HetPhaseClass where
+  | unphased
+  | phasedWithPs
+  | phasedWithoutPs
+  deriving DecidableEq
+
+/-- Exact heterozygous site conservation (`moonwater.vcf-phase-stats`, ADR-0036 §3.3):
+    `phasedWithPs + phasedWithoutPs + unphased = totalHetSites`. -/
+theorem vcfPhaseStats_het_conservation (sites : List HetPhaseClass) :
+    (sites.filter (fun c => c == HetPhaseClass.phasedWithPs)).length +
+      (sites.filter (fun c => c == HetPhaseClass.phasedWithoutPs)).length +
+      (sites.filter (fun c => c == HetPhaseClass.unphased)).length =
+        sites.length := by
+  induction sites with
+  | nil => rfl
+  | cons c rest ih =>
+    cases c <;> simp at ih ⊢ <;> omega
+
+/-- Monotonicity of phase-block genomic span (`moonwater.vcf-phase-stats`, ADR-0036 §3.3):
+    adding a new phased heterozygous variant at position `p` to block `[minPos, maxPos]`
+    never shrinks its span `maxPos - minPos`. -/
+theorem vcfPhaseStats_blockSpan_nonneg_and_mono (minPos maxPos p : Nat) (h : minPos ≤ maxPos) :
+    maxPos - minPos ≤ max maxPos p - min minPos p := by
+  omega
+
 end Moonwater.CodecAndMetrics
+

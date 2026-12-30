@@ -151,6 +151,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-longread-qc"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bam-longread-qc-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-longread-qc",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-mod-pileup"
 version = "1.0.0"
 dependencies = [
@@ -194,6 +210,21 @@ name = "moonwater-bam-stats-wasm"
 version = "1.0.0"
 dependencies = [
  "moonwater-bam-stats",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bam-time-slice"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-time-slice-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-time-slice",
  "moonwater-wasm-abi",
 ]
 
@@ -466,9 +497,11 @@ dependencies = [
  "moonwater-bam-depth",
  "moonwater-bam-filter",
  "moonwater-bam-index",
+ "moonwater-bam-longread-qc",
  "moonwater-bam-mod-pileup",
  "moonwater-bam-redact",
  "moonwater-bam-stats",
+ "moonwater-bam-time-slice",
  "moonwater-bam-umi-stats",
  "moonwater-bamio",
  "moonwater-bcf-to-vcf",
@@ -509,6 +542,7 @@ dependencies = [
  "moonwater-vcf-concordance",
  "moonwater-vcf-filter",
  "moonwater-vcf-normalize",
+ "moonwater-vcf-phase-stats",
  "moonwater-vcf-query",
  "moonwater-vcf-stats",
  "moonwater-vcf-to-bcf",
@@ -849,6 +883,21 @@ dependencies = [
  "moonwater-seqio",
  "moonwater-vcf-normalize",
  "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-phase-stats"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-phase-stats-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-phase-stats",
  "moonwater-wasm-abi",
 ]
 

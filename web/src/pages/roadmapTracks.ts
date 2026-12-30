@@ -96,18 +96,18 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-4-full-catalog-verification',
     eyebrow: 'Goal 4 · Milestone 4',
     release: 'Goal 4',
-    statusLabel: 'Active',
-    statusKind: 'warn',
+    statusLabel: 'Complete',
+    statusKind: 'pass',
     title: 'Full-Catalog Verification and Continuous Evidence',
     summary:
-      'Graduate bam-cat, bam-index, and bam-cat-and-index to 1.0.0 (44/44 released), run live differential & fuzzing on scheduled CI, publish real-browser Web Worker/OPFS benchmarks, and land contract-safe receipt/BED/BAM speedups.',
+      'Graduated bam-cat, bam-index, and bam-cat-and-index to 1.0.0 (44/44 baseline released), added scheduled live differential & fuzzing CI, 100% Lean 4 coverage, and real-browser Web Worker/OPFS benchmarks.',
     sprawlPolicy: '0 new microtools — verification, graduation & browser evidence',
     highlights: [
       'Independent Python oracles, live samtools differential/fuzz coverage, scheduled weekly differential CI, and >=100 MiB benchmarks for bam-cat & bam-index',
       'Equivariance and invariance checks (BGZF level, read-order/QNAME permutation, strand symmetry) plus automated Playwright Web Worker/OPFS benchmarks and receipt/BED/BAM speedups',
     ],
     exitCriterion:
-      '44/44 tools and 17/17 recipes released at 1.0.0, scheduled live differential CI green, and real-browser benchmarks published.',
+      '44/44 baseline tools and 17/17 recipes released at 1.0.0, scheduled live differential CI green, and real-browser benchmarks published.',
     anchor: '#goal-4-full-catalog-verification-and-continuous-evidence',
     trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/4',
   },
@@ -115,15 +115,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-5-long-read-oncology-plumbing',
     eyebrow: 'Goal 5 · Milestone 5',
     release: 'Goal 5',
-    statusLabel: 'Next · Wave A',
-    statusKind: 'quiet',
+    statusLabel: 'Active · Waves A–B Shipped',
+    statusKind: 'warn',
     title: 'Long-Read and Oncology Pipeline Plumbing Completeness',
     summary:
-      'Eliminate remaining container glue seams across adaptive-sampling, cfDNA, and somatic/germline workflows in three ADR-gated waves — starting with Wave A indexing and interval/VCF plumbing.',
+      'Eliminate remaining container glue seams across adaptive-sampling, cfDNA, and somatic/germline workflows in three ADR-gated waves — Wave A (ADR-0033) and Wave B (ADR-0036) are shipped.',
     sprawlPolicy: 'ADR-gated Tier A closed-form tools only · 0 new crates · 0 unsafe core',
     highlights: [
-      'Wave A first: bed-subtract, fasta-index (.fai), tabix-index (.tbi/.csi), vcf-concat (variadic stream-v2), and vcf-query',
-      'Wave B (bam-time-slice, bam-longread-qc, vcf-phase-stats), Wave C (bam-merge, bounded-spill bam-sort), and drop-in workflow modules bracketing external Tier C callers',
+      'Wave A (ADR-0033) & Wave B (ADR-0036) shipped: bed-subtract, fasta-index, tabix-index, vcf-concat, vcf-query, bam-time-slice, bam-longread-qc, and vcf-phase-stats',
+      'Next: Wave C (bam-merge, bounded-spill bam-sort) and audited drop-in workflow modules bracketing external Tier C callers',
     ],
     exitCriterion:
       'Waves A–C ship with exact reference differential parity, zero-import browser WASM, and audited drop-in workflow modules.',
@@ -134,7 +134,7 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-6-edge-oncology-byow',
     eyebrow: 'Goal 6 · Milestone 6',
     release: 'Goal 6',
-    statusLabel: 'Planned',
+    statusLabel: 'Next · ADR-0037',
     statusKind: 'quiet',
     title: 'Zero-Upload Edge Oncology Workbench and Additive BYOW Inference',
     summary:
@@ -199,6 +199,20 @@ export const USABLE_TODAY_WEDGES: readonly UsableTodayWedge[] = [
 ] as const;
 
 export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMeta> = {
+  'moonwater.bam-longread-qc': {
+    tier: 'Tier A',
+    adrId: 'ADR-0036',
+    adrSlug: '0036-goal-5-wave-b-longread-and-phasing-qc',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Long-read & adaptive-sampling cohort burn-in + maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.bam-time-slice': {
+    tier: 'Tier A',
+    adrId: 'ADR-0036',
+    adrSlug: '0036-goal-5-wave-b-longread-and-phasing-qc',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Real-time MinKNOW/Dorado st:Z: cohort burn-in + maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
   'moonwater.bed-subtract': {
     tier: 'Tier A',
     adrId: 'ADR-0033',
@@ -226,6 +240,13 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
     targetRelease: 'v1.9.0',
     remainingGate: 'Multi-shard variadic VCF burn-in vs bcftools concat & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.vcf-phase-stats': {
+    tier: 'Tier A',
+    adrId: 'ADR-0036',
+    adrSlug: '0036-goal-5-wave-b-longread-and-phasing-qc',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-cohort phased VCF burn-in & maintainer 1.0.0 graduation ADR (Gates 5–6)',
   },
   'moonwater.vcf-query': {
     tier: 'Tier A',

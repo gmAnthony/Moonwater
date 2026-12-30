@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact N50=3000 bp, 3 multi-site blocks, 1 singleton block, and phasedHetFraction=0.900000 against independent Python oracle and live bcftools query 1.19. Component conformance only."}
