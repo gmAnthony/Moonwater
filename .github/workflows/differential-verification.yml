@@ -2,15 +2,15 @@ name: Differential Verification (Live Incumbents)
 
 on:
   schedule:
-    # Weekly Sunday 06:00 UTC to keep live differential & fuzz evidence fresh
-    # without slowing PR CI.
-    - cron: "0 6 * * 0"
+    # Nightly 06:00 UTC deep differential fuzzing with a fresh UTC date seed
+    # and 100 cases per suite (ADR-0032 / Issue #181).
+    - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
       fuzz_cases:
         description: "Number of property-fuzz cases per suite per seed"
         required: false
-        default: "50"
+        default: "100"
         type: string
 
 permissions:
@@ -78,11 +78,14 @@ jobs:
             --moonwater-bin "$PWD/target/debug/moonwater" \
             --require-all-refs
 
-      - name: Run property-based differential fuzzer
+      - name: Run property-based differential fuzzer (baseline + fresh nightly seed)
         env:
-          FUZZ_CASES: ${{ inputs.fuzz_cases || '50' }}
+          FUZZ_CASES: ${{ inputs.fuzz_cases || '100' }}
         run: |
-          for seed in 1 2 3; do
+          set -euo pipefail
+          FRESH_SEED="$(date -u +%Y%m%d)"
+          echo "Running differential fuzzer with seeds 1 and ${FRESH_SEED} (--cases ${FUZZ_CASES})"
+          for seed in 1 "$FRESH_SEED"; do
             python3 validation/differential/fuzz_differential.py \
               --cli-bin "$PWD/target/debug/moonwater" \
               --seed "$seed" \
