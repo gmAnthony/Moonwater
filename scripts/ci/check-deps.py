@@ -51,6 +51,8 @@ APPROVED_ADAPTER_CRATES: dict[str, str] = {
     "moonwater-bgzf-compress-wasm": "ADR-0012 Option 1A (WASM moonwater-abi-v1 wrapper for bgzf-compress reusing ADR-0004 flate2)",
     "moonwater-gzip-decompress": "ADR-0004 (RFC 1952 gzip/BGZF optional boundary adapter)",
     "moonwater-gzip-decompress-wasm": "ADR-0004 (WASM moonwater-abi-v1 wrapper for gzip-decompress)",
+    "moonwater-tabix-index": "ADR-0033 (single-pass streaming BGZF Tabix .tbi / CSIv1 .csi indexer reusing moonwater-bamio / ADR-0004 flate2)",
+    "moonwater-tabix-index-wasm": "ADR-0033 (WASM moonwater-abi-v1 + moonwater-stream-v1 wrapper for tabix-index)",
     "moonwater-cli": "ADR-0004 / ADR-0012 / ADR-0031 (unified CLI wiring approved optional adapters)",
 }
 

@@ -27,7 +27,7 @@ export const ADR = {
 export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'tabix', 'bgzip'] as const;
 
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
-export const FORMAL_THEOREM_COUNT = 80;
+export const FORMAL_THEOREM_COUNT = 88;
 
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 
@@ -140,6 +140,9 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.vcf-concordance': 'Compare calls with a truth set: precision, recall, F1',
   'moonwater.vcf-to-bcf': 'Convert VCF to BCF',
   'moonwater.bcf-to-vcf': 'Convert BCF to VCF',
+  'moonwater.vcf-query': 'Extract VCF fields into flat long or wide TSV tables',
+  'moonwater.vcf-concat': 'Concatenate ordered VCF shards with strict header checks',
+  'moonwater.tabix-index': 'Build .tbi and .csi indexes for BGZF VCF, BED and GFF',
   'moonwater.bed-merge': 'Sort and merge overlapping intervals',
   'moonwater.bed-intersect': 'Intersect intervals, or filter by overlap',
   'moonwater.bed-subtract': 'Subtract exclusion intervals from a BED',

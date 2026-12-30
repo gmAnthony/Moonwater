@@ -1,0 +1,300 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.vcf-query",
+      "version": "0.1.0"
+    },
+    "name": "VCF-to-TSV structured query extractor",
+    "summary": "Zero-dependency single-pass streaming plain-text VCF 4.x to TSV extractor with explicit structured CHROM/POS/REF/ALT/INFO/FORMAT column selectors and long/wide sample expansion.",
+    "domain": "variants",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "variants",
+      "vcf",
+      "tsv",
+      "query",
+      "info",
+      "format",
+      "streaming",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "variants",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.vcf-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "table",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.tabular.tsv-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.vcf-query.0.1.0",
+    "configSchemaRef": "schema.moonwater.vcf-query.v1",
+    "resolvedDefaults": {
+      "allowUndeclaredTags": true,
+      "columns": [
+        "CHROM",
+        "POS",
+        "REF",
+        "ALT",
+        "QUAL",
+        "FILTER"
+      ],
+      "includeHeader": true,
+      "missingValue": ".",
+      "sampleMode": "long",
+      "samples": null
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.vcf-query.0.1.0",
+    "title": "VCF-to-TSV structured query extractor 0.1.0",
+    "whenToUse": "Use it to extract deterministic flat TSV tables from plain-text VCF 4.x files (fixed site columns, INFO tags including Type=Flag booleans, and per-sample FORMAT tags in long or wide layout) offline in browser WASM or single-binary CLI without fragile bcftools query format-string escaping.",
+    "whenNotToUse": "Do not feed compressed (.vcf.gz/.bcf) inputs directly without decompressing or converting first (use --decompress gzip or bcf-to-vcf). Do not use it to filter or normalize variants (compose vcf-filter or vcf-normalize upstream).",
+    "assumptions": [
+      "Input is plain-text VCF 4.x; compressed containers fail closed at byte 0 (compressed_input).",
+      "columns is the 100% literal output column list: under sampleMode=\"long\", SAMPLE appears only where explicitly listed in columns (ADR-0033 §4 Decision 5).",
+      "Under sampleMode=\"wide\", each FORMAT/<KEY> selector expands across selected samples as <SAMPLE>:<KEY> in exact selected sample order.",
+      "INFO tags declared with Type=Flag in the VCF header emit 1 when present and 0 when absent; missing non-Flag INFO and missing/`.` FORMAT values emit missingValue."
+    ],
+    "limitations": [
+      "Zero external dependencies (moonwater-vcfio only) and #![forbid(unsafe_code)].",
+      "Experimental 0.1.0 contract (ADR-0033); scientificValidation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/vcf-query-v1.md",
+        "note": "Approved 0.1.0 contract (ADR-0033) for moonwater.vcf-query."
+      },
+      {
+        "label": "docs/decisions/0033-goal-5-wave-a-indexing-and-interval-vcf-glue.md",
+        "note": "ADR-0033 recording Goal 5 Wave A contracts and approved §4 decisions."
+      },
+      {
+        "label": "validation/vcf-query/verify_reference.py",
+        "note": "Independent pure-Python VCF-to-TSV oracle with live bcftools query 1.19 cross-check."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass streaming VCF line parse -> O(1)-RAM per-record TSV projection across selected columns and samples",
+      "time": "O(B_in + R * S * C)",
+      "space": "O(H + L_max)",
+      "variables": [
+        "B_in = total input VCF bytes",
+        "R = variant records",
+        "S = selected samples (when expanding FORMAT/SAMPLE)",
+        "C = configured output columns",
+        "H = VCF header metadata",
+        "L_max = longest single VCF line"
+      ],
+      "note": "Streams arbitrarily large plain-text VCFs in O(header + L_max) memory via PushVcfDecoder."
+    },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "variants",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "light",
+      "hostGuidance": "Stream plain-text VCF files in chunks via moonwater-stream-v1 (File.slice() in browser WASM) to emit flat TSV tables for downstream QC or notebooks."
+    },
+    "markdown": "Zero-dependency single-pass streaming VCF 4.x → TSV extractor (`moonwater-vcf-query`, ADR-0033).\n\n- **Zero external dependencies (`moonwater-vcfio` only, `#![forbid(unsafe_code)]`)**: vendor cleanly via `moonwater vendor moonwater.vcf-query --out <DIR>`.\n- **Explicit structured `columns` selector**: extracts `CHROM`, `POS`, `ID`, `REF`, `ALT`, `QUAL`, `FILTER`, `SAMPLE`, `INFO/<KEY>`, and `FORMAT/<KEY>` in `\"long\"` or `\"wide\"` layout with exact `bcftools query` parity.\n- **Streaming WASM (`moonwater-abi-v1` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"variants\"]`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.vcf-query.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "columns",
+        "kind": "unsupported",
+        "construct": "string-array",
+        "note": "Non-empty ordered array of column selectors: CHROM, POS, ID, REF, ALT, QUAL, FILTER, SAMPLE (long mode only), INFO/<KEY>, FORMAT/<KEY>.",
+        "default": [
+          "CHROM",
+          "POS",
+          "REF",
+          "ALT",
+          "QUAL",
+          "FILTER"
+        ]
+      },
+      {
+        "name": "sampleMode",
+        "kind": "enum",
+        "values": [
+          "long",
+          "wide"
+        ],
+        "default": "long"
+      },
+      {
+        "name": "samples",
+        "kind": "unsupported",
+        "construct": "nullable-string-array",
+        "note": "Optional non-empty ordered array of VCF sample names to select (null = all samples in #CHROM header order).",
+        "default": null
+      },
+      {
+        "name": "includeHeader",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "missingValue",
+        "kind": "string",
+        "minLength": 0,
+        "maxLength": 64,
+        "default": "."
+      },
+      {
+        "name": "allowUndeclaredTags",
+        "kind": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.variants.vcf-v1",
+      "summary": "Plain-text VCF 4.x variant stream with ##fileformat and #CHROM header lines."
+    },
+    {
+      "id": "semantic.tabular.tsv-v1",
+      "summary": "Canonical UTF-8 tab-separated values table terminated by \\n."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.vcf-query-v1",
+    "markdown": "Run locally with `moonwater run moonwater.vcf-query --config '{\"columns\":[\"CHROM\",\"POS\",\"SAMPLE\",\"INFO/DP\",\"FORMAT/GT\"]}' --input sample.vcf`, or verify via `python3 validation/vcf-query/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.vcf-query-v1",
+    "version": "1",
+    "name": "vcf-query v1 bcftools query & independent reference suite",
+    "note": "Verified byte-for-byte against live bcftools query 1.19 and validation/vcf-query/verify_reference.py across long/wide sample modes, INFO Type=Flag, missing FORMAT subfields, and native/WASM chunk invariance. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/vcf-query/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-vcf-query-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_vcf_query_wasm.wasm",
+    "assetName": "moonwater_vcf_query_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.vcf-query-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-vcf-query-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, moonwater-vcfio only). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-vcf-query-long",
+      "label": "Extract somatic multi-sample VCF into long-format TSV (one row per variant-sample)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample.vcf",
+      "inputMediaType": "text/plain",
+      "config": {
+        "allowUndeclaredTags": true,
+        "columns": [
+          "CHROM",
+          "POS",
+          "SAMPLE",
+          "INFO/DP",
+          "INFO/SOMATIC",
+          "FORMAT/GT",
+          "FORMAT/AF"
+        ],
+        "includeHeader": true,
+        "missingValue": ".",
+        "sampleMode": "long",
+        "samples": null
+      },
+      "expectedPath": "fixtures/expected-long.tsv",
+      "expectedAssetName": "expected-long.tsv",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-vcf-query-long",
+        "detailsAssetName": "evidence-long.json",
+        "referenceName": "bcftools-query-differential-oracle",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified against bcftools 1.19 query and independent Python oracle. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-vcf-query-wide",
+      "label": "Extract somatic multi-sample VCF into wide-format TSV (one row per variant)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample-wide.vcf",
+      "inputMediaType": "text/plain",
+      "config": {
+        "allowUndeclaredTags": true,
+        "columns": [
+          "CHROM",
+          "POS",
+          "REF",
+          "ALT",
+          "INFO/DP",
+          "FORMAT/GT",
+          "FORMAT/AF"
+        ],
+        "includeHeader": true,
+        "missingValue": ".",
+        "sampleMode": "wide",
+        "samples": null
+      },
+      "expectedPath": "fixtures/expected-wide.tsv",
+      "expectedAssetName": "expected-wide.tsv",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-vcf-query-wide",
+        "detailsAssetName": "evidence-wide.json",
+        "referenceName": "bcftools-query-differential-oracle",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified against bcftools 1.19 query and independent Python oracle. Component conformance only."
+      }
+    }
+  ]
+}

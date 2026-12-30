@@ -225,4 +225,73 @@ theorem bamCat_records_assoc {Rec : Type} (batches : List (List (List Rec))) :
   | cons b rest ih =>
     simp only [List.map_cons, List.flatten_cons, List.flatten_append, ih]
 
+/-! ### SAMtools `.fai` Offset Arithmetic (`fasta-index`, ADR-0033) -/
+
+/-- Exact SAMtools `.fai` byte offset of 0-based base index `pos` inside a contig
+    with starting file `offset`, `lineBases` bases per full line, and `lineWidth`
+    raw bytes per full line (`lineBases ≤ lineWidth`). -/
+def faiByteOffset (offset lineBases lineWidth pos : Nat) : Nat :=
+  offset + (pos / lineBases) * lineWidth + (pos % lineBases)
+
+/-- Strict monotonicity (and injectivity) of `.fai` random-access offset arithmetic
+    (`moonwater.fasta-index`, ADR-0033): whenever `0 < lineBases ≤ lineWidth`,
+    strictly increasing 0-based sequence coordinates map to strictly increasing
+    raw byte offsets in the FASTA file. -/
+theorem faiOffset_strict_mono (offset lineBases lineWidth p1 p2 : Nat)
+    (hb : 0 < lineBases) (hw : lineBases ≤ lineWidth) (hlt : p1 < p2) :
+    faiByteOffset offset lineBases lineWidth p1 <
+      faiByteOffset offset lineBases lineWidth p2 := by
+  unfold faiByteOffset
+  have h1 := Nat.div_add_mod p1 lineBases
+  have h2 := Nat.div_add_mod p2 lineBases
+  have hm1 : p1 % lineBases < lineBases := Nat.mod_lt p1 hb
+  have hm2 : p2 % lineBases < lineBases := Nat.mod_lt p2 hb
+  have hq : p1 / lineBases ≤ p2 / lineBases := Nat.div_le_div_right (Nat.le_of_lt hlt)
+  by_cases hqeq : p1 / lineBases = p2 / lineBases
+  · rw [hqeq] at h1 ⊢
+    have : p1 % lineBases < p2 % lineBases := by omega
+    omega
+  · have hqlt : p1 / lineBases + 1 ≤ p2 / lineBases := by omega
+    have hmul : (p1 / lineBases + 1) * lineWidth ≤ (p2 / lineBases) * lineWidth :=
+      Nat.mul_le_mul_right lineWidth hqlt
+    rw [Nat.add_mul, Nat.one_mul] at hmul
+    omega
+
+/-! ### Tabix Symbolic VCF `INFO/END` Span Validity (`tabix-index`, ADR-0033) -/
+
+/-- Symbolic VCF `INFO/END` interval soundness (`moonwater.tabix-index`, ADR-0033 §4
+    Decision 3): when 1-based `POS ≥ 1` and `INFO/END ≥ POS`, the 0-based half-open
+    binning span `[POS - 1, END)` is non-empty and covers every 1-based coordinate
+    `p` in `[POS, END]`. -/
+theorem tabix_vcf_symbolic_end_valid (pos end_ : Nat)
+    (hpos : 1 ≤ pos) (hend : pos ≤ end_) :
+    pos - 1 < end_ ∧ ∀ p, pos ≤ p → p ≤ end_ → pos - 1 ≤ p - 1 ∧ p - 1 < end_ := by
+  refine ⟨by omega, fun p hp1 hp2 => ⟨by omega, by omega⟩⟩
+
+/-! ### Monotonic Non-Overlapping VCF Shard Concatenation (`vcf-concat`, ADR-0033) -/
+
+/-- Non-decreasing coordinate sequence predicate. -/
+def NonDecreasing : List Nat → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => a ≤ b ∧ NonDecreasing (b :: rest)
+
+/-- Monotonic boundary preservation (`moonwater.vcf-concat`, ADR-0033):
+    concatenating two non-decreasing shards whose boundary satisfies
+    `∀ x ∈ s1, ∀ y ∈ s2, x ≤ y` preserves global non-decreasing order. -/
+theorem vcfConcat_monotonic_boundary :
+    ∀ (s1 s2 : List Nat),
+      NonDecreasing s1 →
+      NonDecreasing s2 →
+      (∀ x ∈ s1, ∀ y ∈ s2, x ≤ y) →
+      NonDecreasing (s1 ++ s2)
+  | [], s2, _, h2, _ => h2
+  | [a], [], _, _, _ => trivial
+  | [a], b :: rest, _, h2, hbound =>
+    ⟨hbound a (List.mem_cons_self ..) b (List.mem_cons_self ..), h2⟩
+  | a :: b :: tail, s2, ⟨hab, hrest⟩, h2, hbound => by
+    refine ⟨hab, vcfConcat_monotonic_boundary (b :: tail) s2 hrest h2 ?_⟩
+    intro x hx y hy
+    exact hbound x (List.mem_cons_of_mem a hx) y hy
+
 end Moonwater.GenomicIndex

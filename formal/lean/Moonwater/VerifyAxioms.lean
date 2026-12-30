@@ -28,6 +28,9 @@ import Moonwater
 #print axioms Moonwater.IntervalAlgebra.liftover_revCoord_involutive
 #print axioms Moonwater.IntervalAlgebra.liftover_minMatch_mono
 #print axioms Moonwater.IntervalAlgebra.bedSample_take_subset_and_bound
+#print axioms Moonwater.IntervalAlgebra.subtractSorted_canonical
+#print axioms Moonwater.IntervalAlgebra.mem_subtractSorted
+#print axioms Moonwater.IntervalAlgebra.subtract_minOverlap_mono
 
 -- VcfNormalize (`vcf-normalize`, Tan, Abecasis & Kang 2015 Algorithm 1)
 #print axioms Moonwater.VcfNormalize.normalize_preserves_ref
@@ -66,7 +69,7 @@ import Moonwater
 #print axioms Moonwater.ModPileupMonoid.mergeBatches_append
 #print axioms Moonwater.ModPileupMonoid.mergeChunked_eq_mergeBatches
 
--- GenomicIndex (`moonwater-bamio::index` / `bam-index` / `bam-cat`, ADR-0017 Pillar 5 & ADR-0026)
+-- GenomicIndex (`moonwater-bamio::index` / `bam-index` / `bam-cat` / `fasta-index` / `tabix-index` / `vcf-concat`, ADR-0017, ADR-0026, ADR-0033)
 #print axioms Moonwater.GenomicIndex.virtualOffset_roundtrip
 #print axioms Moonwater.GenomicIndex.virtualOffset_order_lex
 #print axioms Moonwater.GenomicIndex.levelOffset_disjoint
@@ -74,6 +77,9 @@ import Moonwater
 #print axioms Moonwater.GenomicIndex.reg2bins_overlap_sound
 #print axioms Moonwater.GenomicIndex.linearIndex_window_covers
 #print axioms Moonwater.GenomicIndex.bamCat_records_assoc
+#print axioms Moonwater.GenomicIndex.faiOffset_strict_mono
+#print axioms Moonwater.GenomicIndex.tabix_vcf_symbolic_end_valid
+#print axioms Moonwater.GenomicIndex.vcfConcat_monotonic_boundary
 
 -- ParallelBgzf (`bgzf-compress` / `gzip-decompress` / `bamio` `--threads`, ADR-0017 Pillar 4)
 #print axioms Moonwater.ParallelBgzf.splitBlocks_concat
@@ -95,7 +101,7 @@ import Moonwater
 #print axioms Moonwater.SequenceTransforms.fastqPairCheck_iff_eq
 #print axioms Moonwater.SequenceTransforms.redact_mask_length_and_idempotent
 
--- CodecAndMetrics (`vcf-concordance`, `allele-concordance`, `vcf-to-bcf`, `bcf-to-vcf`, `mlp-infer`)
+-- CodecAndMetrics (`vcf-concordance`, `allele-concordance`, `vcf-to-bcf`, `bcf-to-vcf`, `mlp-infer`, `vcf-query`)
 #print axioms Moonwater.CodecAndMetrics.vcfConcordance_f1_bounds
 #print axioms Moonwater.CodecAndMetrics.alleleConcordance_loh_partition
 #print axioms Moonwater.CodecAndMetrics.alleleConcordance_symm
@@ -104,5 +110,7 @@ import Moonwater
 #print axioms Moonwater.CodecAndMetrics.mlp_relu_nonneg
 #print axioms Moonwater.CodecAndMetrics.mlp_affine_length
 #print axioms Moonwater.CodecAndMetrics.mlp_reluLayer_nonneg
+#print axioms Moonwater.CodecAndMetrics.vcfQuery_long_row_count
+#print axioms Moonwater.CodecAndMetrics.vcfQuery_wide_column_count
 
 

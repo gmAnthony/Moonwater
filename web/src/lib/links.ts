@@ -109,10 +109,13 @@ const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.seq-revcomp': ['moonwater-seqio'],
   'moonwater.seq-stats': ['moonwater-seqio'],
   'moonwater.seq-trim': ['moonwater-seqio'],
+  'moonwater.tabix-index': ['moonwater-bamio'],
   'moonwater.vcf-bed-intersect': ['moonwater-vcfio', 'moonwater-bedio'],
+  'moonwater.vcf-concat': ['moonwater-vcfio'],
   'moonwater.vcf-concordance': ['moonwater-vcfio'],
   'moonwater.vcf-filter': ['moonwater-vcfio'],
   'moonwater.vcf-normalize': ['moonwater-vcfio', 'moonwater-seqio'],
+  'moonwater.vcf-query': ['moonwater-vcfio'],
   'moonwater.vcf-stats': ['moonwater-vcfio'],
   'moonwater.vcf-to-bcf': ['moonwater-bcfio', 'moonwater-bamio'],
 };

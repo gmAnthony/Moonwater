@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified against live htslib tabix 1.19 TBX_UCSC (0x10000) header flags and live region-query round-trips. Component conformance only."}

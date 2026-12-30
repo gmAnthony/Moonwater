@@ -94,6 +94,9 @@ required_theorems = [
     "Moonwater.IntervalAlgebra.liftover_revCoord_involutive",
     "Moonwater.IntervalAlgebra.liftover_minMatch_mono",
     "Moonwater.IntervalAlgebra.bedSample_take_subset_and_bound",
+    "Moonwater.IntervalAlgebra.subtractSorted_canonical",
+    "Moonwater.IntervalAlgebra.mem_subtractSorted",
+    "Moonwater.IntervalAlgebra.subtract_minOverlap_mono",
     "Moonwater.VcfNormalize.normalize_preserves_ref",
     "Moonwater.VcfNormalize.normalize_preserves_haplotype",
     "Moonwater.VcfNormalize.normalize_parsimonious",
@@ -130,6 +133,9 @@ required_theorems = [
     "Moonwater.GenomicIndex.reg2bins_overlap_sound",
     "Moonwater.GenomicIndex.linearIndex_window_covers",
     "Moonwater.GenomicIndex.bamCat_records_assoc",
+    "Moonwater.GenomicIndex.faiOffset_strict_mono",
+    "Moonwater.GenomicIndex.tabix_vcf_symbolic_end_valid",
+    "Moonwater.GenomicIndex.vcfConcat_monotonic_boundary",
     "Moonwater.ParallelBgzf.splitBlocks_concat",
     "Moonwater.ParallelBgzf.compressParallel_eq_compressSerial",
     "Moonwater.ParallelBgzf.bgzfFrame_deterministic",
@@ -154,6 +160,8 @@ required_theorems = [
     "Moonwater.CodecAndMetrics.mlp_relu_nonneg",
     "Moonwater.CodecAndMetrics.mlp_affine_length",
     "Moonwater.CodecAndMetrics.mlp_reluLayer_nonneg",
+    "Moonwater.CodecAndMetrics.vcfQuery_long_row_count",
+    "Moonwater.CodecAndMetrics.vcfQuery_wide_column_count",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

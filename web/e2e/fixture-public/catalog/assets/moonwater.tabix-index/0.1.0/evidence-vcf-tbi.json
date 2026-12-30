@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified against live htslib tabix 1.19 header flags and live region-query round-trips plus moonwater-bamio::index parsing. Component conformance only."}

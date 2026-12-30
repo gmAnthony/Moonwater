@@ -1,0 +1,11 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=248956422>
+##contig=<ID=chr7,length=159345973>
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Total read depth">
+##INFO=<ID=SOMATIC,Number=0,Type=Flag,Description="Somatic call">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=AF,Number=A,Type=Float,Description="Allele fraction">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR	NORMAL
+chr1	10177	rs367896724	A	AC	95.4	PASS	DP=84;SOMATIC	GT:AF	0/1:0.35	0/0:0.01
+chr1	10500	.	G	A	42	LowQual	DP=18	GT:AF	1/1	0/0:.
+chr7	55191822	rs121434568	T	G	120	PASS	DP=112;SOMATIC	GT:AF	0/1:0.42	0/0:0.00

@@ -776,4 +776,221 @@ theorem bedSample_take_subset_and_bound (k : Nat) (xs : List Interval) :
     (xs.take k).length = min k xs.length ∧ ∀ iv ∈ xs.take k, iv ∈ xs := by
   exact ⟨List.length_take, fun _ h => List.mem_of_mem_take h⟩
 
+/-! ### Half-Open Interval Subtraction `A \ B` (`bed-subtract`, ADR-0033) -/
+
+/-- Sweep-line subtraction of a canonical disjoint mask list `bs` from the active
+    half-open remainder `[cur, aEnd)`, matching `crates/bed-subtract/src/lib.rs`. -/
+def subtractLoop (cur aEnd : Nat) (h : cur < aEnd) : List Interval → List Interval
+  | [] => [{ start := cur, end_ := aEnd, valid := h }]
+  | b :: rest =>
+    if _hbefore : b.end_ ≤ cur then
+      subtractLoop cur aEnd h rest
+    else if _hafter : aEnd ≤ b.start then
+      [{ start := cur, end_ := aEnd, valid := h }]
+    else
+      let left : List Interval :=
+        if hlt : cur < b.start then
+          [{ start := cur, end_ := b.start, valid := hlt }]
+        else
+          []
+      let right : List Interval :=
+        if hrt : b.end_ < aEnd then
+          subtractLoop b.end_ aEnd hrt rest
+        else
+          []
+      left ++ right
+
+/-- Exact half-open interval subtraction `a \ bs` (`moonwater.bed-subtract`). -/
+def subtractSorted (a : Interval) (bs : List Interval) : List Interval :=
+  subtractLoop a.start a.end_ a.valid bs
+
+private theorem subtractLoop_canonical_and_bounds :
+    ∀ (bs : List Interval) (cur aEnd : Nat) (h : cur < aEnd),
+      Canonical bs →
+      Canonical (subtractLoop cur aEnd h bs) ∧
+        ∀ iv ∈ subtractLoop cur aEnd h bs, cur ≤ iv.start ∧ iv.end_ ≤ aEnd
+  | [], cur, aEnd, h, _ => by
+    refine ⟨trivial, ?_⟩
+    intro iv hiv
+    simp [subtractLoop] at hiv
+    subst hiv
+    exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  | b :: rest, cur, aEnd, h, hcan => by
+    unfold subtractLoop
+    split
+    · exact subtractLoop_canonical_and_bounds rest cur aEnd h hcan.tail
+    · split
+      · refine ⟨trivial, ?_⟩
+        intro iv hiv
+        simp at hiv
+        subst hiv
+        exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+      · rename_i hnot_before hnot_after
+        by_cases hlt : cur < b.start <;> by_cases hrt : b.end_ < aEnd
+        · simp only [hlt, hrt, dite_true, List.singleton_append]
+          obtain ⟨hcanR, hboundsR⟩ := subtractLoop_canonical_and_bounds rest b.end_ aEnd hrt hcan.tail
+          have hleft_can : Canonical ({ start := cur, end_ := b.start, valid := hlt } :: subtractLoop b.end_ aEnd hrt rest) := by
+            cases hsub : subtractLoop b.end_ aEnd hrt rest with
+            | nil => trivial
+            | cons r rs =>
+              have hrb := hboundsR r (by rw [hsub]; exact List.mem_cons_self ..)
+              have hb := b.valid
+              refine ⟨by dsimp; omega, ?_⟩
+              rw [← hsub]; exact hcanR
+          refine ⟨hleft_can, ?_⟩
+          intro iv hiv
+          cases List.mem_cons.mp hiv with
+          | inl heq => subst heq; dsimp; exact ⟨Nat.le_refl _, by omega⟩
+          | inr htail =>
+            have hb := hboundsR iv htail
+            exact ⟨by omega, hb.2⟩
+        · simp only [hlt, hrt, dite_true, dite_false, List.append_nil]
+          refine ⟨trivial, ?_⟩
+          intro iv hiv
+          simp at hiv
+          subst hiv
+          dsimp
+          exact ⟨Nat.le_refl _, by omega⟩
+        · simp only [hlt, hrt, dite_false, dite_true, List.nil_append]
+          obtain ⟨hcanR, hboundsR⟩ := subtractLoop_canonical_and_bounds rest b.end_ aEnd hrt hcan.tail
+          refine ⟨hcanR, ?_⟩
+          intro iv hiv
+          have hb := hboundsR iv hiv
+          exact ⟨by omega, hb.2⟩
+        · simp only [hlt, hrt, dite_false, List.append_nil]
+          exact ⟨trivial, fun _ hiv => by cases hiv⟩
+
+/-- `subtractSorted` always produces a `Canonical` (strictly sorted, pairwise
+    disjoint, non-book-ended) fragment list from any canonical mask list `bs`
+    (`moonwater.bed-subtract`). -/
+theorem subtractSorted_canonical (a : Interval) {bs : List Interval} (hcan : Canonical bs) :
+    Canonical (subtractSorted a bs) :=
+  (subtractLoop_canonical_and_bounds bs a.start a.end_ a.valid hcan).1
+
+private theorem mem_subtractLoop (x : Nat) :
+    ∀ (bs : List Interval) (cur aEnd : Nat) (h : cur < aEnd),
+      Canonical bs →
+      (memList x (subtractLoop cur aEnd h bs) ↔ (cur ≤ x ∧ x < aEnd) ∧ ¬ memList x bs)
+  | [], cur, aEnd, h, _ => by
+    simp [subtractLoop, memList, Interval.mem]
+  | b :: rest, cur, aEnd, h, hcan => by
+    unfold subtractLoop
+    split
+    · rename_i hbefore
+      have ih := mem_subtractLoop x rest cur aEnd h hcan.tail
+      rw [ih]
+      constructor
+      · intro ⟨hcx, hnot_rest⟩
+        refine ⟨hcx, ?_⟩
+        intro ⟨iv, hiv, hmx⟩
+        cases List.mem_cons.mp hiv with
+        | inl heq => subst heq; simp only [Interval.mem] at hmx; omega
+        | inr htail => exact hnot_rest ⟨iv, htail, hmx⟩
+      · intro ⟨hcx, hnot_all⟩
+        refine ⟨hcx, ?_⟩
+        intro ⟨iv, hiv, hmx⟩
+        exact hnot_all ⟨iv, List.mem_cons_of_mem b hiv, hmx⟩
+    · split
+      · rename_i _hnot_before hafter
+        simp only [memList, List.mem_singleton, exists_eq_left, Interval.mem]
+        constructor
+        · intro hcx
+          refine ⟨hcx, ?_⟩
+          intro ⟨iv, hiv, hmx⟩
+          cases List.mem_cons.mp hiv with
+          | inl heq => subst heq; omega
+          | inr htail =>
+            have hlt := Canonical.head_lt hcan iv htail
+            have hb := b.valid
+            omega
+        · intro ⟨hcx, _⟩
+          exact hcx
+      · rename_i hnot_before hnot_after
+        have hmem_head : b.mem x ↔ b.start ≤ x ∧ x < b.end_ := Iff.rfl
+        have hrest_gt : ∀ iv ∈ rest, b.end_ < iv.start := Canonical.head_lt hcan
+        by_cases hlt : cur < b.start <;> by_cases hrt : b.end_ < aEnd
+        · simp only [hlt, hrt, dite_true, List.singleton_append]
+          have ih := mem_subtractLoop x rest b.end_ aEnd hrt hcan.tail
+          simp only [memList, List.mem_cons] at ih ⊢
+          constructor
+          · intro ⟨iv, hiv, hmx⟩
+            cases hiv with
+            | inl heq =>
+              subst heq
+              simp only [Interval.mem] at hmx
+              refine ⟨⟨hmx.1, by omega⟩, ?_⟩
+              intro ⟨m, hm, hmxm⟩
+              cases hm with
+              | inl heqm => subst heqm; simp only [Interval.mem] at hmxm; omega
+              | inr htailm =>
+                have hgt := hrest_gt m htailm
+                have hb := b.valid
+                simp only [Interval.mem] at hmxm
+                omega
+            | inr htail =>
+              have ⟨⟨hbx, hax⟩, hnot_rest⟩ := ih.mp ⟨iv, htail, hmx⟩
+              refine ⟨⟨by omega, hax⟩, ?_⟩
+              intro ⟨m, hm, hmxm⟩
+              cases hm with
+              | inl heqm => subst heqm; simp only [Interval.mem] at hmxm; omega
+              | inr htailm => exact hnot_rest ⟨m, htailm, hmxm⟩
+          · intro ⟨⟨hcx, hax⟩, hnot_all⟩
+            have hnot_b : ¬ (b.start ≤ x ∧ x < b.end_) := fun hb =>
+              hnot_all ⟨b, Or.inl rfl, hb⟩
+            by_cases hxb : x < b.start
+            · exact ⟨{ start := cur, end_ := b.start, valid := hlt }, Or.inl rfl, ⟨hcx, hxb⟩⟩
+            · have hxge : b.end_ ≤ x := by omega
+              have hnot_rest : ¬ ∃ iv ∈ rest, iv.mem x := fun ⟨iv, hiv, hmx⟩ =>
+                hnot_all ⟨iv, Or.inr hiv, hmx⟩
+              obtain ⟨iv, hiv, hmx⟩ := ih.mpr ⟨⟨hxge, hax⟩, hnot_rest⟩
+              exact ⟨iv, Or.inr hiv, hmx⟩
+        · simp only [hlt, hrt, dite_true, dite_false, List.append_nil, memList, List.mem_singleton, exists_eq_left, Interval.mem]
+          constructor
+          · intro hcx
+            refine ⟨⟨hcx.1, by omega⟩, ?_⟩
+            intro ⟨m, hm, hmxm⟩
+            cases List.mem_cons.mp hm with
+            | inl heqm => subst heqm; omega
+            | inr htailm =>
+              have hgt := hrest_gt m htailm
+              have hb := b.valid
+              omega
+          · intro ⟨⟨hcx, hax⟩, hnot_all⟩
+            have hnot_b : ¬ (b.start ≤ x ∧ x < b.end_) := fun hb =>
+              hnot_all ⟨b, List.mem_cons_self .., hb⟩
+            exact ⟨hcx, by omega⟩
+        · simp only [hlt, hrt, dite_false, dite_true, List.nil_append]
+          have ih := mem_subtractLoop x rest b.end_ aEnd hrt hcan.tail
+          rw [ih]
+          constructor
+          · intro ⟨⟨hbx, hax⟩, hnot_rest⟩
+            refine ⟨⟨by omega, hax⟩, ?_⟩
+            intro ⟨m, hm, hmxm⟩
+            cases List.mem_cons.mp hm with
+            | inl heqm => subst heqm; simp only [Interval.mem] at hmxm; omega
+            | inr htailm => exact hnot_rest ⟨m, htailm, hmxm⟩
+          · intro ⟨⟨hcx, hax⟩, hnot_all⟩
+            have hnot_b : ¬ (b.start ≤ x ∧ x < b.end_) := fun hb =>
+              hnot_all ⟨b, List.mem_cons_self .., hb⟩
+            refine ⟨⟨by omega, hax⟩, ?_⟩
+            intro ⟨m, hm, hmxm⟩
+            exact hnot_all ⟨m, List.mem_cons_of_mem b hm, hmxm⟩
+        · simp only [hlt, hrt, dite_false, List.append_nil, memList, List.not_mem_nil, false_and, exists_false, false_iff, not_and, Classical.not_not]
+          intro ⟨hcx, hax⟩
+          exact ⟨b, List.mem_cons_self .., ⟨by omega, by omega⟩⟩
+
+/-- Exact set-difference semantics for `moonwater.bed-subtract` (ADR-0033):
+    for any target interval `a`, canonical disjoint mask list `bs`, and genomic
+    coordinate `x`, `x ∈ a \ bs` if and only if `x ∈ a` and `x ∉ bs`. -/
+theorem mem_subtractSorted (x : Nat) (a : Interval) {bs : List Interval} (hcan : Canonical bs) :
+    memList x (subtractSorted a bs) ↔ a.mem x ∧ ¬ memList x bs :=
+  mem_subtractLoop x bs a.start a.end_ a.valid hcan
+
+/-- Exact 128-bit cross-multiplication monotonicity for `bed-subtract`
+    `minOverlapFraction` (`overlap * den ≥ aLen * num`, ADR-0033 §4 Decision 1). -/
+theorem subtract_minOverlap_mono {ov1 ov2 aLen num den : Nat}
+    (hle : ov1 ≤ ov2) (hpass : aLen * num ≤ ov1 * den) :
+    aLen * num ≤ ov2 * den :=
+  Nat.le_trans hpass (Nat.mul_le_mul_right den hle)
+
 end Moonwater.IntervalAlgebra

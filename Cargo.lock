@@ -503,10 +503,13 @@ dependencies = [
  "moonwater-seq-stats",
  "moonwater-seq-trim",
  "moonwater-seqio",
+ "moonwater-tabix-index",
  "moonwater-vcf-bed-intersect",
+ "moonwater-vcf-concat",
  "moonwater-vcf-concordance",
  "moonwater-vcf-filter",
  "moonwater-vcf-normalize",
+ "moonwater-vcf-query",
  "moonwater-vcf-stats",
  "moonwater-vcf-to-bcf",
  "moonwater-vcfio",
@@ -752,6 +755,21 @@ name = "moonwater-sha256-wasm"
 version = "1.0.0"
 
 [[package]]
+name = "moonwater-tabix-index"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-tabix-index-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-tabix-index",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-vcf-bed-intersect"
 version = "1.0.0"
 dependencies = [
@@ -766,6 +784,21 @@ dependencies = [
  "moonwater-bedio",
  "moonwater-vcf-bed-intersect",
  "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-concat"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-concat-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-concat",
  "moonwater-wasm-abi",
 ]
 
@@ -816,6 +849,21 @@ dependencies = [
  "moonwater-seqio",
  "moonwater-vcf-normalize",
  "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-query"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-query-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-query",
  "moonwater-wasm-abi",
 ]
 

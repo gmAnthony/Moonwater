@@ -80,7 +80,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 46)
+            self.assertEqual(len(client.list_tools()), 49)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -171,10 +171,13 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.seq-revcomp",
                 "moonwater.seq-stats",
                 "moonwater.seq-trim",
+                "moonwater.tabix-index",
                 "moonwater.vcf-bed-intersect",
+                "moonwater.vcf-concat",
                 "moonwater.vcf-concordance",
                 "moonwater.vcf-filter",
                 "moonwater.vcf-normalize",
+                "moonwater.vcf-query",
                 "moonwater.vcf-stats",
                 "moonwater.vcf-to-bcf",
             },
@@ -187,7 +190,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 46)
+        self.assertEqual(len(entries), 49)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -5372,7 +5375,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIsInstance(res, DoctorResult)
             self.assertEqual(res.status, "ok")
             self.assertEqual(res.version, "1.7.0")
-            self.assertEqual(res.tool_count, 46)
+            self.assertEqual(res.tool_count, 49)
             self.assertEqual(res.scientific_validation, "not-provided")
             self.assertEqual(len(res.checks), 3)
             self.assertEqual(

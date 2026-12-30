@@ -929,6 +929,36 @@ const VCF_TO_BCF_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 
 const VCF_TO_BCF_TESTS: &[EmbeddedFile] = &[];
 
+const TABIX_INDEX_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tabix_index.rs",
+    contents: include_str!("../../tabix-index/src/lib.rs"),
+}];
+
+const TABIX_INDEX_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/tabix_index_conformance.rs",
+    contents: include_str!("../../tabix-index/tests/deep_coverage.rs"),
+}];
+
+const VCF_CONCAT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_concat.rs",
+    contents: include_str!("../../vcf-concat/src/lib.rs"),
+}];
+
+const VCF_CONCAT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/vcf_concat_conformance.rs",
+    contents: include_str!("../../vcf-concat/tests/deep_coverage.rs"),
+}];
+
+const VCF_QUERY_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_query.rs",
+    contents: include_str!("../../vcf-query/src/lib.rs"),
+}];
+
+const VCF_QUERY_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/vcf_query_conformance.rs",
+    contents: include_str!("../../vcf-query/tests/deep_coverage.rs"),
+}];
+
 pub static TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.allele-concordance",
@@ -1451,6 +1481,19 @@ pub static TOOLS: &[ToolEntry] = &[
         test_files: SEQ_TRIM_TESTS,
     },
     ToolEntry {
+        id: "moonwater.tabix-index",
+        version: "0.1.0",
+        crate_name: "moonwater-tabix-index",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../tabix-index/moonwater-tool.json"),
+        source_files: TABIX_INDEX_SOURCES,
+        test_files: TABIX_INDEX_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.vcf-bed-intersect",
         version: "1.0.0",
         crate_name: "moonwater-vcf-bed-intersect",
@@ -1462,6 +1505,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../vcf-bed-intersect/moonwater-tool.json"),
         source_files: VCF_BED_INTERSECT_SOURCES,
         test_files: VCF_BED_INTERSECT_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.vcf-concat",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-concat",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: true,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-concat/moonwater-tool.json"),
+        source_files: VCF_CONCAT_SOURCES,
+        test_files: VCF_CONCAT_TESTS,
     },
     ToolEntry {
         id: "moonwater.vcf-concordance",
@@ -1501,6 +1557,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../vcf-normalize/moonwater-tool.json"),
         source_files: VCF_NORMALIZE_SOURCES,
         test_files: VCF_NORMALIZE_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.vcf-query",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-query",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: true,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-query/moonwater-tool.json"),
+        source_files: VCF_QUERY_SOURCES,
+        test_files: VCF_QUERY_TESTS,
     },
     ToolEntry {
         id: "moonwater.vcf-stats",
@@ -1870,11 +1939,17 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.seq-trim", "1.0.0") => moonwater_seq_trim::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.tabix-index", "0.1.0") => moonwater_tabix_index::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-bed-intersect", "1.0.0") => {
             moonwater_vcf_bed_intersect::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.vcf-concat", "0.1.0") => moonwater_vcf_concat::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-concordance", "1.0.0") => {
             moonwater_vcf_concordance::parse_config(config_json)
                 .map(|_| ())
@@ -1884,6 +1959,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-normalize", "1.0.0") => moonwater_vcf_normalize::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.vcf-query", "0.1.0") => moonwater_vcf_query::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-stats", "1.0.0") => moonwater_vcf_stats::parse_config(config_json)
@@ -2241,6 +2319,26 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.vcf-bed-intersect", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-bed-intersect requires multiple named input ports (`regions`, `variants`); pass `--input-port regions=<BED> --input-port variants=<VCF>`",
         )),
+        ("moonwater.tabix-index", "0.1.0") => {
+            let config = moonwater_tabix_index::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let tabix_limits = moonwater_tabix_index::Limits::new(limits.max_decompressed_bytes);
+            moonwater_tabix_index::index_reader(reader, writer, &config, tabix_limits)
+                .map_err(map_tabix_index_err)
+        }
+        ("moonwater.vcf-concat", "0.1.0") => {
+            let config = moonwater_vcf_concat::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let concat_limits =
+                moonwater_vcf_concat::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_vcf_concat::concat_readers(
+                std::iter::once(reader),
+                writer,
+                &config,
+                concat_limits,
+            )
+            .map_err(map_vcf_concat_err)
+        }
         ("moonwater.vcf-concordance", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-concordance requires multiple named input ports (`truth`, `query`); pass `--input-port truth=<VCF> --input-port query=<VCF>`",
         )),
@@ -2257,6 +2355,15 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.vcf-normalize", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-normalize requires multiple named input ports (`reference`, `variants`); pass `--input-port reference=<FASTA> --input-port variants=<VCF>`",
         )),
+        ("moonwater.vcf-query", "0.1.0") => {
+            let config = moonwater_vcf_query::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let query_limits =
+                moonwater_vcf_query::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_vcf_query::query_vcf(reader, writer, &config, &query_limits)
+                .map(|_| ())
+                .map_err(map_vcf_query_err)
+        }
         ("moonwater.vcf-stats", "1.0.0") => {
             let config = moonwater_vcf_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -3273,12 +3380,67 @@ where
             moonwater_bam_cat::concat_readers(readers, writer, &config, bam_limits)
                 .map_err(map_bam_cat_err)
         }
+        ("moonwater.vcf-concat", "0.1.0") => {
+            if port != "variants" {
+                return Err(CliError::usage(format!(
+                    "unknown variadic input port `{port}` for {}@{}",
+                    tool.id, tool.version
+                ))
+                .with_tool(tool.id)
+                .with_port(port));
+            }
+            let config = moonwater_vcf_concat::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let concat_limits =
+                moonwater_vcf_concat::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_vcf_concat::concat_readers(readers, writer, &config, concat_limits)
+                .map_err(map_vcf_concat_err)
+        }
         _ => Err(CliError::usage(format!(
             "{}@{} does not support variadic streaming execution",
             tool.id, tool.version
         ))),
     };
     res.map_err(|e| e.with_tool_if_none(tool.id))
+}
+
+fn map_tabix_index_err(err: moonwater_tabix_index::Error) -> CliError {
+    match &err {
+        moonwater_tabix_index::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
+}
+
+fn map_vcf_concat_err(err: moonwater_vcf_concat::Error) -> CliError {
+    match &err {
+        moonwater_vcf_concat::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_vcf_concat::Error::TooFewInputItems
+        | moonwater_vcf_concat::Error::UnterminatedStreamItem => {
+            CliError::config_kind(err.kind_name(), err.to_string())
+        }
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), err.line(), err.record()),
+    }
+}
+
+fn map_vcf_query_err(err: moonwater_vcf_query::Error) -> CliError {
+    if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        CliError::limit(err.kind_name(), err.to_string())
+    } else if err.exit_code() == 1 {
+        CliError::io(err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    }
 }
 
 fn map_bam_cat_err(err: moonwater_bam_cat::Error) -> CliError {
@@ -8332,8 +8494,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_46_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 46);
+    fn all_49_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 49);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();
