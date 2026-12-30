@@ -4699,6 +4699,237 @@ def run_tier1_remaining_cases(
     return cases
 
 
+def run_wave_a_cases(
+    mw_bin: Path,
+    bedtools_bin: str | None,
+    samtools_bin: str | None,
+    bcftools_bin: str | None,
+    tabix_bin: str | None,
+) -> list[CaseResult]:
+    """Goal 5 Wave A (ADR-0033): live cross-validation for bed-subtract, fasta-index, vcf-query, vcf-concat, and tabix-index."""
+    cases: list[CaseResult] = []
+    with tempfile.TemporaryDirectory(prefix="mw_diff_wave_a_") as tmp_s:
+        tmp = Path(tmp_s)
+
+        # 1. bed-subtract (trim & remove_entire) vs bedtools subtract
+        if bedtools_bin:
+            a_bed = REPO_ROOT / "crates" / "bed-subtract" / "fixtures" / "targets-a.bed"
+            b_bed = REPO_ROOT / "crates" / "bed-subtract" / "fixtures" / "mask-b.bed"
+            mw_trim = run_cmd([
+                str(mw_bin), "run", "moonwater.bed-subtract", "--config", "{}",
+                "--input-port", f"b={b_bed}", "--input-port", f"a={a_bed}",
+            ])
+            bt_trim = run_cmd([bedtools_bin, "subtract", "-a", str(a_bed), "-b", str(b_bed)])
+            passed = mw_trim.returncode == 0 and bt_trim.returncode == 0 and mw_trim.stdout == bt_trim.stdout
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_bed_subtract_trim_exact",
+                    family="wave-a",
+                    moonwater_tool="moonwater.bed-subtract",
+                    reference_tool="bedtools subtract",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Exact byte-for-byte trim subtraction A \\ B matches bedtools subtract",
+                    moonwater_observed=f"rc={mw_trim.returncode}, bytes={len(mw_trim.stdout)}",
+                    reference_observed=f"rc={bt_trim.returncode}, bytes={len(bt_trim.stdout)}",
+                    rationale="Half-open BED3+ subtraction matches bedtools subtract verbatim.",
+                    error=None if passed else f"mw={mw_trim.stdout!r} bt={bt_trim.stdout!r}",
+                )
+            )
+
+            mw_rem = run_cmd([
+                str(mw_bin), "run", "moonwater.bed-subtract",
+                "--config", '{"mode":"remove_entire","minOverlapFraction":"0.5"}',
+                "--input-port", f"b={b_bed}", "--input-port", f"a={a_bed}",
+            ])
+            bt_rem = run_cmd([bedtools_bin, "subtract", "-A", "-f", "0.5", "-a", str(a_bed), "-b", str(b_bed)])
+            # ADR-0033 §4 Decision 1: Moonwater evaluates minOverlapFraction against the mathematical
+            # union of merged B intervals (removing EGFR_ex19 covered >=50% across multiple B intervals),
+            # whereas bedtools subtract -A -f evaluates each unmerged B record individually.
+            passed_rem = (
+                mw_rem.returncode == 0
+                and bt_rem.returncode == 0
+                and b"EGFR_ex19" not in mw_rem.stdout
+                and b"EGFR_ex19" in bt_rem.stdout
+                and b"EGFR_ex20" in mw_rem.stdout
+                and b"ALK_ex23" in mw_rem.stdout
+            )
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_bed_subtract_union_overlap_divergence",
+                    family="wave-a",
+                    moonwater_tool="moonwater.bed-subtract",
+                    reference_tool="bedtools subtract -A -f 0.5",
+                    classification="DELIBERATE_DIVERGENCE",
+                    passed=passed_rem,
+                    summary="ADR-0033 §4 Decision 1: Moonwater evaluates minOverlapFraction on merged union of B; bedtools -A -f evaluates per individual B record",
+                    moonwater_observed=f"rc={mw_rem.returncode}, removed EGFR_ex19 (union overlap >= 0.5)",
+                    reference_observed=f"rc={bt_rem.returncode}, kept EGFR_ex19 (no single B interval >= 0.5)",
+                    rationale="Evaluating minOverlapFraction against the mathematical point-set union of B makes results invariant to B fragmentation.",
+                    error=None if passed_rem else f"mw={mw_rem.stdout!r} bt={bt_rem.stdout!r}",
+                )
+            )
+
+        # 2. fasta-index vs samtools faidx
+        if samtools_bin:
+            ref_src = REPO_ROOT / "crates" / "fasta-index" / "fixtures" / "reference.fa"
+            ref_copy = tmp / "reference.fa"
+            shutil.copyfile(ref_src, ref_copy)
+            mw_fai = run_cmd([
+                str(mw_bin), "run", "moonwater.fasta-index", "--config", "{}", "--input", str(ref_copy),
+            ])
+            st_fai = run_cmd([samtools_bin, "faidx", str(ref_copy)])
+            st_bytes = Path(f"{ref_copy}.fai").read_bytes() if st_fai.returncode == 0 else b""
+            passed_fai = mw_fai.returncode == 0 and st_fai.returncode == 0 and mw_fai.stdout == st_bytes
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_fasta_index_exact",
+                    family="wave-a",
+                    moonwater_tool="moonwater.fasta-index",
+                    reference_tool="samtools faidx",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_fai,
+                    summary="Exact 5-column .fai byte-for-byte parity with samtools faidx",
+                    moonwater_observed=f"rc={mw_fai.returncode}, bytes={len(mw_fai.stdout)}",
+                    reference_observed=f"rc={st_fai.returncode}, bytes={len(st_bytes)}",
+                    rationale="Single-pass streaming FASTA indexer emits identical NAME/LENGTH/OFFSET/LINEBASES/LINEWIDTH.",
+                    error=None if passed_fai else f"mw={mw_fai.stdout!r} st={st_bytes!r}",
+                )
+            )
+
+        # 3. vcf-query (wide mode) vs bcftools query
+        if bcftools_bin:
+            vcf_src = REPO_ROOT / "crates" / "vcf-query" / "fixtures" / "sample.vcf"
+            cfg_q = json.dumps({
+                "columns": ["CHROM", "POS", "REF", "ALT", "INFO/DP", "FORMAT/GT"],
+                "sampleMode": "wide",
+                "includeHeader": False,
+            })
+            mw_q = run_cmd([
+                str(mw_bin), "run", "moonwater.vcf-query", "--config", cfg_q, "--input", str(vcf_src),
+            ])
+            bc_q = run_cmd([
+                bcftools_bin, "query", "-f", "%CHROM\t%POS\t%REF\t%ALT\t%INFO/DP[\t%GT]\n", str(vcf_src),
+            ])
+            passed_q = mw_q.returncode == 0 and bc_q.returncode == 0 and mw_q.stdout == bc_q.stdout
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_vcf_query_wide_exact",
+                    family="wave-a",
+                    moonwater_tool="moonwater.vcf-query",
+                    reference_tool="bcftools query",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_q,
+                    summary="Exact byte-for-byte wide-mode VCF->TSV extraction matches bcftools query",
+                    moonwater_observed=f"rc={mw_q.returncode}, bytes={len(mw_q.stdout)}",
+                    reference_observed=f"rc={bc_q.returncode}, bytes={len(bc_q.stdout)}",
+                    rationale="Structured column selectors reproduce bcftools query wide TSV output verbatim.",
+                    error=None if passed_q else f"mw={mw_q.stdout!r} bc={bc_q.stdout!r}",
+                )
+            )
+
+            # Verbatim float string preservation vs bcftools IEEE-754 reformatting ("0.00" vs "0")
+            cfg_af = json.dumps({
+                "columns": ["CHROM", "POS", "FORMAT/AF"],
+                "sampleMode": "wide",
+                "includeHeader": False,
+            })
+            mw_af = run_cmd([
+                str(mw_bin), "run", "moonwater.vcf-query", "--config", cfg_af, "--input", str(vcf_src),
+            ])
+            bc_af = run_cmd([
+                bcftools_bin, "query", "-f", "%CHROM\t%POS[\t%AF]\n", str(vcf_src),
+            ])
+            passed_af = (
+                mw_af.returncode == 0
+                and bc_af.returncode == 0
+                and b"\t0.00\n" in mw_af.stdout
+                and b"\t0\n" in bc_af.stdout
+            )
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_vcf_query_verbatim_float_divergence",
+                    family="wave-a",
+                    moonwater_tool="moonwater.vcf-query",
+                    reference_tool="bcftools query",
+                    classification="DELIBERATE_DIVERGENCE",
+                    passed=passed_af,
+                    summary="ADR-0033 §3.5: Moonwater emits VCF float strings verbatim ('0.00') with zero IEEE-754 reformatting; bcftools reformats '0.00' -> '0'",
+                    moonwater_observed="preserved verbatim '0.00' in FORMAT/AF",
+                    reference_observed="reformatted '0.00' -> '0' via float32 round-trip",
+                    rationale="Zero floating-point reformatting guarantees deterministic, platform-independent TSV extraction.",
+                    error=None if passed_af else f"mw={mw_af.stdout!r} bc={bc_af.stdout!r}",
+                )
+            )
+
+            # 4. vcf-concat vs bcftools concat
+            s1 = REPO_ROOT / "crates" / "vcf-concat" / "fixtures" / "shard1.vcf"
+            s2 = REPO_ROOT / "crates" / "vcf-concat" / "fixtures" / "shard2.vcf"
+            mw_cat = run_cmd([
+                str(mw_bin), "run", "moonwater.vcf-concat", "--config", "{}",
+                "--input-port", f"variants={s1}", "--input-port", f"variants={s2}",
+            ])
+            bc_cat = run_cmd([bcftools_bin, "concat", "--no-version", "-Ov", str(s1), str(s2)])
+            passed_cat = mw_cat.returncode == 0 and bc_cat.returncode == 0 and mw_cat.stdout == bc_cat.stdout
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_vcf_concat_shards_exact",
+                    family="wave-a",
+                    moonwater_tool="moonwater.vcf-concat",
+                    reference_tool="bcftools concat",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_cat,
+                    summary="Exact byte-for-byte multi-shard VCF concatenation matches bcftools concat --no-version -Ov",
+                    moonwater_observed=f"rc={mw_cat.returncode}, bytes={len(mw_cat.stdout)}",
+                    reference_observed=f"rc={bc_cat.returncode}, bytes={len(bc_cat.stdout)}",
+                    rationale="Variadic streaming VCF concatenation preserves shard #1 header and ordered records verbatim.",
+                    error=None if passed_cat else f"mw={mw_cat.stdout!r} bc={bc_cat.stdout!r}",
+                )
+            )
+
+        # 5. tabix-index vs tabix -p vcf (live region-query round-trip equivalence)
+        if tabix_bin:
+            vcf_gz_src = REPO_ROOT / "crates" / "tabix-index" / "fixtures" / "sample.vcf.gz"
+            ref_gz = tmp / "ref.vcf.gz"
+            mw_gz = tmp / "mw.vcf.gz"
+            shutil.copyfile(vcf_gz_src, ref_gz)
+            shutil.copyfile(vcf_gz_src, mw_gz)
+            ref_tbx = run_cmd([tabix_bin, "-p", "vcf", str(ref_gz)])
+            mw_tbx = run_cmd([
+                str(mw_bin), "run", "moonwater.tabix-index",
+                "--config", '{"preset":"vcf","indexFormat":"tbi"}', "--input", str(mw_gz),
+            ])
+            if mw_tbx.returncode == 0:
+                Path(f"{mw_gz}.tbi").write_bytes(mw_tbx.stdout)
+            q_ref = run_cmd([tabix_bin, str(ref_gz), "chr1:15000-30000"])
+            q_mw = run_cmd([tabix_bin, str(mw_gz), "chr1:15000-30000"])
+            passed_tbx = (
+                ref_tbx.returncode == 0
+                and mw_tbx.returncode == 0
+                and q_ref.returncode == 0
+                and q_mw.returncode == 0
+                and q_mw.stdout == q_ref.stdout
+                and b"END=25000" in q_mw.stdout
+            )
+            cases.append(
+                CaseResult(
+                    case_id="wave_a_tabix_index_vcf_tbi_exact",
+                    family="wave-a",
+                    moonwater_tool="moonwater.tabix-index",
+                    reference_tool="tabix -p vcf",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_tbx,
+                    summary="Moonwater .tbi index yields identical live htslib tabix region-query output (including symbolic INFO/END)",
+                    moonwater_observed=f"rc={mw_tbx.returncode}, query_bytes={len(q_mw.stdout)}",
+                    reference_observed=f"rc={ref_tbx.returncode}, query_bytes={len(q_ref.stdout)}",
+                    rationale="Tabix v1 TBI\\x01 binning and linear index virtual offsets interoperate identically with htslib tabix.",
+                    error=None if passed_tbx else f"mw={q_mw.stdout!r} ref={q_ref.stdout!r}",
+                )
+            )
+
+    return cases
+
+
 def run_tier2_apt_cases(
     mw_bin: Path,
     jellyfish_bin: str | None,
@@ -5395,6 +5626,16 @@ def main() -> int:
             ref_probes["bedtools"][0],
             ref_probes["bcftools"][0],
             ref_probes["bgzip"][0],
+            ref_probes["tabix"][0],
+        )
+    )
+
+    all_cases.extend(
+        run_wave_a_cases(
+            mw_bin,
+            ref_probes["bedtools"][0],
+            ref_probes["samtools"][0],
+            ref_probes["bcftools"][0],
             ref_probes["tabix"][0],
         )
     )

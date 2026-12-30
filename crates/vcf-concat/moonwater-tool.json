@@ -117,81 +117,111 @@
     "fields": [
       {
         "name": "headerPolicy",
-        "label": "Header policy",
-        "description": "How headers of shards 2..N are validated against shard #1 ('strict' checks sample columns and INFO/FORMAT Type/Number definitions; 'first' checks sample columns only).",
         "kind": "enum",
-        "default": "strict",
-        "options": [
-          {
-            "value": "strict",
-            "label": "Strict (samples + INFO/FORMAT definitions)"
-          },
-          {
-            "value": "first",
-            "label": "First (samples only, bcftools concat fast path)"
-          }
-        ]
+        "values": [
+          "strict",
+          "first"
+        ],
+        "default": "strict"
       },
       {
         "name": "allowOverlaps",
-        "label": "Allow overlapping shards",
-        "description": "When false (default), rejects backward POS or re-introduced chromosomes across shard boundaries with overlapping_shards; when true, concatenates shards in input order without coordinate checks.",
         "kind": "boolean",
         "default": false
       },
       {
         "name": "allowDuplicatePositions",
-        "label": "Allow duplicate (CHROM, POS)",
-        "description": "When allowOverlaps is false, permits multiple distinct variant records at the same (CHROM, POS) when true (default); rejects duplicate positions when false.",
         "kind": "boolean",
         "default": true
       }
     ]
   },
-  "implementation": {
-    "kind": "rust-crate",
-    "crateName": "moonwater-vcf-concat",
-    "entry": "crates/vcf-concat/src/lib.rs",
-    "wasm": {
-      "crateName": "moonwater-vcf-concat-wasm",
-      "modulePath": "web/public/wasm/moonwater.vcf-concat.0.1.0.wasm",
-      "abi": "moonwater-stream-v2",
-      "target": "wasm32-unknown-unknown"
-    }
-  },
-  "tests": [
+  "semanticContracts": [
     {
-      "name": "concatenate two ordered shards matching bcftools concat",
-      "inputs": {
+      "id": "semantic.variants.vcf-v1",
+      "summary": "Plain-text VCF 4.x variant stream (`##fileformat=VCFv...` and `#CHROM` header lines followed by tab-separated variant records with `\\n` terminators)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.vcf-concat-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-vcf-concat -- shard1.vcf shard2.vcf > combined.vcf` or `moonwater run moonwater.vcf-concat --input-port variants=shard1.vcf --input-port variants=shard2.vcf --output combined.vcf` (or `--input-list variants=shards.txt`), or verify via `python3 validation/vcf-concat/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.vcf-concat-v1",
+    "version": "1",
+    "name": "vcf-concat v1 bcftools concat & independent reference suite",
+    "note": "Verified byte-for-byte against live bcftools concat --no-version -Ov (1.19) and validation/vcf-concat/verify_reference.py across 20 randomized multi-shard suites, strict sample/INFO/FORMAT compatibility checks, non-overlapping boundary guards, and moonwater-stream-v2 chunk invariance. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/vcf-concat/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-vcf-concat-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_vcf_concat_wasm.wasm",
+    "assetName": "moonwater_vcf_concat_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-stream-v2",
+    "demoAdapterId": "moonwater-stream-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.vcf-concat-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-vcf-concat-wasm for wasm32-unknown-unknown (moonwater-stream-v2 variadic streaming, zero host imports, zero external crates). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-vcf-concat-two-shards",
+      "label": "Concatenate two ordered multi-sample VCF 4.2 shards",
+      "inputPaths": {
         "variants": [
-          "crates/vcf-concat/fixtures/shard1.vcf",
-          "crates/vcf-concat/fixtures/shard2.vcf"
+          "fixtures/shard1.vcf",
+          "fixtures/shard2.vcf"
         ]
       },
-      "expectedOutputs": {
-        "concatenated": "crates/vcf-concat/fixtures/expected-concat.vcf"
+      "assetNames": {
+        "variants": [
+          "shard1.vcf",
+          "shard2.vcf"
+        ]
+      },
+      "inputMediaTypes": {
+        "variants": "text/plain"
+      },
+      "config": {
+        "allowDuplicatePositions": true,
+        "allowOverlaps": false,
+        "headerPolicy": "strict"
+      },
+      "expectedPath": "fixtures/expected-concat.vcf",
+      "expectedAssetName": "expected-concat.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-vcf-concat-two-shards",
+        "detailsAssetName": "evidence-two-shards.json",
+        "referenceName": "bcftools-concat-differential-oracle",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Byte-for-byte identical to bcftools concat --no-version -Ov (1.19) and independent Python oracle. Component conformance only."
       }
     }
   ],
-  "conformance": {
-    "goldenFixtures": [
-      "crates/vcf-concat/fixtures/shard1.vcf",
-      "crates/vcf-concat/fixtures/shard2.vcf",
-      "crates/vcf-concat/fixtures/expected-concat.vcf"
-    ],
-    "invariants": [
-      "Shard #1 header emitted verbatim; shards 2..N headers suppressed after validation",
-      "Identical #CHROM column count and sample order enforced across all shards",
-      "Conflicting INFO/FORMAT Type or Number definitions rejected under headerPolicy=strict",
-      "Monotonic contiguous chromosome/POS boundaries enforced under allowOverlaps=false",
-      "Byte-identical streaming output across chunk sizes from 1 byte to full shard"
-    ],
-    "referenceOracle": {
-      "status": "verified",
-      "script": "validation/vcf-concat/verify_reference.py",
-      "notes": "Verified against independent Python oracle and live bcftools concat --no-version -Ov (1.19) across 20 randomized multi-shard cases plus goldens."
-    },
-    "scientificValidation": "not-provided"
-  },
-  "license": "MIT OR Apache-2.0"
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
 }

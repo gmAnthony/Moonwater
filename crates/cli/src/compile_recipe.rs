@@ -1866,6 +1866,50 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
+        ("moonwater.vcf-query", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_vcf_query::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_vcf_query::Limits::new(limits.max_line_bytes, limits.max_records);
+    moonwater_vcf_query::query_vcf(reader, writer, &config, &lim).map(|_| ()).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else if err.exit_code() == 1 {
+            RunnerError::io(err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+        }
+    })
+}"#,
+        ),
+        ("moonwater.vcf-concat", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_vcf_concat::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_vcf_concat::Limits::new(limits.max_line_bytes, limits.max_records);
+    moonwater_vcf_concat::concat_readers(std::iter::once(reader), writer, &config, lim).map_err(|err| match &err {
+        moonwater_vcf_concat::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record()),
+    })
+}"#,
+        ),
+        ("moonwater.tabix-index", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_tabix_index::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_tabix_index::Limits::new(limits.max_decompressed_bytes);
+    moonwater_tabix_index::index_reader(reader, writer, &config, lim).map_err(|err| match &err {
+        moonwater_tabix_index::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),
+    })
+}"#,
+        ),
         _ => {
             return Err(CliError::config(format!(
                 "no compile-recipe codegen wired for {tool_id}@{tool_version}"
@@ -2097,6 +2141,22 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             init_expr: "{\n    let config = moonwater_fasta_index::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_fasta_index::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::FastaIndex(Some(moonwater_fasta_index::FastaIndexStream::new(config, lim)))\n}",
             push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_fasta_index)",
             end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map(|_| ()).map_err(map_stream_fasta_index)?; Ok(true) }",
+        },
+        ("moonwater.vcf-query", "0.1.0") => StreamToolSpec {
+            variant: "VcfQuery",
+            state_type: "Option<moonwater_vcf_query::VcfQueryStream>",
+            err_mapper_def: "fn map_stream_vcf_query(err: moonwater_vcf_query::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else if err.exit_code() == 1 {\n        RunnerError::io(err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_query::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_query::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::VcfQuery(Some(moonwater_vcf_query::VcfQueryStream::new(config, lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_vcf_query)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map(|_| ()).map_err(map_stream_vcf_query)?; Ok(true) }",
+        },
+        ("moonwater.tabix-index", "0.1.0") => StreamToolSpec {
+            variant: "TabixIndex",
+            state_type: "Option<moonwater_tabix_index::TabixIndexStream>",
+            err_mapper_def: "fn map_stream_tabix_index(err: moonwater_tabix_index::Error) -> RunnerError {\n    match &err {\n        moonwater_tabix_index::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_tabix_index::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_tabix_index::Limits::new(limits.max_decompressed_bytes);\n    StepState::TabixIndex(Some(moonwater_tabix_index::TabixIndexStream::new(config, lim).map_err(map_stream_tabix_index)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_tabix_index)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_tabix_index)?; Ok(true) }",
         },
         ("moonwater.bed-map", "1.0.0") => StreamToolSpec {
             variant: "BedMap",
@@ -5583,8 +5643,8 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_codegen_supports_all_46_registered_tools() {
-        assert_eq!(TOOLS.len(), 46);
+    fn in_memory_codegen_supports_all_49_registered_tools() {
+        assert_eq!(TOOLS.len(), 49);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

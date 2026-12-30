@@ -153,4 +153,41 @@ theorem mlp_reluLayer_nonneg (weights : List (List Int)) (bias : List Int) (x : 
   rcases List.mem_map.mp hy with ⟨z, _, rfl⟩
   exact mlp_relu_nonneg z
 
+/-! ### VCF-to-TSV Long & Wide Extraction Shape (`vcf-query`, ADR-0033) -/
+
+/-- Long-mode row expansion (`moonwater.vcf-query`): one row per `(variant, sample)`. -/
+def vcfQueryLongRows {V S : Type} (variants : List V) (samples : List S) : List (V × S) :=
+  variants.flatMap (fun v => samples.map (fun s => (v, s)))
+
+/-- Exact long-mode row cardinality (`moonwater.vcf-query`, ADR-0033 §3.5):
+    emitting one row per `(variant, selected_sample)` produces exactly
+    `variants.length * samples.length` data rows. -/
+theorem vcfQuery_long_row_count {V S : Type} (variants : List V) (samples : List S) :
+    (vcfQueryLongRows variants samples).length = variants.length * samples.length := by
+  induction variants with
+  | nil => simp [vcfQueryLongRows]
+  | cons v rest ih =>
+    simp only [vcfQueryLongRows, List.flatMap_cons, List.length_append, List.length_map,
+      List.length_cons, Nat.add_mul, Nat.one_mul] at ih ⊢
+    omega
+
+/-- Wide-mode column expansion (`moonwater.vcf-query`): `false` = site/INFO column
+    emitted once, `true` = `FORMAT/<KEY>` expanded across every selected sample. -/
+def vcfQueryWideColumns (isFormat : List Bool) (sampleCount : Nat) : Nat :=
+  match isFormat with
+  | [] => 0
+  | false :: rest => 1 + vcfQueryWideColumns rest sampleCount
+  | true :: rest => sampleCount + vcfQueryWideColumns rest sampleCount
+
+/-- Exact wide-mode column count (`moonwater.vcf-query`, ADR-0033 §3.5):
+    the emitted TSV width equals `(# site/INFO selectors) + (# FORMAT selectors) * sampleCount`. -/
+theorem vcfQuery_wide_column_count (isFormat : List Bool) (sampleCount : Nat) :
+    vcfQueryWideColumns isFormat sampleCount =
+      (isFormat.filter (fun b => !b)).length +
+        (isFormat.filter (fun b => b)).length * sampleCount := by
+  induction isFormat with
+  | nil => simp [vcfQueryWideColumns]
+  | cons b rest ih =>
+    cases b <;> simp [vcfQueryWideColumns, ih, Nat.add_mul, Nat.one_mul] <;> omega
+
 end Moonwater.CodecAndMetrics

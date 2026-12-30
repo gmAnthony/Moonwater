@@ -108,6 +108,7 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
     'moonwater.bed-nuc',
     'moonwater.bed-liftover',
     'moonwater.bed-sample',
+    'moonwater.bed-subtract',
   ],
   theorems: [
     {
@@ -211,6 +212,21 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
       name: 'bedSample_take_subset_and_bound',
       summary: 'Bounded subsampling preserves source membership and exact output cardinality min k xs.length.',
       axioms: ['propext'],
+    },
+    {
+      name: 'subtractSorted_canonical',
+      summary: 'Sweep-line subtraction subtractSorted a bs always emits Canonical (strictly sorted, disjoint, non-book-ended) surviving fragments.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mem_subtractSorted',
+      summary: 'Exact set-difference semantics for bed-subtract: x ∈ a \\ bs iff x ∈ a and x ∉ bs.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'subtract_minOverlap_mono',
+      summary: 'Exact cross-multiplication monotonicity for union minOverlapFraction: ov1 ≤ ov2 preserves aLen * num ≤ ov * den.',
+      axioms: [],
     },
   ],
 };
@@ -410,6 +426,9 @@ const GENOMIC_INDEX_MODULE: FormalModule = {
     'moonwater.bam-stats',
     'moonwater.bam-depth',
     'moonwater.bam-filter',
+    'moonwater.fasta-index',
+    'moonwater.tabix-index',
+    'moonwater.vcf-concat',
   ],
   theorems: [
     {
@@ -446,6 +465,21 @@ const GENOMIC_INDEX_MODULE: FormalModule = {
       name: 'bamCat_records_assoc',
       summary: 'Multi-batch BAM concatenation is strictly associative across arbitrary sequential batch groupings.',
       axioms: ['propext'],
+    },
+    {
+      name: 'faiOffset_strict_mono',
+      summary: 'SAMtools .fai byte-offset arithmetic offset + (pos / lineBases) * lineWidth + (pos % lineBases) is strictly monotone and injective whenever 0 < lineBases ≤ lineWidth.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'tabix_vcf_symbolic_end_valid',
+      summary: 'Symbolic VCF INFO/END intervals with 1 ≤ POS ≤ END map to non-empty 0-based half-open [POS - 1, END) covering every 1-based base in [POS, END].',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'vcfConcat_monotonic_boundary',
+      summary: 'Concatenating two non-decreasing VCF shards whose boundary satisfies ∀ x ∈ s1, ∀ y ∈ s2, x ≤ y preserves global non-decreasing order.',
+      axioms: [],
     },
   ],
 };
@@ -584,6 +618,7 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
     'moonwater.vcf-to-bcf',
     'moonwater.bcf-to-vcf',
     'moonwater.mlp-infer',
+    'moonwater.vcf-query',
   ],
   theorems: [
     {
@@ -626,6 +661,16 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
       summary: 'Every element emitted by reluLayer weights bias x is non-negative (0 ≤ y).',
       axioms: ['propext', 'Quot.sound'],
     },
+    {
+      name: 'vcfQuery_long_row_count',
+      summary: 'Long-mode VCF→TSV extraction emits exactly variants.length * samples.length data rows.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'vcfQuery_wide_column_count',
+      summary: 'Wide-mode VCF→TSV extraction emits exactly (# site/INFO columns) + (# FORMAT columns) * sampleCount columns.',
+      axioms: ['propext', 'Quot.sound'],
+    },
   ],
 };
 
@@ -634,7 +679,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 80 headline theorems across all 44 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 88 headline theorems across all 49 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -651,6 +696,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bed-nuc',
     'moonwater.bed-liftover',
     'moonwater.bed-sample',
+    'moonwater.bed-subtract',
     'moonwater.seq-stats',
     'moonwater.seq-qual',
     'moonwater.seq-kmer',
@@ -669,6 +715,9 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bam-filter',
     'moonwater.bam-index',
     'moonwater.bam-cat',
+    'moonwater.fasta-index',
+    'moonwater.tabix-index',
+    'moonwater.vcf-concat',
     'moonwater.seq-revcomp',
     'moonwater.seq-filter',
     'moonwater.vcf-filter',
@@ -682,6 +731,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.vcf-to-bcf',
     'moonwater.bcf-to-vcf',
     'moonwater.mlp-infer',
+    'moonwater.vcf-query',
   ],
   theorems: [],
 };
@@ -1050,6 +1100,48 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
       'mlp_relu_nonneg',
       'mlp_affine_length',
       'mlp_reluLayer_nonneg',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bed-subtract': {
+    module: INTERVAL_ALGEBRA_MODULE,
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, [
+      'subtractSorted_canonical',
+      'mem_subtractSorted',
+      'subtract_minOverlap_mono',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.fasta-index': {
+    module: GENOMIC_INDEX_MODULE,
+    theorems: selectTheorems(GENOMIC_INDEX_MODULE, ['faiOffset_strict_mono']),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.tabix-index': {
+    module: GENOMIC_INDEX_MODULE,
+    theorems: selectTheorems(GENOMIC_INDEX_MODULE, [
+      'virtualOffset_roundtrip',
+      'virtualOffset_order_lex',
+      'reg2bin_covers_interval',
+      'reg2bins_overlap_sound',
+      'linearIndex_window_covers',
+      'tabix_vcf_symbolic_end_valid',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.vcf-concat': {
+    module: GENOMIC_INDEX_MODULE,
+    theorems: selectTheorems(GENOMIC_INDEX_MODULE, [
+      'bamCat_records_assoc',
+      'vcfConcat_monotonic_boundary',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.vcf-query': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'vcfQuery_long_row_count',
+      'vcfQuery_wide_column_count',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },

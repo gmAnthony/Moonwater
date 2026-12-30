@@ -38,17 +38,13 @@ fn header_only_vcf_emits_header_and_validates_samples_and_tags() {
     let got = query_vcf_bytes(hdr_only, &cfg, &Limits::default()).unwrap();
     assert_eq!(got, b"CHROM\tPOS\tINFO/DP\tS1:GT\tS2:GT\n");
 
-    let cfg_no_hdr = parse_config(
-        br#"{"columns":["CHROM","POS"],"includeHeader":false}"#,
-    )
-    .unwrap();
+    let cfg_no_hdr = parse_config(br#"{"columns":["CHROM","POS"],"includeHeader":false}"#).unwrap();
     let got_empty = query_vcf_bytes(hdr_only, &cfg_no_hdr, &Limits::default()).unwrap();
     assert!(got_empty.is_empty());
 
-    let cfg_bad_tag = parse_config(
-        br#"{"columns":["CHROM","INFO/MISSING"],"allowUndeclaredTags":false}"#,
-    )
-    .unwrap();
+    let cfg_bad_tag =
+        parse_config(br#"{"columns":["CHROM","INFO/MISSING"],"allowUndeclaredTags":false}"#)
+            .unwrap();
     assert_eq!(
         query_vcf_bytes(hdr_only, &cfg_bad_tag, &Limits::default())
             .unwrap_err()
@@ -73,7 +69,9 @@ fn rejects_compressed_input_and_enforces_limits() {
 #[test]
 fn crlf_and_missing_trailing_newline_streaming_parity() {
     let crlf = b"##fileformat=VCFv4.2\r\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\r\nchr1\t42\t.\tA\tT\t.\tPASS\tDP=7";
-    let cfg = parse_config(br#"{"columns":["CHROM","POS","INFO/DP","INFO/NOPE"],"missingValue":"NA"}"#).unwrap();
+    let cfg =
+        parse_config(br#"{"columns":["CHROM","POS","INFO/DP","INFO/NOPE"],"missingValue":"NA"}"#)
+            .unwrap();
     let expected = b"CHROM\tPOS\tINFO/DP\tINFO/NOPE\nchr1\t42\t7\tNA\n";
 
     let mut stream = VcfQueryStream::new(cfg, Limits::default()).unwrap();

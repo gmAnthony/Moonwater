@@ -59,7 +59,8 @@ fn run() -> Result<(), (i32, String)> {
                 let file = File::open(list_path)
                     .map_err(|e| (1, format!("failed to open input list `{list_path}`: {e}")))?;
                 for line in BufReader::new(file).lines() {
-                    let line = line.map_err(|e| (1, format!("failed reading `{list_path}`: {e}")))?;
+                    let line =
+                        line.map_err(|e| (1, format!("failed reading `{list_path}`: {e}")))?;
                     let trimmed = line.trim();
                     if !trimmed.is_empty() && !trimmed.starts_with('#') {
                         paths.push(trimmed.to_string());
@@ -93,8 +94,7 @@ fn run() -> Result<(), (i32, String)> {
             Box::new(io::stdin().lock())
         } else {
             Box::new(
-                File::open(path)
-                    .map_err(|e| (1, format!("failed to open shard `{path}`: {e}")))?,
+                File::open(path).map_err(|e| (1, format!("failed to open shard `{path}`: {e}")))?,
             )
         };
         loop {
@@ -133,5 +133,7 @@ fn run() -> Result<(), (i32, String)> {
             .write_all(&out_buf)
             .map_err(|e| (1, format!("write failed: {e}")))?;
     }
-    writer.flush().map_err(|e| (1, format!("flush failed: {e}")))
+    writer
+        .flush()
+        .map_err(|e| (1, format!("flush failed: {e}")))
 }

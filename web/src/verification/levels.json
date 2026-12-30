@@ -305,9 +305,9 @@
       "crossCheck": [
         "bedtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bed-windows",
@@ -362,9 +362,9 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.fastq-pair-check",
@@ -567,6 +567,21 @@
       "proved": true
     },
     {
+      "id": "moonwater.tabix-index",
+      "name": "tabix-index",
+      "domain": "variants",
+      "maturity": "experimental",
+      "unitTests": 6,
+      "oracle": "validation/tabix-index/verify_reference.py",
+      "crossCheck": [
+        "bgzip",
+        "tabix"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
       "id": "moonwater.vcf-bed-intersect",
       "name": "vcf-bed-intersect",
       "domain": "variants",
@@ -578,6 +593,20 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.vcf-concat",
+      "name": "vcf-concat",
+      "domain": "variants",
+      "maturity": "experimental",
+      "unitTests": 9,
+      "oracle": "validation/vcf-concat/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
       "proved": true
     },
     {
@@ -620,6 +649,20 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.vcf-query",
+      "name": "vcf-query",
+      "domain": "variants",
+      "maturity": "experimental",
+      "unitTests": 9,
+      "oracle": "validation/vcf-query/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
       "proved": true
     },
     {

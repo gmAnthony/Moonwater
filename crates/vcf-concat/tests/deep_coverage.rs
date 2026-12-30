@@ -46,8 +46,7 @@ fn enforces_cumulative_record_limit_and_max_items_limit() {
     )
     .as_bytes();
 
-    let err = concat_slices(&[s, s2], &Config::default(), Limits::new(1024 * 1024, 2))
-        .unwrap_err();
+    let err = concat_slices(&[s, s2], &Config::default(), Limits::new(1024 * 1024, 2)).unwrap_err();
     assert_eq!(err.kind_name(), "too_many_records");
     assert_eq!(err.exit_code(), 4);
     assert!(err.is_limit());
@@ -72,8 +71,8 @@ fn normalizes_crlf_and_handles_missing_trailing_newline_and_compressed_rejection
     );
 
     let gzip_magic = b"\x1f\x8b\x08\x00\x00\x00\x00\x00";
-    let err = concat_slices(&[crlf1, gzip_magic], &Config::default(), Limits::default())
-        .unwrap_err();
+    let err =
+        concat_slices(&[crlf1, gzip_magic], &Config::default(), Limits::default()).unwrap_err();
     assert_eq!(err.kind_name(), "compressed_input");
     assert_eq!(err.exit_code(), 2);
 }

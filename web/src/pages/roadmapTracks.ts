@@ -227,6 +227,27 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     targetRelease: 'v1.9.0',
     remainingGate: 'Large reference FASTA .fai burn-in vs samtools faidx & maintainer 1.0.0 graduation ADR (Gates 5–6)',
   },
+  'moonwater.tabix-index': {
+    tier: 'Tier A',
+    adrId: 'ADR-0033',
+    adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-cohort BGZF VCF/BED/GFF .tbi/.csi burn-in vs htslib tabix & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.vcf-concat': {
+    tier: 'Tier A',
+    adrId: 'ADR-0033',
+    adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-shard variadic VCF burn-in vs bcftools concat & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.vcf-query': {
+    tier: 'Tier A',
+    adrId: 'ADR-0033',
+    adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-sample long/wide TSV burn-in vs bcftools query & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
 };
 
 const DEFAULT_GRADUATION_META: GraduationTrackMeta = {

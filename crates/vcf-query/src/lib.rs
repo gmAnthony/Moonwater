@@ -34,8 +34,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Read, Write};
 
-use moonwater_vcfio::{ErrorKind as VcfErrorKind, PushVcfDecoder, PushVcfError, VcfHeader};
 pub use moonwater_vcfio::Limits;
+use moonwater_vcfio::{ErrorKind as VcfErrorKind, PushVcfDecoder, PushVcfError, VcfHeader};
 
 /// Sample expansion mode when `FORMAT/<KEY>` or `SAMPLE` selectors are present.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -168,7 +168,8 @@ impl Config {
             && self.columns.iter().any(|c| matches!(c, ColumnSpec::Sample))
         {
             return Err(Error::InvalidConfig(
-                "`SAMPLE` column selector is only valid when `sampleMode` is `\"long\"`".to_string(),
+                "`SAMPLE` column selector is only valid when `sampleMode` is `\"long\"`"
+                    .to_string(),
             ));
         }
         if let Some(samples) = &self.samples {
@@ -179,9 +180,7 @@ impl Config {
             }
             let mut seen = HashSet::with_capacity(samples.len());
             for s in samples {
-                if s.is_empty()
-                    || s.bytes().any(|b| b == b'\t' || b == b'\r' || b == b'\n')
-                {
+                if s.is_empty() || s.bytes().any(|b| b == b'\t' || b == b'\r' || b == b'\n') {
                     return Err(Error::InvalidConfig(
                         "`samples` entries must be non-empty without tabs or newlines".to_string(),
                     ));
@@ -514,9 +513,9 @@ impl<'a> JsonParser<'a> {
             match b {
                 b'"' => return Ok(out),
                 b'\\' => {
-                    let esc = self
-                        .peek()
-                        .ok_or_else(|| Error::InvalidConfig("unterminated string escape".to_string()))?;
+                    let esc = self.peek().ok_or_else(|| {
+                        Error::InvalidConfig("unterminated string escape".to_string())
+                    })?;
                     self.pos += 1;
                     match esc {
                         b'"' => out.push('"'),
@@ -655,7 +654,10 @@ fn build_header_meta(header: &VcfHeader, config: &Config) -> Result<HeaderMeta, 
 
     for raw in &header.header_lines {
         if let Ok(line) = std::str::from_utf8(raw) {
-            if let Some(rest) = line.strip_prefix("##INFO=<").and_then(|s| s.strip_suffix('>')) {
+            if let Some(rest) = line
+                .strip_prefix("##INFO=<")
+                .and_then(|s| s.strip_suffix('>'))
+            {
                 if let Some(id) = parse_structured_header_field(rest, "ID") {
                     declared_info.insert(id.to_string());
                     if parse_structured_header_field(rest, "Type") == Some("Flag") {
@@ -1088,10 +1090,14 @@ chr1\t200\tC\tT\t./.\t1/1\t.\t.
     #[test]
     fn rejects_invalid_config_missing_samples_and_undeclared_tags() {
         assert!(parse_config(br#"{"columns":[]}"#).unwrap_err().is_config());
-        assert!(parse_config(br#"{"columns":["SAMPLE"],"sampleMode":"wide"}"#)
+        assert!(
+            parse_config(br#"{"columns":["SAMPLE"],"sampleMode":"wide"}"#)
+                .unwrap_err()
+                .is_config()
+        );
+        assert!(parse_config(br#"{"unknown":true}"#)
             .unwrap_err()
             .is_config());
-        assert!(parse_config(br#"{"unknown":true}"#).unwrap_err().is_config());
 
         let sites_only = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\t.\n";
         let fmt_cfg = parse_config(br#"{"columns":["CHROM","FORMAT/GT"]}"#).unwrap();
@@ -1099,24 +1105,23 @@ chr1\t200\tC\tT\t./.\t1/1\t.\t.
         assert_eq!(err.kind_name(), "no_samples_for_format_column");
         assert_eq!(err.exit_code(), 2);
 
-        let unk_sample = parse_config(br#"{"columns":["CHROM","FORMAT/GT"],"samples":["NOPE"]}"#).unwrap();
+        let unk_sample =
+            parse_config(br#"{"columns":["CHROM","FORMAT/GT"],"samples":["NOPE"]}"#).unwrap();
         let err = query_vcf_bytes(MULTI_SAMPLE_VCF, &unk_sample, &Limits::default()).unwrap_err();
         assert_eq!(err.kind_name(), "unknown_sample");
 
-        let strict_tag = parse_config(
-            br#"{"columns":["CHROM","INFO/UNDECLARED"],"allowUndeclaredTags":false}"#,
-        )
-        .unwrap();
+        let strict_tag =
+            parse_config(br#"{"columns":["CHROM","INFO/UNDECLARED"],"allowUndeclaredTags":false}"#)
+                .unwrap();
         let err = query_vcf_bytes(MULTI_SAMPLE_VCF, &strict_tag, &Limits::default()).unwrap_err();
         assert_eq!(err.kind_name(), "undeclared_tag");
     }
 
     #[test]
     fn chunk_invariance_from_1_byte_to_full() {
-        let cfg = parse_config(
-            br#"{"columns":["CHROM","POS","SAMPLE","INFO/SOMATIC","FORMAT/GT"]}"#,
-        )
-        .unwrap();
+        let cfg =
+            parse_config(br#"{"columns":["CHROM","POS","SAMPLE","INFO/SOMATIC","FORMAT/GT"]}"#)
+                .unwrap();
         let expected = query_vcf_bytes(MULTI_SAMPLE_VCF, &cfg, &Limits::default()).unwrap();
         for chunk_sz in [1usize, 3, 7, 19, 64, MULTI_SAMPLE_VCF.len()] {
             let mut stream = VcfQueryStream::new(cfg.clone(), Limits::default()).unwrap();

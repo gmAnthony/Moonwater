@@ -114,11 +114,11 @@
       ],
       "emission": "incremental-records",
       "pipelineBreaker": false,
-      "volumeProfile": "sublinear-filtered",
+      "volumeProfile": "preserving",
       "computeWeight": "light",
       "hostGuidance": "Stream plain-text VCF files in chunks via moonwater-stream-v1 (File.slice() in browser WASM) to emit flat TSV tables for downstream QC or notebooks."
     },
-    "markdown": "Zero-dependency single-pass streaming VCF 4.x → TSV extractor (`moonwater-vcf-query`, ADR-0033).\n\n- **Zero external dependencies (`moonwater-vcfio` only, `#![forbid(unsafe_code)]`)**: vendor cleanly via `moonwater vendor moonwater.vcf-query --out <DIR>`.\n- **Explicit structured `columns` selector**: extracts `CHROM`, `POS`, `ID`, `REF`, `ALT`, `QUAL`, `FILTER`, `SAMPLE`, `INFO/<KEY>`, and `FORMAT/<KEY>` in `"long"` or `"wide"` layout with exact `bcftools query` parity.\n- **Streaming WASM (`moonwater-abi-v1` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"variants\"]`."
+    "markdown": "Zero-dependency single-pass streaming VCF 4.x → TSV extractor (`moonwater-vcf-query`, ADR-0033).\n\n- **Zero external dependencies (`moonwater-vcfio` only, `#![forbid(unsafe_code)]`)**: vendor cleanly via `moonwater vendor moonwater.vcf-query --out <DIR>`.\n- **Explicit structured `columns` selector**: extracts `CHROM`, `POS`, `ID`, `REF`, `ALT`, `QUAL`, `FILTER`, `SAMPLE`, `INFO/<KEY>`, and `FORMAT/<KEY>` in `\"long\"` or `\"wide\"` layout with exact `bcftools query` parity.\n- **Streaming WASM (`moonwater-abi-v1` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"variants\"]`."
   },
   "configSchema": {
     "id": "schema.moonwater.vcf-query.v1",

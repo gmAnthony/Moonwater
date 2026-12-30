@@ -170,8 +170,8 @@ mod tests {
             br#"[{"minItems":1,"name":"variants","variadic":true}]"#
         );
 
-        let expected = concat_slices(&[SHARD1, SHARD2], &Config::default(), Limits::default())
-            .unwrap();
+        let expected =
+            concat_slices(&[SHARD1, SHARD2], &Config::default(), Limits::default()).unwrap();
         for chunk_size in [1usize, 9, 47, 4096] {
             let got = run_stream_v2(&[SHARD1, SHARD2], b"{}", b"{}", chunk_size).unwrap();
             assert_eq!(got, expected, "chunk_size={chunk_size}");

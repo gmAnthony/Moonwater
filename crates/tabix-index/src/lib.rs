@@ -487,7 +487,9 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     }
 
     let preset = preset.ok_or_else(|| {
-        Error::InvalidConfig("missing required config key `preset` (\"vcf\", \"bed\", or \"gff\")".into())
+        Error::InvalidConfig(
+            "missing required config key `preset` (\"vcf\", \"bed\", or \"gff\")".into(),
+        )
     })?;
     let cfg = Config {
         preset,
@@ -551,14 +553,7 @@ struct RefIndexBuilder {
 }
 
 impl RefIndexBuilder {
-    fn push_record(
-        &mut self,
-        beg: u64,
-        end: u64,
-        chunk: Chunk,
-        min_shift: u32,
-        depth: u32,
-    ) {
+    fn push_record(&mut self, beg: u64, end: u64, chunk: Chunk, min_shift: u32, depth: u32) {
         if self.first_voffset.is_none() {
             self.first_voffset = Some(chunk.start);
         }
@@ -694,11 +689,11 @@ impl TabixIndexStream {
                 self.compressed_pos = 0;
                 break;
             }
-            match probe_bgzf_block_len(unread)
-                .map_err(|e| Error::InvalidBgzf(e.to_string()))?
-            {
+            match probe_bgzf_block_len(unread).map_err(|e| Error::InvalidBgzf(e.to_string()))? {
                 BgzfHeaderStatus::NeedMore => break,
-                BgzfHeaderStatus::Ready { total_len: block_len } => {
+                BgzfHeaderStatus::Ready {
+                    total_len: block_len,
+                } => {
                     if unread.len() < block_len {
                         break;
                     }
@@ -709,7 +704,8 @@ impl TabixIndexStream {
                     let next_coffset = coffset
                         .checked_add(block_len as u64)
                         .ok_or(Error::Overflow("compressed offset overflow"))?;
-                    let block = &self.compressed_buf[self.compressed_pos..self.compressed_pos + block_len];
+                    let block =
+                        &self.compressed_buf[self.compressed_pos..self.compressed_pos + block_len];
                     let is_eof_marker = block == BGZF_EOF_BLOCK;
                     inflate_bgzf_block(block, &mut self.inflate_buf)
                         .map_err(|e| Error::InvalidBgzf(e.to_string()))?;
@@ -963,7 +959,9 @@ impl TabixIndexStream {
             names.push(0);
         }
         if i32::try_from(names.len()).is_err() {
-            return Err(Error::Overflow("tabix sequence name table exceeds i32::MAX"));
+            return Err(Error::Overflow(
+                "tabix sequence name table exceeds i32::MAX",
+            ));
         }
         Ok(names)
     }
@@ -1095,12 +1093,12 @@ impl TabixIndexStream {
 }
 
 /// Parse `(chrom, 0-based beg, 0-based half-open end)` for a single record line.
-fn parse_record_coords<'a>(
+fn parse_record_coords(
     preset: Preset,
-    line: &'a [u8],
+    line: &[u8],
     line_no: u64,
     rec_idx: u64,
-) -> Result<(&'a str, u64, u64), Error> {
+) -> Result<(&str, u64, u64), Error> {
     let err = |msg: String| Error::InvalidRecord {
         line: line_no,
         record: rec_idx,
@@ -1111,14 +1109,30 @@ fn parse_record_coords<'a>(
 
     match preset {
         Preset::Vcf => {
-            let chrom = fields.next().ok_or_else(|| err("missing CHROM column".into()))?;
-            let pos_s = fields.next().ok_or_else(|| err("missing POS column".into()))?;
-            let _id = fields.next().ok_or_else(|| err("missing ID column".into()))?;
-            let ref_a = fields.next().ok_or_else(|| err("missing REF column".into()))?;
-            let alt_a = fields.next().ok_or_else(|| err("missing ALT column".into()))?;
-            let _qual = fields.next().ok_or_else(|| err("missing QUAL column".into()))?;
-            let _filter = fields.next().ok_or_else(|| err("missing FILTER column".into()))?;
-            let info = fields.next().ok_or_else(|| err("missing INFO column".into()))?;
+            let chrom = fields
+                .next()
+                .ok_or_else(|| err("missing CHROM column".into()))?;
+            let pos_s = fields
+                .next()
+                .ok_or_else(|| err("missing POS column".into()))?;
+            let _id = fields
+                .next()
+                .ok_or_else(|| err("missing ID column".into()))?;
+            let ref_a = fields
+                .next()
+                .ok_or_else(|| err("missing REF column".into()))?;
+            let alt_a = fields
+                .next()
+                .ok_or_else(|| err("missing ALT column".into()))?;
+            let _qual = fields
+                .next()
+                .ok_or_else(|| err("missing QUAL column".into()))?;
+            let _filter = fields
+                .next()
+                .ok_or_else(|| err("missing FILTER column".into()))?;
+            let info = fields
+                .next()
+                .ok_or_else(|| err("missing INFO column".into()))?;
 
             validate_chrom(chrom, line_no, rec_idx)?;
             let pos: u64 = pos_s
@@ -1156,9 +1170,15 @@ fn parse_record_coords<'a>(
             Ok((chrom, beg, end))
         }
         Preset::Bed => {
-            let chrom = fields.next().ok_or_else(|| err("missing BED chrom column".into()))?;
-            let start_s = fields.next().ok_or_else(|| err("missing BED start column".into()))?;
-            let end_s = fields.next().ok_or_else(|| err("missing BED end column".into()))?;
+            let chrom = fields
+                .next()
+                .ok_or_else(|| err("missing BED chrom column".into()))?;
+            let start_s = fields
+                .next()
+                .ok_or_else(|| err("missing BED start column".into()))?;
+            let end_s = fields
+                .next()
+                .ok_or_else(|| err("missing BED end column".into()))?;
             validate_chrom(chrom, line_no, rec_idx)?;
             let beg: u64 = start_s
                 .parse()
@@ -1174,11 +1194,21 @@ fn parse_record_coords<'a>(
             Ok((chrom, beg, end))
         }
         Preset::Gff => {
-            let chrom = fields.next().ok_or_else(|| err("missing GFF seqid column".into()))?;
-            let _src = fields.next().ok_or_else(|| err("missing GFF source column".into()))?;
-            let _ty = fields.next().ok_or_else(|| err("missing GFF type column".into()))?;
-            let start_s = fields.next().ok_or_else(|| err("missing GFF start column".into()))?;
-            let end_s = fields.next().ok_or_else(|| err("missing GFF end column".into()))?;
+            let chrom = fields
+                .next()
+                .ok_or_else(|| err("missing GFF seqid column".into()))?;
+            let _src = fields
+                .next()
+                .ok_or_else(|| err("missing GFF source column".into()))?;
+            let _ty = fields
+                .next()
+                .ok_or_else(|| err("missing GFF type column".into()))?;
+            let start_s = fields
+                .next()
+                .ok_or_else(|| err("missing GFF start column".into()))?;
+            let end_s = fields
+                .next()
+                .ok_or_else(|| err("missing GFF end column".into()))?;
             validate_chrom(chrom, line_no, rec_idx)?;
             let start: u64 = start_s
                 .parse()
@@ -1529,12 +1559,16 @@ mod tests {
         let csi_cfg = parse_config(br#"{"preset":"vcf","indexFormat":"csi"}"#).unwrap();
         let csi_bytes = index_to_vec(&bgzf, &csi_cfg, Limits::default()).unwrap();
         let csi = CsiIndex::parse(&csi_bytes).unwrap();
-        assert_eq!(csi.tabix_header.as_ref().unwrap().names, vec!["chr1", "chr2"]);
+        assert_eq!(
+            csi.tabix_header.as_ref().unwrap().names,
+            vec!["chr1", "chr2"]
+        );
         assert_eq!(csi.references.len(), 2);
 
         // BED preset
         let bed_bgzf = make_bgzf(b"#comment\nchr1\t100\t200\tf1\nchr1\t17000\t17500\tf2\n");
-        let bed_tbi = index_to_vec(&bed_bgzf, &Config::new(Preset::Bed), Limits::default()).unwrap();
+        let bed_tbi =
+            index_to_vec(&bed_bgzf, &Config::new(Preset::Bed), Limits::default()).unwrap();
         let parsed_bed = TbiIndex::parse(&bed_tbi).unwrap();
         assert!(parsed_bed.header.is_zero_based());
         assert_eq!(parsed_bed.header.col_beg, 2);
@@ -1542,7 +1576,8 @@ mod tests {
 
         // GFF preset
         let gff_bgzf = make_bgzf(b"##gff-version 3\nchr1\tsrc\tgene\t100\t200\t.\t+\t.\tID=g1\n");
-        let gff_tbi = index_to_vec(&gff_bgzf, &Config::new(Preset::Gff), Limits::default()).unwrap();
+        let gff_tbi =
+            index_to_vec(&gff_bgzf, &Config::new(Preset::Gff), Limits::default()).unwrap();
         let parsed_gff = TbiIndex::parse(&gff_tbi).unwrap();
         assert!(!parsed_gff.header.is_zero_based());
         assert_eq!(parsed_gff.header.col_beg, 4);
@@ -1553,12 +1588,14 @@ mod tests {
     fn rejects_unsorted_symbolic_bad_end_and_tbi_coord_overflow() {
         // Unsorted backward start
         let unsorted = make_bgzf(b"chr1\t200\t300\nchr1\t100\t150\n");
-        let err = index_to_vec(&unsorted, &Config::new(Preset::Bed), Limits::default()).unwrap_err();
+        let err =
+            index_to_vec(&unsorted, &Config::new(Preset::Bed), Limits::default()).unwrap_err();
         assert_eq!(err.kind_name(), "unsorted_records");
 
         // Reappearing chromosome
         let reappearing = make_bgzf(b"chr1\t10\t20\nchr2\t10\t20\nchr1\t30\t40\n");
-        let err = index_to_vec(&reappearing, &Config::new(Preset::Bed), Limits::default()).unwrap_err();
+        let err =
+            index_to_vec(&reappearing, &Config::new(Preset::Bed), Limits::default()).unwrap_err();
         assert_eq!(err.kind_name(), "unsorted_records");
 
         // Symbolic VCF with INFO/END < POS
@@ -1578,9 +1615,14 @@ mod tests {
 
     #[test]
     fn chunk_invariance_from_1_byte_to_full() {
-        let mut plain = String::from("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
+        let mut plain =
+            String::from("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
         for i in 0..200u64 {
-            plain.push_str(&format!("chr1\t{}\t.\tA\tG\t50\tPASS\tDP={}\n", 10 + i * 500, i + 1));
+            plain.push_str(&format!(
+                "chr1\t{}\t.\tA\tG\t50\tPASS\tDP={}\n",
+                10 + i * 500,
+                i + 1
+            ));
         }
         let bgzf = make_bgzf(plain.as_bytes());
         let expected = index_to_vec(&bgzf, &Config::new(Preset::Vcf), Limits::default()).unwrap();

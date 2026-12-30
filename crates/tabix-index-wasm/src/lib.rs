@@ -90,7 +90,12 @@ fn map_error(err: Error) -> AbiError {
         _ if err.is_limit() || err.exit_code() == 1 => {
             AbiError::limit(err.kind_name(), err.to_string())
         }
-        _ => AbiError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),
+        _ => AbiError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
     }
 }
 

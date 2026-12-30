@@ -1,8 +1,6 @@
 use moonwater_bamio::index::{slice_tabix_region, CsiIndex, GenomicIndex, TbiIndex};
 use moonwater_bamio::{compress_bgzf_bytes_into, BGZF_EOF_BLOCK};
-use moonwater_tabix_index::{
-    index_to_vec, parse_config, Config, Limits, Preset, TabixIndexStream,
-};
+use moonwater_tabix_index::{index_to_vec, parse_config, Config, Limits, Preset, TabixIndexStream};
 
 fn make_multi_block_bgzf(chunks: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -66,8 +64,12 @@ fn round_trips_with_moonwater_bamio_slice_across_bgzf_block_boundaries() {
 #[test]
 fn rejects_non_bgzf_missing_eof_and_enforces_limits() {
     // Plain text rejected
-    let err = index_to_vec(b"chr1\t10\t20\n", &Config::new(Preset::Bed), Limits::default())
-        .unwrap_err();
+    let err = index_to_vec(
+        b"chr1\t10\t20\n",
+        &Config::new(Preset::Bed),
+        Limits::default(),
+    )
+    .unwrap_err();
     assert_eq!(err.kind_name(), "invalid_bgzf");
     assert_eq!(err.exit_code(), 2);
 
@@ -79,8 +81,10 @@ fn rejects_non_bgzf_missing_eof_and_enforces_limits() {
     assert_eq!(err.kind_name(), "missing_bgzf_eof");
 
     // Line limit enforcement
-    let mut lim = Limits::default();
-    lim.max_line_bytes = 5;
+    let lim = Limits {
+        max_line_bytes: 5,
+        ..Limits::default()
+    };
     let mut bgzf = Vec::new();
     compress_bgzf_bytes_into(b"chr1\t10\t20\n", 6, &mut bgzf).unwrap();
     bgzf.extend_from_slice(&BGZF_EOF_BLOCK);
@@ -90,7 +94,10 @@ fn rejects_non_bgzf_missing_eof_and_enforces_limits() {
     assert!(err.is_limit());
 
     // Config validation rejects missing preset & non-default TBI minShift
-    assert_eq!(parse_config(b"{}").unwrap_err().kind_name(), "invalid_config");
+    assert_eq!(
+        parse_config(b"{}").unwrap_err().kind_name(),
+        "invalid_config"
+    );
     assert_eq!(
         parse_config(br#"{"preset":"bed","indexFormat":"tbi","minShift":15}"#)
             .unwrap_err()
@@ -102,5 +109,8 @@ fn rejects_non_bgzf_missing_eof_and_enforces_limits() {
     let mut s = TabixIndexStream::new(Config::new(Preset::Bed), Limits::default()).unwrap();
     s.push(&bgzf[..bgzf.len() - 5]).unwrap();
     let mut out = Vec::new();
-    assert_eq!(s.finish(&mut out).unwrap_err().kind_name(), "truncated_input");
+    assert_eq!(
+        s.finish(&mut out).unwrap_err().kind_name(),
+        "truncated_input"
+    );
 }

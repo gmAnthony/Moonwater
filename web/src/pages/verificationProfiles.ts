@@ -26,14 +26,14 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 46,
+  totalTools: 49,
   releasedTools: 42,
-  experimentalTools: 4,
-  streamingTools: 36,
+  experimentalTools: 7,
+  streamingTools: 39,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 31,
-  leanTheorems: 80,
+  leanTheorems: 88,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -497,6 +497,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     streamingInvariant: true,
     zeroHostImports: true,
   },
+  'moonwater.tabix-index': {
+    standards: ['GA4GH Tabix v1 (.tbi)', 'CSIv1 (.csi)', 'BGZF Virtual Offsets (ADR-0033)'],
+    differential: {
+      reference: 'htslib tabix 1.19',
+      summary: 'Exact .tbi/.csi header parity & 270/270 live tabix region-query round-trips across VCF, BED, and GFF vs htslib tabix 1.19',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python TBI/CSI verifier (validation/tabix-index/verify_reference.py) + live tabix 1.19 query equivalence & moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
   'moonwater.vcf-bed-intersect': {
     standards: ['GA4GH VCF 4.x REF-span', 'UCSC BED3+'],
     differential: {
@@ -505,6 +516,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-concat': {
+    standards: ['GA4GH VCF 4.x', 'moonwater-stream-v2 variadic ports (ADR-0026/ADR-0033)'],
+    differential: {
+      reference: 'bcftools concat 1.19',
+      summary: 'Exact byte-for-byte multi-shard concatenation parity vs bcftools concat 1.19 across goldens and 20 randomized suites',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python shard oracle (validation/vcf-concat/verify_reference.py) + live bcftools concat 1.19 & moonwater-stream-v2 parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },
@@ -533,6 +555,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + Lean 4 VcfNormalize.lean specification proofs',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-query': {
+    standards: ['GA4GH VCF 4.x', 'Explicit structured TSV column selectors (ADR-0033)'],
+    differential: {
+      reference: 'bcftools query 1.19',
+      summary: 'Exact long/wide TSV extraction parity vs bcftools query 1.19 across goldens and 20 randomized multi-sample suites',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python TSV oracle (validation/vcf-query/verify_reference.py) + live bcftools query 1.19 & moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

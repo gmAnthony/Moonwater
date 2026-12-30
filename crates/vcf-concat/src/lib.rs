@@ -48,8 +48,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 
-use moonwater_vcfio::{ErrorKind as VcfErrorKind, PushVcfDecoder, PushVcfError, VcfHeader};
 pub use moonwater_vcfio::Limits;
+use moonwater_vcfio::{ErrorKind as VcfErrorKind, PushVcfDecoder, PushVcfError, VcfHeader};
 
 /// Default upper bound on the number of input shards per concatenation session.
 pub const DEFAULT_MAX_ITEMS: usize = 100_000;
@@ -91,7 +91,9 @@ pub enum Error {
     InvalidConfig(String),
     TooFewInputItems,
     UnterminatedStreamItem,
-    TooManyItems { limit: usize },
+    TooManyItems {
+        limit: usize,
+    },
     VcfIo {
         shard: usize,
         err: moonwater_vcfio::Error,
@@ -102,12 +104,7 @@ pub enum Error {
     },
     HeaderDefinitionConflict {
         shard: usize,
-        section: &'static str,
-        id: String,
-        expected_number: String,
-        expected_type: String,
-        found_number: String,
-        found_type: String,
+        detail: String,
     },
     OverlappingShards {
         shard: usize,
@@ -191,7 +188,10 @@ impl fmt::Display for Error {
         match self {
             Self::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
             Self::TooFewInputItems => {
-                write!(f, "moonwater.vcf-concat requires at least 1 input VCF shard")
+                write!(
+                    f,
+                    "moonwater.vcf-concat requires at least 1 input VCF shard"
+                )
             }
             Self::UnterminatedStreamItem => {
                 write!(
@@ -206,20 +206,9 @@ impl fmt::Display for Error {
             Self::SampleHeaderMismatch { shard, detail } => {
                 write!(f, "shard #{shard} sample header mismatch: {detail}")
             }
-            Self::HeaderDefinitionConflict {
-                shard,
-                section,
-                id,
-                expected_number,
-                expected_type,
-                found_number,
-                found_type,
-            } => write!(
-                f,
-                "shard #{shard} conflicts with shard #1 on ##{section} ID={id}: \
-                 expected (Number={expected_number}, Type={expected_type}), \
-                 found (Number={found_number}, Type={found_type})"
-            ),
+            Self::HeaderDefinitionConflict { shard, detail } => {
+                write!(f, "shard #{shard} conflicts with shard #1: {detail}")
+            }
             Self::OverlappingShards { shard, detail } => {
                 write!(f, "shard #{shard} violates non-overlapping order: {detail}")
             }
@@ -352,12 +341,10 @@ impl ReferenceHeader {
                     if expected != found {
                         return Err(Error::HeaderDefinitionConflict {
                             shard: shard_num,
-                            section: "INFO",
-                            id: id.clone(),
-                            expected_number: expected.number.clone(),
-                            expected_type: expected.ty.clone(),
-                            found_number: found.number.clone(),
-                            found_type: found.ty.clone(),
+                            detail: format!(
+                                "##INFO ID={id} expected (Number={}, Type={}), found (Number={}, Type={})",
+                                expected.number, expected.ty, found.number, found.ty
+                            ),
                         });
                     }
                 }
@@ -367,12 +354,10 @@ impl ReferenceHeader {
                     if expected != found {
                         return Err(Error::HeaderDefinitionConflict {
                             shard: shard_num,
-                            section: "FORMAT",
-                            id: id.clone(),
-                            expected_number: expected.number.clone(),
-                            expected_type: expected.ty.clone(),
-                            found_number: found.number.clone(),
-                            found_type: found.ty.clone(),
+                            detail: format!(
+                                "##FORMAT ID={id} expected (Number={}, Type={}), found (Number={}, Type={})",
+                                expected.number, expected.ty, found.number, found.ty
+                            ),
                         });
                     }
                 }
@@ -662,7 +647,11 @@ impl VcfConcatStream {
         let total_records = &mut self.total_records;
 
         decoder
-            .push(chunk, &mut |header, record, raw_line, _line_no, _rec_idx| {
+            .push(chunk, &mut |header,
+                               record,
+                               raw_line,
+                               _line_no,
+                               _rec_idx| {
                 Self::handle_header(shard_num, header, ref_header, header_checked, policy, out)?;
                 if *total_records >= max_records {
                     return Err(Error::TooManyRecords { limit: max_records });
@@ -771,11 +760,7 @@ impl VcfConcatStream {
 }
 
 /// Convenience helper: concatenate in-memory VCF slices into one `Vec<u8>`.
-pub fn concat_slices(
-    shards: &[&[u8]],
-    config: &Config,
-    limits: Limits,
-) -> Result<Vec<u8>, Error> {
+pub fn concat_slices(shards: &[&[u8]], config: &Config, limits: Limits) -> Result<Vec<u8>, Error> {
     let mut stream = VcfConcatStream::new(config.clone(), limits);
     let mut out = Vec::new();
     for shard in shards {
@@ -784,6 +769,47 @@ pub fn concat_slices(
     }
     stream.finish(&mut out)?;
     Ok(out)
+}
+
+/// Stream an ordered iterator of VCF shard readers into `writer` with bounded memory.
+pub fn concat_readers<I, R, W>(
+    readers: I,
+    mut writer: W,
+    config: &Config,
+    limits: Limits,
+) -> Result<(), Error>
+where
+    I: IntoIterator<Item = R>,
+    R: io::Read,
+    W: io::Write,
+{
+    let mut stream = VcfConcatStream::new(config.clone(), limits);
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut out = Vec::with_capacity(64 * 1024);
+    for mut reader in readers {
+        loop {
+            let n = reader.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            stream.push(&chunk[..n], &mut out)?;
+            if !out.is_empty() {
+                writer.write_all(&out)?;
+                out.clear();
+            }
+        }
+        stream.end_item(&mut out)?;
+        if !out.is_empty() {
+            writer.write_all(&out)?;
+            out.clear();
+        }
+    }
+    stream.finish(&mut out)?;
+    if !out.is_empty() {
+        writer.write_all(&out)?;
+    }
+    writer.flush()?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -957,8 +983,9 @@ impl<'a> JsonParser<'a> {
                                 .map_err(|_| Error::InvalidConfig("bad \\u escape".into()))?;
                             let code = u32::from_str_radix(hex, 16)
                                 .map_err(|_| Error::InvalidConfig("bad \\u hex".into()))?;
-                            let ch = char::from_u32(code)
-                                .ok_or_else(|| Error::InvalidConfig("invalid unicode codepoint".into()))?;
+                            let ch = char::from_u32(code).ok_or_else(|| {
+                                Error::InvalidConfig("invalid unicode codepoint".into())
+                            })?;
                             out.push(ch);
                             self.pos += 4;
                         }
@@ -980,7 +1007,9 @@ impl<'a> JsonParser<'a> {
                     let start = self.pos - 1;
                     let ch_len = utf8_char_len(b)?;
                     if start + ch_len > self.src.len() {
-                        return Err(Error::InvalidConfig("truncated UTF-8 in JSON string".into()));
+                        return Err(Error::InvalidConfig(
+                            "truncated UTF-8 in JSON string".into(),
+                        ));
                     }
                     let s = std::str::from_utf8(&self.src[start..start + ch_len])
                         .map_err(|_| Error::InvalidConfig("invalid UTF-8 in JSON string".into()))?;
@@ -1078,8 +1107,12 @@ mod tests {
             "chr2\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t0/1\n",
         )
         .as_bytes();
-        let err = concat_slices(&[SHARD1, bad_samples], &Config::default(), Limits::default())
-            .unwrap_err();
+        let err = concat_slices(
+            &[SHARD1, bad_samples],
+            &Config::default(),
+            Limits::default(),
+        )
+        .unwrap_err();
         assert_eq!(err.kind_name(), "sample_header_mismatch");
         assert_eq!(err.exit_code(), 2);
 
@@ -1090,8 +1123,12 @@ mod tests {
             "chr2\t10\t.\tA\tG\t50\tPASS\tDP=4.2\tGT\t0/0\t0/1\n",
         )
         .as_bytes();
-        let err = concat_slices(&[SHARD1, bad_info_def], &Config::default(), Limits::default())
-            .unwrap_err();
+        let err = concat_slices(
+            &[SHARD1, bad_info_def],
+            &Config::default(),
+            Limits::default(),
+        )
+        .unwrap_err();
         assert_eq!(err.kind_name(), "header_definition_conflict");
         assert_eq!(err.exit_code(), 2);
 
@@ -1106,8 +1143,8 @@ mod tests {
         assert_eq!(err.kind_name(), "overlapping_shards");
 
         // Backward POS rejected when allowOverlaps=false, allowed when allowOverlaps=true
-        let err = concat_slices(&[SHARD2, SHARD1], &Config::default(), Limits::default())
-            .unwrap_err();
+        let err =
+            concat_slices(&[SHARD2, SHARD1], &Config::default(), Limits::default()).unwrap_err();
         assert_eq!(err.kind_name(), "overlapping_shards");
 
         let allow_ov = parse_config(br#"{"allowOverlaps":true}"#).unwrap();
@@ -1127,8 +1164,12 @@ mod tests {
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n",
         )
         .as_bytes();
-        let out = concat_slices(&[header_only, SHARD2], &Config::default(), Limits::default())
-            .unwrap();
+        let out = concat_slices(
+            &[header_only, SHARD2],
+            &Config::default(),
+            Limits::default(),
+        )
+        .unwrap();
         assert_eq!(out, SHARD2);
 
         let err = concat_slices(&[], &Config::default(), Limits::default()).unwrap_err();

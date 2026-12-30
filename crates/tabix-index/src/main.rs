@@ -76,8 +76,8 @@ fn run() -> Result<(), (i32, String)> {
                 .map_err(|e| (e.exit_code(), e.to_string()))
         }
         Some(path) => {
-            let file = File::open(path)
-                .map_err(|e| (1, format!("failed to open `{path}`: {e}")))?;
+            let file =
+                File::open(path).map_err(|e| (1, format!("failed to open `{path}`: {e}")))?;
             index_reader(BufReader::new(file), writer, &config, Limits::default())
                 .map_err(|e| (e.exit_code(), e.to_string()))
         }

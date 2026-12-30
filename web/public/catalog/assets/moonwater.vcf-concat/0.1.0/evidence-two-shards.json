@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Byte-for-byte identical to bcftools concat --no-version -Ov (1.19) and independent Python oracle. Component conformance only."}

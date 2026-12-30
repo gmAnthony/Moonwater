@@ -8,7 +8,7 @@
     "name": "Tabix (.tbi) and CSI (.csi) indexer",
     "summary": "Single-pass streaming BGZF Tabix (.tbi) and CSIv1 (.csi) indexer for coordinate-sorted VCF, BED, and GFF3/GTF files with strict sort-order and symbolic VCF INFO/END support.",
     "domain": "variants",
-    "kind": "index",
+    "kind": "transform",
     "maturity": "experimental",
     "tags": [
       "variants",
@@ -103,10 +103,10 @@
           "role": "stream-probe"
         }
       ],
-      "emission": "aggregate-on-finish",
+      "emission": "summary-at-finish",
       "pipelineBreaker": true,
-      "volumeProfile": "reducing",
-      "computeWeight": "medium",
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
       "hostGuidance": "Stream BGZF chunks via moonwater-stream-v1 (`File.slice()` in browser Workers); the finished `.tbi` or `.csi` index is emitted once at `finish()`."
     },
     "markdown": "Single-pass streaming BGZF Tabix (`.tbi`) and CSIv1 (`.csi`) indexer for coordinate-sorted VCF, BED, and GFF3/GTF (`moonwater-tabix-index`, ADR-0033).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds directly on `moonwater-bamio` / `moonwater-bgzf` with zero C dependencies and zero WASM host imports.\n- **Full `htslib`/`tabix` & `moonwater slice` compatibility**: supports `vcf` (including symbolic `<DEL>`/`<DUP>`/`<INV>`/`<CNV>` `INFO/END`), `bed` (`TBX_UCSC` 0-based half-open), and `gff` (1-based closed), in both `.tbi` and `.csi` formats.\n- **Fail-closed verification**: rejects non-BGZF streams, unsorted records, re-introduced chromosomes, and coordinates exceeding the `.tbi` $2^{29}$ limit."
@@ -117,124 +117,161 @@
     "fields": [
       {
         "name": "preset",
-        "label": "Format preset",
-        "description": "Explicit input format contract ('vcf', 'bed', or 'gff'). Never guessed from filename.",
         "kind": "enum",
-        "default": "vcf",
-        "options": [
-          {
-            "value": "vcf",
-            "label": "VCF (1-based POS, REF/INFO/END)"
-          },
-          {
-            "value": "bed",
-            "label": "BED (0-based half-open cols 2..3)"
-          },
-          {
-            "value": "gff",
-            "label": "GFF3/GTF (1-based closed cols 4..5)"
-          }
-        ]
+        "values": [
+          "vcf",
+          "bed",
+          "gff"
+        ],
+        "default": "vcf"
       },
       {
         "name": "indexFormat",
-        "label": "Index format",
-        "description": "Binary index format to emit: Tabix v1 (.tbi, up to 2^29 bp) or CSIv1 (.csi, arbitrary contig lengths).",
         "kind": "enum",
-        "default": "tbi",
-        "options": [
-          {
-            "value": "tbi",
-            "label": "Tabix v1 (.tbi)"
-          },
-          {
-            "value": "csi",
-            "label": "CSIv1 (.csi)"
-          }
-        ]
+        "values": [
+          "tbi",
+          "csi"
+        ],
+        "default": "tbi"
       },
       {
         "name": "minShift",
-        "label": "Minimum bin shift (CSI)",
-        "description": "Lowest-level bin size exponent (2^minShift bp, 1..=30; fixed at 14 for .tbi).",
         "kind": "integer",
-        "default": 14,
-        "min": 1,
-        "max": 30
+        "minimum": 1,
+        "maximum": 30,
+        "default": 14
       },
       {
         "name": "depth",
-        "label": "Binning depth (CSI)",
-        "description": "Number of hierarchical binning levels (1..=10, minShift + 3*depth <= 62; fixed at 5 for .tbi).",
         "kind": "integer",
-        "default": 5,
-        "min": 1,
-        "max": 10
+        "minimum": 1,
+        "maximum": 10,
+        "default": 5
       },
       {
         "name": "compressionLevel",
-        "label": "BGZF compression level",
-        "description": "Pure-Rust DEFLATE compression level (0..=9) for the emitted BGZF-compressed .tbi or .csi index.",
         "kind": "integer",
-        "default": 6,
-        "min": 0,
-        "max": 9
+        "minimum": 0,
+        "maximum": 9,
+        "default": 6
       },
       {
         "name": "requireBgzfEof",
-        "label": "Require BGZF EOF marker",
-        "description": "When true, fail closed with missing_bgzf_eof if the input lacks the trailing 28-byte BGZF EOF block.",
         "kind": "boolean",
         "default": false
       }
     ]
   },
-  "implementation": {
-    "kind": "rust-crate",
-    "crateName": "moonwater-tabix-index",
-    "entry": "crates/tabix-index/src/lib.rs",
-    "wasm": {
-      "crateName": "moonwater-tabix-index-wasm",
-      "modulePath": "web/public/wasm/moonwater.tabix-index.0.1.0.wasm",
-      "abi": "moonwater-stream-v1",
-      "target": "wasm32-unknown-unknown"
-    }
-  },
-  "tests": [
+  "semanticContracts": [
     {
-      "name": "index BGZF-compressed VCF into canonical .tbi",
+      "id": "semantic.compression.bgzf-v1",
+      "summary": "SAMv1 §4.1 BGZF-compressed genomic data stream (every gzip member carries the `BC` subfield with exact `BSIZE`)."
+    },
+    {
+      "id": "semantic.index.tabix-v1",
+      "summary": "BGZF-compressed Tabix v1 (`.tbi`, `TBI\\x01`) or CSIv1 (`.csi`, `CSI\\x01`) binary index terminated with the canonical 28-byte `BGZF_EOF_BLOCK`."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.tabix-index-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-tabix-index -- --config '{\"preset\":\"vcf\"}' sample.vcf.gz > sample.vcf.gz.tbi` or `moonwater run moonwater.tabix-index --config '{\"preset\":\"vcf\"}' --input sample.vcf.gz --output sample.vcf.gz.tbi`, or verify via `python3 validation/tabix-index/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.tabix-index-v1",
+    "version": "1",
+    "name": "tabix-index v1 htslib tabix & independent reference suite",
+    "note": "Verified against live htslib tabix 1.19 across VCF, BED, and GFF3/GTF in both .tbi and .csi formats (270/270 live region-query round-trips + moonwater-bamio::index slicing + chunk invariance). Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/tabix-index/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-tabix-index-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_tabix_index_wasm.wasm",
+    "assetName": "moonwater_tabix_index_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.tabix-index-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-tabix-index-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0033). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-tabix-index-vcf-tbi",
+      "label": "Build Tabix v1 (.tbi) index for BGZF-compressed VCF with symbolic <DEL>",
+      "inputPath": "fixtures/sample.vcf.gz",
+      "assetName": "sample.vcf.gz",
+      "inputMediaType": "application/octet-stream",
       "config": {
+        "compressionLevel": 6,
+        "depth": 5,
+        "indexFormat": "tbi",
+        "minShift": 14,
         "preset": "vcf",
-        "indexFormat": "tbi"
+        "requireBgzfEof": false
       },
-      "inputs": {
-        "records": "crates/tabix-index/fixtures/sample.vcf.gz"
+      "expectedPath": "fixtures/sample.vcf.gz.tbi",
+      "expectedAssetName": "sample.vcf.gz.tbi",
+      "expectedMediaType": "application/octet-stream",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-tabix-index-vcf-tbi",
+        "detailsAssetName": "evidence-vcf-tbi.json",
+        "referenceName": "htslib-tabix-differential-oracle",
+        "referenceVersion": "tabix-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified against live htslib tabix 1.19 header flags and live region-query round-trips plus moonwater-bamio::index parsing. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-tabix-index-bed-tbi",
+      "label": "Build Tabix v1 (.tbi) index for BGZF-compressed 0-based BED",
+      "inputPath": "fixtures/sample.bed.gz",
+      "assetName": "sample.bed.gz",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "compressionLevel": 6,
+        "depth": 5,
+        "indexFormat": "tbi",
+        "minShift": 14,
+        "preset": "bed",
+        "requireBgzfEof": false
       },
-      "expectedOutputs": {
-        "index": "crates/tabix-index/fixtures/sample.vcf.gz.tbi"
+      "expectedPath": "fixtures/sample.bed.gz.tbi",
+      "expectedAssetName": "sample.bed.gz.tbi",
+      "expectedMediaType": "application/octet-stream",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-tabix-index-bed-tbi",
+        "detailsAssetName": "evidence-bed-tbi.json",
+        "referenceName": "htslib-tabix-differential-oracle",
+        "referenceVersion": "tabix-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified against live htslib tabix 1.19 TBX_UCSC (0x10000) header flags and live region-query round-trips. Component conformance only."
       }
     }
   ],
-  "conformance": {
-    "goldenFixtures": [
-      "crates/tabix-index/fixtures/sample.vcf.gz",
-      "crates/tabix-index/fixtures/sample.vcf.gz.tbi",
-      "crates/tabix-index/fixtures/sample.bed.gz",
-      "crates/tabix-index/fixtures/sample.bed.gz.tbi"
-    ],
-    "invariants": [
-      "Emits valid BGZF-compressed TBI\\x01 or CSI\\x01 with canonical 28-byte BGZF_EOF_BLOCK",
-      "Tabix header flags match htslib/tabix 1.19 (VCF 0x2, BED 0x10000, GFF 0x0)",
-      "Symbolic VCF ALT alleles use INFO/END and fail closed when INFO/END < POS",
-      "Live htslib tabix region queries on Moonwater-generated .tbi and .csi match tabix-generated indexes verbatim",
-      "Byte-identical streaming output across arbitrary push chunk boundaries"
-    ],
-    "referenceOracle": {
-      "status": "verified",
-      "script": "validation/tabix-index/verify_reference.py",
-      "notes": "Verified against moonwater-bamio::index parsers, independent Python oracle, and live tabix -p vcf|bed|gff and tabix -C (htslib 1.19) with live region-query round-trip equivalence."
-    },
-    "scientificValidation": "not-provided"
-  },
-  "license": "MIT OR Apache-2.0"
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
 }

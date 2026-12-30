@@ -4307,6 +4307,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.mod-",
     "moonwater.redact",
     "moonwater.seq-",
+    "moonwater.tabix-",
     "moonwater.vcf-",
 )
 

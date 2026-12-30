@@ -127,3 +127,76 @@ fn cli_runs_fasta_index_default_and_allow_empty_and_rejects_empty_default() {
     );
     assert_eq!(out_empty_ok.stdout, empty_fai);
 }
+
+#[test]
+fn cli_runs_vcf_query_vcf_concat_and_tabix_index_against_goldens() {
+    let root = repo_root();
+
+    // 1. vcf-query (long mode golden)
+    let vcf = root.join("crates/vcf-query/fixtures/sample.vcf");
+    let exp_long = std::fs::read(root.join("crates/vcf-query/fixtures/expected-long.tsv")).unwrap();
+    let out_q = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-query",
+            "--config",
+            r#"{"columns":["CHROM","POS","SAMPLE","INFO/DP","INFO/SOMATIC","FORMAT/GT","FORMAT/AF"],"sampleMode":"long"}"#,
+            "--input",
+            &vcf.display().to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_q.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_q.stderr)
+    );
+    assert_eq!(out_q.stdout, exp_long);
+
+    // 2. vcf-concat (variadic --input-port variants=... --input-port variants=...)
+    let s1 = root.join("crates/vcf-concat/fixtures/shard1.vcf");
+    let s2 = root.join("crates/vcf-concat/fixtures/shard2.vcf");
+    let exp_cat =
+        std::fs::read(root.join("crates/vcf-concat/fixtures/expected-concat.vcf")).unwrap();
+    let out_c = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-concat",
+            "--config",
+            "{}",
+            "--input-port",
+            &format!("variants={}", s1.display()),
+            "--input-port",
+            &format!("variants={}", s2.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_c.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_c.stderr)
+    );
+    assert_eq!(out_c.stdout, exp_cat);
+
+    // 3. tabix-index (BGZF VCF -> .tbi golden)
+    let vcf_gz = root.join("crates/tabix-index/fixtures/sample.vcf.gz");
+    let exp_tbi =
+        std::fs::read(root.join("crates/tabix-index/fixtures/sample.vcf.gz.tbi")).unwrap();
+    let out_t = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.tabix-index",
+            "--config",
+            r#"{"preset":"vcf","indexFormat":"tbi"}"#,
+            "--input",
+            &vcf_gz.display().to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_t.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_t.stderr)
+    );
+    assert_eq!(out_t.stdout, exp_tbi);
+}
