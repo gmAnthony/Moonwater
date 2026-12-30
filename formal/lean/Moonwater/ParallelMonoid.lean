@@ -328,4 +328,43 @@ theorem gffStats_chunked_eq_serial {ρ : Type} (proj : ρ → GffStatsAcc)
       reduceSerialGen gffStatsMonoid proj chunks.flatten :=
   reduceChunkedGen_eq_reduceSerialGen gffStatsMonoid proj chunks
 
+/-! ### Oncology & Alignment Per-Site / Per-Family Commutative Monoids (`bam-allele-counts`, `bam-umi-stats`, `bam-chimeric`, `bam-mod-pileup`) -/
+
+/-- Exact two-strand count pair `(fwd, rev)` used for:
+    - `moonwater.bam-chimeric` (forward/reverse chimeric split-read breakpoint support)
+    - `moonwater.bam-mod-pileup` (per-CpG `(modCount, unmodCount)` accumulation)
+    - `moonwater.bam-umi-stats` (per-family `(alphaCount, betaCount)` duplex counts)
+    - `moonwater.bam-allele-counts` (per-site `(refCount, altCount)` strand/allele counts) -/
+structure PairCounts where
+  first : Nat
+  second : Nat
+deriving DecidableEq, Repr
+
+/-- Keyed `PairCounts` table monoid (`κ → PairCounts`). -/
+def pairCountMapMonoid (κ : Type) : CommMonoid (κ → PairCounts) where
+  empty := fun _ => ⟨0, 0⟩
+  combine := fun a b k => ⟨(a k).first + (b k).first, (a k).second + (b k).second⟩
+  empty_left := fun a => by
+    funext k
+    cases h : a k
+    simp
+  empty_right := fun a => by
+    funext k
+    cases h : a k
+    simp
+  assoc := fun a b c => by
+    funext k
+    simp [Nat.add_assoc]
+  comm := fun a b => by
+    funext k
+    simp [Nat.add_comm]
+
+/-- Exact chunk-invariance for keyed `PairCounts` accumulators (`bam-allele-counts`,
+    `bam-umi-stats`, `bam-chimeric`, `bam-mod-pileup`). -/
+theorem pairCountMap_chunked_eq_serial {κ ρ : Type} (proj : ρ → κ → PairCounts)
+    (chunks : List (List ρ)) :
+    reduceChunkedGen (pairCountMapMonoid κ) proj chunks =
+      reduceSerialGen (pairCountMapMonoid κ) proj chunks.flatten :=
+  reduceChunkedGen_eq_reduceSerialGen (pairCountMapMonoid κ) proj chunks
+
 end Moonwater.ParallelMonoid

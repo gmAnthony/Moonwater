@@ -11,7 +11,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bam-allele-counts",
@@ -25,7 +25,7 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bam-cat",
@@ -53,7 +53,7 @@
       ],
       "inDifferentialSuite": false,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bam-depth",
@@ -107,7 +107,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bam-redact",
@@ -149,7 +149,7 @@
       ],
       "inDifferentialSuite": false,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bcf-to-vcf",
@@ -163,7 +163,7 @@
       ],
       "inDifferentialSuite": false,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bed-complement",
@@ -203,7 +203,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bed-map",
@@ -217,7 +217,7 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bed-merge",
@@ -245,7 +245,7 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bed-sample",
@@ -257,7 +257,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.bed-slop",
@@ -338,7 +338,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.gff-stats",
@@ -391,7 +391,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.mod-pileup-merge",
@@ -419,7 +419,7 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.seq-detect",
@@ -431,7 +431,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.seq-filter",
@@ -511,7 +511,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.vcf-bed-intersect",
@@ -537,7 +537,7 @@
       "crossCheck": [],
       "inDifferentialSuite": false,
       "fuzzed": false,
-      "proved": false
+      "proved": true
     },
     {
       "id": "moonwater.vcf-filter",
@@ -593,7 +593,7 @@
       ],
       "inDifferentialSuite": false,
       "fuzzed": true,
-      "proved": false
+      "proved": true
     }
   ]
 }
