@@ -6,7 +6,7 @@
       "name": "allele-concordance",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 6,
+      "unitTests": 12,
       "oracle": "validation/allele-concordance/verify_reference.py",
       "crossCheck": [],
       "inDifferentialSuite": false,
@@ -46,7 +46,7 @@
       "name": "bam-chimeric",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 7,
+      "unitTests": 15,
       "oracle": "validation/bam-chimeric/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -74,7 +74,7 @@
       "name": "bam-filter",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 4,
+      "unitTests": 12,
       "oracle": "validation/bam-filter/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -88,7 +88,7 @@
       "name": "bam-index",
       "domain": "alignments",
       "maturity": "experimental",
-      "unitTests": 7,
+      "unitTests": 13,
       "oracle": "validation/bam-index/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -114,7 +114,7 @@
       "name": "bam-redact",
       "domain": "privacy",
       "maturity": "released",
-      "unitTests": 7,
+      "unitTests": 14,
       "oracle": "validation/bam-redact/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -142,7 +142,7 @@
       "name": "bam-umi-stats",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 3,
+      "unitTests": 12,
       "oracle": "validation/bam-umi-stats/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -156,7 +156,7 @@
       "name": "bcf-to-vcf",
       "domain": "variants",
       "maturity": "released",
-      "unitTests": 5,
+      "unitTests": 13,
       "oracle": "validation/bcf/verify_reference.py",
       "crossCheck": [
         "bcftools"
@@ -198,7 +198,7 @@
       "name": "bed-liftover",
       "domain": "intervals",
       "maturity": "released",
-      "unitTests": 7,
+      "unitTests": 13,
       "oracle": "validation/bed-liftover/verify_reference.py",
       "crossCheck": [],
       "inDifferentialSuite": false,
@@ -264,7 +264,7 @@
       "name": "bed-slop",
       "domain": "intervals",
       "maturity": "released",
-      "unitTests": 6,
+      "unitTests": 11,
       "oracle": "validation/bed-slop/verify_reference.py",
       "crossCheck": [
         "bedtools"
@@ -345,7 +345,7 @@
       "name": "gff-stats",
       "domain": "annotations",
       "maturity": "released",
-      "unitTests": 6,
+      "unitTests": 11,
       "oracle": "validation/gff-stats/verify_reference.py",
       "crossCheck": [],
       "inDifferentialSuite": false,
@@ -357,7 +357,7 @@
       "name": "gff-to-bed",
       "domain": "annotations",
       "maturity": "released",
-      "unitTests": 6,
+      "unitTests": 11,
       "oracle": "validation/gff-to-bed/verify_reference.py",
       "crossCheck": [
         "bedtools"
@@ -398,7 +398,7 @@
       "name": "mod-pileup-merge",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 7,
+      "unitTests": 12,
       "oracle": "validation/mod-pileup-merge/verify_reference.py",
       "crossCheck": [],
       "inDifferentialSuite": false,
@@ -586,7 +586,7 @@
       "name": "vcf-to-bcf",
       "domain": "variants",
       "maturity": "released",
-      "unitTests": 5,
+      "unitTests": 13,
       "oracle": "validation/bcf/verify_reference.py",
       "crossCheck": [
         "bcftools"

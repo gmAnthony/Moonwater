@@ -51,7 +51,7 @@ jobs:
           if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|examples/mcp/|examples/byow-mlp-export/|action\.yml$|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
             rust=true
           fi
-          if echo "$changed" | grep -Eq '^(web/|packages/|examples/|recipes/|docs/|formal/lean/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -Eq '^(web/|packages/|examples/|recipes/|docs/|formal/lean/|validation/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/.+\.rs$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
             web=true
           fi
 
@@ -156,6 +156,21 @@ jobs:
             exit 1
           fi
 
+      - name: Install community reference incumbents as test oracles (ADR-0032)
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            samtools bcftools bedtools seqkit tabix gzip
+          samtools --version | head -n 2
+          bcftools --version | head -n 2
+          bedtools --version
+          seqkit version
+          bgzip --version | head -n 1
+          tabix --version | head -n 1
+          gzip --version | head -n 1
+
       - name: Reference verification (auto-discovered suites)
         if: steps.changes.outputs.rust == 'true'
         run: |
@@ -170,6 +185,20 @@ jobs:
             python3 "$script"
             echo "::endgroup::"
           done
+
+      - name: Live differential, fuzzing, and ugly-data gauntlet (ADR-0032)
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          python3 validation/differential/run_differential.py \
+            --moonwater-bin "$PWD/target/debug/moonwater" \
+            --require-all-refs
+          python3 validation/differential/fuzz_differential.py \
+            --cli-bin "$PWD/target/debug/moonwater" \
+            --require-all-refs
+          python3 validation/differential/ugly_data_gauntlet.py \
+            --moonwater "$PWD/target/debug/moonwater" \
+            --require-all-refs
 
       - name: Web install (lockfile only)
         if: steps.changes.outputs.web == 'true'
