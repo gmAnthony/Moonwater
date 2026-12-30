@@ -1,0 +1,215 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.fasta-index",
+      "version": "0.1.0"
+    },
+    "name": "FASTA index builder (.fai)",
+    "summary": "Zero-dependency single-pass streaming FASTA .fai index builder producing exact 5-column SAMtools/htslib .fai TSV with strict random-access line-width verification.",
+    "domain": "sequence",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "sequence",
+      "fasta",
+      "fai",
+      "index",
+      "streaming",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "fasta",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "index",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.fasta-fai-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.fasta-index.0.1.0",
+    "configSchemaRef": "schema.moonwater.fasta-index.v1",
+    "resolvedDefaults": {
+      "allowEmptySequences": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.fasta-index.0.1.0",
+    "title": "FASTA index builder (.fai) 0.1.0",
+    "whenToUse": "Use it to build a standard 5-column SAMtools/htslib .fai index (NAME, LENGTH, OFFSET, LINEBASES, LINEWIDTH) in a single O(1)-RAM streaming pass over a plain-text FASTA reference file in CLI pipelines or offline in browser WebAssembly.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bgz/.bz2/.xz/.zst) FASTA streams directly without decompressing first, and do not feed ragged-wrap FASTA files whose interior sequence lines vary in width (random-access .fai offset math requires uniform interior line widths).",
+    "assumptions": [
+      "Input is plain-text FASTA with LF or CRLF line endings and UTF-8 header lines; compressed streams are rejected fail-closed at byte 0 (compressed_input).",
+      "NAME is the first ASCII whitespace-delimited token after `>` and must be non-empty and unique across the file.",
+      "Every non-final sequence line of a contig must share identical LINEBASES and identical LINEWIDTH (mixing LF/CRLF or inconsistent interior wrapping fails closed with inconsistent_line_width).",
+      "By default (allowEmptySequences=false, ADR-0033 §4 Decision 2), 0-bp FASTA entries fail closed with empty_sequence; setting allowEmptySequences=true emits NAME\\t0\\tOFFSET\\t0\\t0."
+    ],
+    "limitations": [
+      "Zero dependencies (Rust std only, 0 external crates, 0 internal crates) and #![forbid(unsafe_code)].",
+      "Experimental 0.1.0 contract (ADR-0033); scientificValidation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/fasta-index-v1.md",
+        "note": "Approved 0.1.0 contract (ADR-0033) for moonwater.fasta-index."
+      },
+      {
+        "label": "docs/decisions/0033-goal-5-wave-a-indexing-and-interval-vcf-glue.md",
+        "note": "ADR-0033 recording Goal 5 Wave A contracts and approved §4 decisions."
+      },
+      {
+        "label": "validation/fasta-index/verify_reference.py",
+        "note": "Independent pure-Python FASTA .fai oracle with live samtools faidx cross-check."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass streaming byte scanner over FASTA lines -> exact 5-column .fai TSV emission per contig",
+      "time": "O(B_in)",
+      "space": "O(C_names + L_max)",
+      "variables": [
+        "B_in = total FASTA bytes scanned",
+        "C_names = set of seen contig names for duplicate rejection",
+        "L_max = longest single line buffered"
+      ],
+      "note": "Emits each contig's .fai row as soon as the next header or EOF arrives, keeping peak RAM bounded to contig names and one line buffer."
+    },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "fasta",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Stream arbitrary-sized plain-text FASTA references in chunks via moonwater-stream-v1 (File.slice() in browser WASM) to generate .fai indexes offline."
+    },
+    "markdown": "Zero-dependency single-pass streaming FASTA `.fai` index builder (`moonwater-fasta-index`, ADR-0033).\n\n- **Zero dependencies (`std` only, `#![forbid(unsafe_code)]`)**: copy `lib.rs` directly or run `moonwater vendor moonwater.fasta-index --out <DIR>`.\n- **Byte-exact `samtools faidx` parity**: emits standard 5-column `NAME\\tLENGTH\\tOFFSET\\tLINEBASES\\tLINEWIDTH` TSV on LF and CRLF references while failing closed on ragged wrapping, blank lines, duplicate contig names, or compressed streams.\n- **Streaming WASM (`moonwater-abi-v1` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"fasta\"]`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.fasta-index.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "allowEmptySequences",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fasta",
+      "summary": "Plain-text FASTA sequence records starting with `>` headers; compressed containers are rejected fail-closed at byte 0."
+    },
+    {
+      "id": "semantic.sequence.fasta-fai-v1",
+      "summary": "5-column tab-separated SAMtools/htslib FASTA index (NAME, LENGTH, OFFSET, LINEBASES, LINEWIDTH) terminated by \\n."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.fasta-index-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-fasta-index -- reference.fa -o reference.fa.fai` or `moonwater run moonwater.fasta-index --input reference.fa --output reference.fa.fai`, or verify via `python3 validation/fasta-index/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.fasta-index-v1",
+    "version": "1",
+    "name": "fasta-index v1 samtools faidx & independent reference suite",
+    "note": "Verified byte-for-byte against live samtools faidx 1.19.2 and validation/fasta-index/verify_reference.py across LF/CRLF references, fail-closed width/blank-line/duplicate guards, and native/WASM chunk invariance. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/fasta-index/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-fasta-index-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_fasta_index_wasm.wasm",
+    "assetName": "moonwater_fasta_index_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.fasta-index-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-fasta-index-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, zero deps). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-fasta-index-reference",
+      "label": "Build 5-column .fai index for multi-contig FASTA reference",
+      "inputPath": "fixtures/reference.fa",
+      "assetName": "reference.fa",
+      "inputMediaType": "text/plain",
+      "config": {
+        "allowEmptySequences": false
+      },
+      "expectedPath": "fixtures/reference.fa.fai",
+      "expectedAssetName": "reference.fa.fai",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-fasta-index-reference",
+        "detailsAssetName": "evidence-reference.json",
+        "referenceName": "samtools-faidx-differential-oracle",
+        "referenceVersion": "samtools-1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Byte-for-byte identical to samtools 1.19.2 faidx reference.fa and independent Python oracle. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-fasta-index-empty-contig",
+      "label": "Index FASTA with 0-bp contig under allowEmptySequences=true",
+      "inputPath": "fixtures/empty-contig.fa",
+      "assetName": "empty-contig.fa",
+      "inputMediaType": "text/plain",
+      "config": {
+        "allowEmptySequences": true
+      },
+      "expectedPath": "fixtures/empty-contig.fa.fai",
+      "expectedAssetName": "empty-contig.fa.fai",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-fasta-index-empty-contig",
+        "detailsAssetName": "evidence-empty-contig.json",
+        "referenceName": "moonwater-fasta-index-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified against independent Python oracle under ADR-0033 §4 Decision 2. Component conformance only."
+      }
+    }
+  ]
+}

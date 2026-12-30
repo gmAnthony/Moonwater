@@ -529,6 +529,13 @@ const BED_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-stats/tests/stats.rs"),
 }];
 
+const BED_SUBTRACT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_subtract.rs",
+    contents: include_str!("../../bed-subtract/src/lib.rs"),
+}];
+
+const BED_SUBTRACT_TESTS: &[EmbeddedFile] = &[];
+
 const BED_WINDOWS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bed_windows.rs",
     contents: include_str!("../../bed-windows/src/lib.rs"),
@@ -558,6 +565,13 @@ const CHROM_RENAME_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "tests/chrom_rename_conformance.rs",
     contents: include_str!("../../chrom-rename/tests/rename.rs"),
 }];
+
+const FASTA_INDEX_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "fasta_index.rs",
+    contents: include_str!("../../fasta-index/src/lib.rs"),
+}];
+
+const FASTA_INDEX_TESTS: &[EmbeddedFile] = &[];
 
 const FASTQ_PAIR_CHECK_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "fastq_pair_check.rs",
@@ -1190,6 +1204,19 @@ pub static TOOLS: &[ToolEntry] = &[
         test_files: BED_STATS_TESTS,
     },
     ToolEntry {
+        id: "moonwater.bed-subtract",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-subtract",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-subtract/moonwater-tool.json"),
+        source_files: BED_SUBTRACT_SOURCES,
+        test_files: BED_SUBTRACT_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.bed-windows",
         version: "1.0.0",
         crate_name: "moonwater-bed-windows",
@@ -1227,6 +1254,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../chrom-rename/moonwater-tool.json"),
         source_files: CHROM_RENAME_SOURCES,
         test_files: CHROM_RENAME_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.fasta-index",
+        version: "0.1.0",
+        crate_name: "moonwater-fasta-index",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../fasta-index/moonwater-tool.json"),
+        source_files: FASTA_INDEX_SOURCES,
+        test_files: FASTA_INDEX_TESTS,
     },
     ToolEntry {
         id: "moonwater.fastq-pair-check",
@@ -1767,6 +1807,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-stats", "1.0.0") => moonwater_bed_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-subtract", "0.1.0") => moonwater_bed_subtract::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-windows", "1.0.0") => moonwater_bed_windows::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1774,6 +1817,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.chrom-rename", "1.0.0") => moonwater_chrom_rename::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.fasta-index", "0.1.0") => moonwater_fasta_index::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.fastq-pair-check", "1.0.0") => {
@@ -2017,6 +2063,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.bed-subtract", "0.1.0") => Err(CliError::usage(
+            "moonwater.bed-subtract requires multiple named input ports (`b`, `a`); pass `--input-port b=<MASK.bed> --input-port a=<TARGETS.bed>`",
+        )),
         ("moonwater.bed-windows", "1.0.0") => {
             let config = moonwater_bed_windows::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2043,6 +2092,18 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.chrom-rename", "1.0.0") => Err(CliError::usage(
             "moonwater.chrom-rename requires multiple named input ports (`input`, `aliases`); pass `--input-port input=<FILE> --input-port aliases=<TSV>`",
         )),
+        ("moonwater.fasta-index", "0.1.0") => {
+            let config = moonwater_fasta_index::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let fai_limits =
+                moonwater_fasta_index::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_fasta_index::index_fasta(reader, &mut writer, &config, &fai_limits)
+                .map(|_| ())
+                .map_err(map_fasta_index_err)?;
+            writer
+                .flush()
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.fastq-pair-check", "1.0.0") => Err(CliError::usage(
             "moonwater.fastq-pair-check requires multiple named input ports (`r1`, `r2`); pass `--input-port r1=<R1.fq> --input-port r2=<R2.fq>`",
         )),
@@ -2537,6 +2598,30 @@ fn run_tool_multi_inner<W: Write>(
             )
             .map(|_| ())
             .map_err(map_bed_slop_err)
+        }
+        ("moonwater.bed-subtract", "0.1.0") => {
+            let config = moonwater_bed_subtract::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let sub_limits =
+                moonwater_bed_subtract::Limits::new(limits.max_line_bytes, limits.max_records);
+            let b_reader = inputs
+                .remove("b")
+                .ok_or_else(|| CliError::usage("missing required input port `b`").with_port("b"))?;
+            let a_reader = inputs
+                .remove("a")
+                .ok_or_else(|| CliError::usage("missing required input port `a`").with_port("a"))?;
+            moonwater_bed_subtract::subtract_intervals(
+                b_reader,
+                a_reader,
+                &mut writer,
+                &config,
+                &sub_limits,
+            )
+            .map(|_| ())
+            .map_err(map_bed_subtract_err)?;
+            writer
+                .flush()
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
         ("moonwater.chrom-rename", "1.0.0") => {
             let config = moonwater_chrom_rename::parse_config(config_json)
@@ -3516,6 +3601,36 @@ fn map_bed_liftover_err(err: moonwater_bed_liftover::Error) -> CliError {
         cli_err = cli_err.with_port(port);
     }
     cli_err
+}
+
+fn map_bed_subtract_err(err: moonwater_bed_subtract::Error) -> CliError {
+    if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        let mut e = CliError::limit(err.kind_name(), err.to_string());
+        e.line = err.line();
+        e.record = err.record();
+        e
+    } else if err.exit_code() == 1 {
+        CliError::io(err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    }
+}
+
+fn map_fasta_index_err(err: moonwater_fasta_index::Error) -> CliError {
+    if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        let mut e = CliError::limit(err.kind_name(), err.to_string());
+        e.line = err.line();
+        e.record = err.record();
+        e
+    } else if err.exit_code() == 1 {
+        CliError::io(err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    }
 }
 
 fn map_bed_intersect_err(err: moonwater_bed_intersect::Error) -> CliError {

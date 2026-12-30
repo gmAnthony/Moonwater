@@ -288,6 +288,20 @@
       "proved": true
     },
     {
+      "id": "moonwater.bed-subtract",
+      "name": "bed-subtract",
+      "domain": "intervals",
+      "maturity": "experimental",
+      "unitTests": 13,
+      "oracle": "validation/bed-subtract/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
+    },
+    {
       "id": "moonwater.bed-windows",
       "name": "bed-windows",
       "domain": "intervals",
@@ -327,6 +341,20 @@
       "inDifferentialSuite": false,
       "fuzzed": false,
       "proved": true
+    },
+    {
+      "id": "moonwater.fasta-index",
+      "name": "fasta-index",
+      "domain": "sequence",
+      "maturity": "experimental",
+      "unitTests": 11,
+      "oracle": "validation/fasta-index/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": false
     },
     {
       "id": "moonwater.fastq-pair-check",
