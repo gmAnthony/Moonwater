@@ -4298,6 +4298,915 @@ def run_bam_cat_and_index_cases(mw_bin: Path, samtools_bin: str) -> list[CaseRes
     return cases
 
 
+def _parse_safetensors_raw(raw: bytes) -> dict[str, tuple[list[int], list[float]]]:
+    (header_len,) = struct.unpack("<Q", raw[:8])
+    header = json.loads(raw[8 : 8 + header_len].decode("utf-8"))
+    payload = raw[8 + header_len :]
+    tensors: dict[str, tuple[list[int], list[float]]] = {}
+    for name, desc in header.items():
+        if name == "__metadata__":
+            continue
+        dtype = desc["dtype"]
+        shape = desc["shape"]
+        start, end = desc["data_offsets"]
+        count = 1
+        for d in shape:
+            count *= d
+        fmt_char = "f" if dtype == "F32" else "d"
+        vals = list(struct.unpack(f"<{count}{fmt_char}", payload[start:end]))
+        tensors[name] = (shape, vals)
+    return tensors
+
+
+def run_tier1_remaining_cases(
+    mw_bin: Path,
+    seqkit_bin: str | None,
+    bedtools_bin: str | None,
+    bcftools_bin: str | None,
+    bgzip_bin: str | None,
+    tabix_bin: str | None,
+) -> list[CaseResult]:
+    """ADR-0034 Tier 1: live cross-validation for 6 remaining tools using existing apt incumbents."""
+    cases: list[CaseResult] = []
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-tier1-") as td:
+        tdp = Path(td)
+
+        # 1. chrom-rename vs bcftools annotate --rename-chrs
+        if bcftools_bin:
+            vcf_in = tdp / "rename_in.vcf"
+            vcf_in.write_text(
+                "##fileformat=VCFv4.2\n"
+                "##contig=<ID=chr1,length=248956422>\n"
+                "##contig=<ID=chr2,length=242193529>\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "chr1\t100\trs1\tA\tG\t50\tPASS\t.\n"
+                "chr2\t200\trs2\tC\tT\t60\tPASS\t.\n",
+                encoding="utf-8",
+            )
+            aliases = tdp / "aliases.tsv"
+            aliases.write_text("chr1\t1\nchr2\t2\n", encoding="utf-8")
+            mw = run_mw(
+                mw_bin,
+                "moonwater.chrom-rename",
+                {"format": "vcf", "unmappedPolicy": "reject"},
+                input_ports={"input": vcf_in, "aliases": aliases},
+            )
+            bc = run_cmd([bcftools_bin, "annotate", "--rename-chrs", str(aliases), str(vcf_in)])
+            mw_rows = parse_vcf_site_keys(mw.stdout) if mw.returncode == 0 else []
+            bc_rows = parse_vcf_site_keys(bc.stdout) if bc.returncode == 0 else []
+            mw_contigs = [
+                ln for ln in mw.stdout.decode("utf-8", errors="replace").splitlines()
+                if ln.startswith("##contig=")
+            ]
+            bc_contigs = [
+                ln for ln in bc.stdout.decode("utf-8", errors="replace").splitlines()
+                if ln.startswith("##contig=")
+            ]
+            passed = (
+                mw.returncode == 0
+                and bc.returncode == 0
+                and mw_rows == bc_rows
+                and mw_contigs == bc_contigs
+                and len(mw_rows) == 2
+            )
+            cases.append(
+                CaseResult(
+                    case_id="chrom_rename_vcf_bcftools_exact",
+                    family="tier1-remaining",
+                    moonwater_tool="moonwater.chrom-rename",
+                    reference_tool="bcftools annotate --rename-chrs",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="VCF contig header and record-level CHROM renaming matches bcftools annotate --rename-chrs",
+                    moonwater_observed=f"exit={mw.returncode}, records={mw_rows}, contigs={len(mw_contigs)}",
+                    reference_observed=f"exit={bc.returncode}, records={bc_rows}, contigs={len(bc_contigs)}",
+                    rationale="Bijective UCSC-to-Ensembl contig remapping preserves all variant coordinates, alleles, and ##contig header declarations identically.",
+                    error=None if passed else f"mw={mw_rows} bc={bc_rows}",
+                )
+            )
+
+        # 2. fastq-pair-check vs seqkit pair (Casava 1.8 synchronized pairs)
+        if seqkit_bin:
+            r1 = tdp / "casava_r1.fq"
+            r2 = tdp / "casava_r2.fq"
+            r1.write_text(
+                "@INST:1:FC:1:1101:1000:2001 1:N:0:ATCG\nACGTA\n+\nIIIII\n"
+                "@INST:1:FC:1:1101:1000:2002 1:N:0:ATCG\nCCGGA\n+\nHHHHH\n"
+                "@INST:1:FC:1:1101:1000:2003 1:N:0:ATCG\nTTTTA\n+\nGGGGG\n",
+                encoding="utf-8",
+            )
+            r2.write_text(
+                "@INST:1:FC:1:1101:1000:2001 2:N:0:ATCG\nTACGT\n+\nIIIII\n"
+                "@INST:1:FC:1:1101:1000:2002 2:N:0:ATCG\nTCCGG\n+\nHHHHH\n"
+                "@INST:1:FC:1:1101:1000:2003 2:N:0:ATCG\nTAAAA\n+\nGGGGG\n",
+                encoding="utf-8",
+            )
+            mw = run_mw(
+                mw_bin,
+                "moonwater.fastq-pair-check",
+                {"idMatching": "illumina", "mismatchPolicy": "report"},
+                input_ports={"r1": r1, "r2": r2},
+            )
+            sk_out = tdp / "sk_pair_sync"
+            sk = run_cmd([seqkit_bin, "pair", "-1", str(r1), "-2", str(r2), "-O", str(sk_out)])
+            mw_json = json.loads(mw.stdout) if mw.returncode == 0 else {}
+            sk_r1_lines = (sk_out / "casava_r1.fq").read_text(encoding="utf-8").splitlines() if (sk_out / "casava_r1.fq").exists() else []
+            sk_r2_lines = (sk_out / "casava_r2.fq").read_text(encoding="utf-8").splitlines() if (sk_out / "casava_r2.fq").exists() else []
+            sk_pairs = len(sk_r1_lines) // 4
+            passed = (
+                mw.returncode == 0
+                and sk.returncode == 0
+                and mw_json.get("synchronized") is True
+                and mw_json.get("matchedPairs") == sk_pairs == 3
+                and len(sk_r1_lines) == len(sk_r2_lines) == 12
+            )
+            cases.append(
+                CaseResult(
+                    case_id="fastq_pair_check_sync_seqkit_exact",
+                    family="tier1-remaining",
+                    moonwater_tool="moonwater.fastq-pair-check",
+                    reference_tool="seqkit pair",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Synchronized paired-end Casava 1.8 FASTQ reports 3/3 matched pairs matching seqkit pair",
+                    moonwater_observed=f"exit={mw.returncode}, synchronized={mw_json.get('synchronized')}, matchedPairs={mw_json.get('matchedPairs')}",
+                    reference_observed=f"exit={sk.returncode}, paired_records={sk_pairs}",
+                    rationale="Illumina Casava 1.8 mate-ID normalization confirms synchronized paired FASTQ streams identically to seqkit pair.",
+                    error=None if passed else f"mw={mw_json} sk_pairs={sk_pairs}",
+                )
+            )
+
+        # 3. seq-detect vs seqkit stats -T
+        if seqkit_bin:
+            sd_dir = REPO_ROOT / "crates" / "seq-detect" / "fixtures"
+            checks = [
+                ("sample.fa", "fasta", None, "FASTA"),
+                ("sample.fq", "fastq", None, "FASTQ"),
+                ("sample.fa.gz", "compressed", "gzip", "FASTA"),
+            ]
+            obs_mw: list[str] = []
+            obs_sk: list[str] = []
+            all_ok = True
+            for fname, exp_fmt, exp_comp, exp_sk_fmt in checks:
+                fpath = sd_dir / fname
+                mw = run_mw(mw_bin, "moonwater.seq-detect", {}, input_path=fpath)
+                sk = run_cmd([seqkit_bin, "stats", "-T", str(fpath)])
+                d = json.loads(mw.stdout) if mw.returncode == 0 else {}
+                sk_stats = parse_seqkit_stats_tsv(sk.stdout) if sk.returncode == 0 else {}
+                obs_mw.append(f"{fname}:{d.get('format')}/{d.get('compression')}")
+                obs_sk.append(f"{fname}:{sk_stats.get('format')}")
+                if not (
+                    mw.returncode == 0
+                    and sk.returncode == 0
+                    and d.get("format") == exp_fmt
+                    and d.get("compression") == exp_comp
+                    and sk_stats.get("format") == exp_sk_fmt
+                ):
+                    all_ok = False
+            cases.append(
+                CaseResult(
+                    case_id="seq_detect_formats_seqkit_exact",
+                    family="tier1-remaining",
+                    moonwater_tool="moonwater.seq-detect",
+                    reference_tool="seqkit stats -T",
+                    classification="EXACT_AGREEMENT",
+                    passed=all_ok,
+                    summary="FASTA, FASTQ, and gzip-compressed FASTA sniffing matches seqkit stats format detection",
+                    moonwater_observed=", ".join(obs_mw),
+                    reference_observed=", ".join(obs_sk),
+                    rationale="First-byte magic classification identifies plain FASTA/FASTQ and gzip streams deterministically without scanning full payloads.",
+                    error=None if all_ok else f"mw={obs_mw} sk={obs_sk}",
+                )
+            )
+
+        # 4. bed-sample vs bedtools sample (subset + cardinality + full-set parity)
+        if bedtools_bin:
+            probes = REPO_ROOT / "crates" / "bed-sample" / "fixtures" / "probes.bed"
+            source_lines = [
+                ln for ln in probes.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.startswith(("#", "browser ", "track "))
+            ]
+            source_set = set(source_lines)
+            n_total = len(source_lines)
+            mw_sub = run_mw(
+                mw_bin,
+                "moonwater.bed-sample",
+                {"sampleSize": 4, "seed": 42, "order": "input", "whenFewer": "keep_all"},
+                input_path=probes,
+            )
+            bt_sub = run_cmd([bedtools_bin, "sample", "-n", "4", "-seed", "42", "-i", str(probes)])
+            mw_all = run_mw(
+                mw_bin,
+                "moonwater.bed-sample",
+                {"sampleSize": n_total, "seed": 42, "order": "input", "whenFewer": "keep_all"},
+                input_path=probes,
+            )
+            bt_all = run_cmd([bedtools_bin, "sample", "-n", str(n_total), "-seed", "42", "-i", str(probes)])
+            mw_sub_lines = [ln for ln in mw_sub.stdout.decode("utf-8").splitlines() if ln.strip()]
+            bt_sub_lines = [ln for ln in bt_sub.stdout.decode("utf-8").splitlines() if ln.strip()]
+            mw_all_lines = [ln for ln in mw_all.stdout.decode("utf-8").splitlines() if ln.strip()]
+            bt_all_lines = [ln for ln in bt_all.stdout.decode("utf-8").splitlines() if ln.strip()]
+            passed = (
+                mw_sub.returncode == 0
+                and bt_sub.returncode == 0
+                and mw_all.returncode == 0
+                and bt_all.returncode == 0
+                and len(mw_sub_lines) == len(bt_sub_lines) == 4
+                and len(set(mw_sub_lines)) == 4
+                and set(mw_sub_lines).issubset(source_set)
+                and set(bt_sub_lines).issubset(source_set)
+                and sorted(mw_all_lines) == sorted(bt_all_lines) == sorted(source_lines)
+            )
+            cases.append(
+                CaseResult(
+                    case_id="bed_sample_cardinality_subset_bedtools_exact",
+                    family="tier1-remaining",
+                    moonwater_tool="moonwater.bed-sample",
+                    reference_tool="bedtools sample",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Reservoir subsampling matches bedtools sample on exact cardinality, zero-duplicate source subset, and full-set retention",
+                    moonwater_observed=f"k=4 -> {len(mw_sub_lines)} unique source rows; k={n_total} -> {len(mw_all_lines)}/{n_total} exact match",
+                    reference_observed=f"k=4 -> {len(bt_sub_lines)} unique source rows; k={n_total} -> {len(bt_all_lines)}/{n_total} exact match",
+                    rationale="Different deterministic PRNGs produce distinct k-subsets at k<N while obeying identical reservoir cardinality, uniqueness, and full-set invariants.",
+                    error=None if passed else f"mw_sub={len(mw_sub_lines)} bt_sub={len(bt_sub_lines)} mw_all={len(mw_all_lines)} bt_all={len(bt_all_lines)}",
+                )
+            )
+
+        # 5. allele-concordance vs bcftools gtcheck (matched vs swapped)
+        if bcftools_bin and bgzip_bin and tabix_bin:
+            ac_dir = REPO_ROOT / "crates" / "allele-concordance" / "fixtures"
+            tumor_p = ac_dir / "tumor-matched.json"
+            normal_p = ac_dir / "normal-matched.json"
+            swapped_p = ac_dir / "sample-swapped.json"
+
+            def _ac_json_to_vcf(path: Path, sample_name: str, out_gz: Path) -> None:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                contigs = sorted({s["chrom"] for s in data["sites"]})
+                lines = [
+                    "##fileformat=VCFv4.2",
+                    *[f"##contig=<ID={c},length=1000000>" for c in contigs],
+                    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+                    f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}",
+                ]
+                for s in data["sites"]:
+                    af = float(s["altFraction"])
+                    gt = "0/0" if af <= 0.10 else ("1/1" if af >= 0.90 else "0/1")
+                    lines.append(f"{s['chrom']}\t{s['pos']}\t.\t{s['ref']}\t{s['alt']}\t99\tPASS\t.\tGT\t{gt}")
+                bgz = run_cmd([bgzip_bin, "-c"], stdin_bytes=("\n".join(lines) + "\n").encode("utf-8"))
+                out_gz.write_bytes(bgz.stdout)
+                run_cmd([tabix_bin, "-p", "vcf", str(out_gz)])
+
+            t_gz = tdp / "tumor.vcf.gz"
+            n_gz = tdp / "normal.vcf.gz"
+            s_gz = tdp / "swapped.vcf.gz"
+            _ac_json_to_vcf(tumor_p, "TUMOR", t_gz)
+            _ac_json_to_vcf(normal_p, "NORMAL", n_gz)
+            _ac_json_to_vcf(swapped_p, "SWAPPED", s_gz)
+
+            mw_m = run_mw(
+                mw_bin,
+                "moonwater.allele-concordance",
+                {},
+                input_ports={"sampleA": tumor_p, "sampleB": normal_p},
+            )
+            mw_s = run_mw(
+                mw_bin,
+                "moonwater.allele-concordance",
+                {},
+                input_ports={"sampleA": tumor_p, "sampleB": swapped_p},
+            )
+            bc_m = run_cmd([bcftools_bin, "gtcheck", "-u", "GT,GT", "-E", "0", "-g", str(n_gz), str(t_gz)])
+            bc_s = run_cmd([bcftools_bin, "gtcheck", "-u", "GT,GT", "-E", "0", "-g", str(s_gz), str(t_gz)])
+
+            def _parse_gtcheck(stdout: bytes) -> tuple[int, int, int]:
+                for ln in stdout.decode("utf-8").splitlines():
+                    if ln.startswith("DCv2\t"):
+                        parts = ln.split("\t")
+                        return int(parts[3]), int(parts[5]), int(parts[6])
+                raise AssertionError(f"Missing DCv2 row in bcftools gtcheck: {stdout!r}")
+
+            mw_mj = json.loads(mw_m.stdout) if mw_m.returncode == 0 else {}
+            mw_sj = json.loads(mw_s.stdout) if mw_s.returncode == 0 else {}
+            bc_m_dc, bc_m_n, bc_m_match = _parse_gtcheck(bc_m.stdout) if bc_m.returncode == 0 else (-1, 0, 0)
+            bc_s_dc, bc_s_n, bc_s_match = _parse_gtcheck(bc_s.stdout) if bc_s.returncode == 0 else (-1, 0, 0)
+            passed = (
+                mw_m.returncode == 0
+                and mw_s.returncode == 0
+                and bc_m.returncode == 0
+                and bc_s.returncode == 0
+                and mw_mj.get("verdict") == "matched"
+                and mw_sj.get("verdict") == "swapped_or_unrelated"
+                and mw_mj.get("exactMatchSites") == bc_m_match == 11
+                and mw_mj.get("informativeSites") == bc_m_n == 12
+                and bc_m_dc == 1
+                and mw_sj.get("exactMatchSites") == bc_s_match == 8
+                and mw_sj.get("informativeSites") == bc_s_n == 12
+                and bc_s_dc == 4
+                and mw_mj.get("oppositeHomSites") == 0
+                and mw_sj.get("oppositeHomSites") == 3
+            )
+            cases.append(
+                CaseResult(
+                    case_id="allele_concordance_bcftools_gtcheck_exact",
+                    family="tier1-remaining",
+                    moonwater_tool="moonwater.allele-concordance",
+                    reference_tool="bcftools gtcheck",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Exact diploid genotype matches (11/12 matched with 1 LOH site; 8/12 swapped) agree identically with bcftools gtcheck",
+                    moonwater_observed=f"matched={mw_mj.get('verdict')} ({mw_mj.get('exactMatchSites')}/12 exact, oppHom=0), swapped={mw_sj.get('verdict')} ({mw_sj.get('exactMatchSites')}/12 exact, oppHom=3)",
+                    reference_observed=f"matched={bc_m_match}/{bc_m_n} (DC={bc_m_dc:.2f}), swapped={bc_s_match}/{bc_s_n} (DC={bc_s_dc:.2f})",
+                    rationale="Exact diploid genotype match counts match bcftools gtcheck site-for-site while LOH-aware scoring separates matched tumor/normal (11/12 exact, 12/12 LOH-compatible) from swapped samples (8/12 exact, 3 opposite homozygotes).",
+                    error=None if passed else f"mw_m={mw_mj} mw_s={mw_sj} bc_m={(bc_m_dc, bc_m_match)} bc_s={(bc_s_dc, bc_s_match)}",
+                )
+            )
+
+        # 6. vcf-concordance vs bcftools isec -c none (biallelic multi-contig exact TP/FP/FN)
+        if bcftools_bin and bgzip_bin and tabix_bin:
+            truth_vcf = tdp / "conc_truth.vcf"
+            query_vcf = tdp / "conc_query.vcf"
+            hdr = (
+                "##fileformat=VCFv4.2\n"
+                "##contig=<ID=chr1,length=248956422>\n"
+                "##contig=<ID=chr2,length=242193529>\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            )
+            truth_vcf.write_text(
+                hdr
+                + "chr1\t100\trs1\tA\tG\t99\tPASS\t.\n"
+                + "chr1\t200\trs2\tC\tT\t90\tPASS\t.\n"
+                + "chr1\t300\trs3\tAT\tA\t80\tPASS\t.\n"
+                + "chr2\t50\trs4\tG\tA\t95\tPASS\t.\n"
+                + "chr2\t150\trs5\tA\tT\t85\tPASS\t.\n",
+                encoding="utf-8",
+            )
+            query_vcf.write_text(
+                hdr
+                + "chr1\t100\trs1\tA\tG\t98\tPASS\t.\n"
+                + "chr1\t200\trs2\tC\tT\t88\tPASS\t.\n"
+                + "chr1\t300\trs3\tAT\tA\t75\tPASS\t.\n"
+                + "chr1\t450\trs_fp1\tC\tA\t60\tPASS\t.\n"
+                + "chr2\t150\trs5\tA\tT\t82\tPASS\t.\n"
+                + "chr2\t250\trs_fp2\tT\tC\t40\tPASS\t.\n",
+                encoding="utf-8",
+            )
+            mw = run_mw(
+                mw_bin,
+                "moonwater.vcf-concordance",
+                {"matchMode": "exact_allele", "compareGenotypes": False},
+                input_ports={"query": query_vcf, "truth": truth_vcf},
+            )
+            t_gz = tdp / "conc_truth.vcf.gz"
+            q_gz = tdp / "conc_query.vcf.gz"
+            for src, dst in ((truth_vcf, t_gz), (query_vcf, q_gz)):
+                dst.write_bytes(run_cmd([bgzip_bin, "-c", str(src)]).stdout)
+                run_cmd([tabix_bin, "-p", "vcf", str(dst)])
+            isec_dir = tdp / "isec_out"
+            bc = run_cmd([bcftools_bin, "isec", "-c", "none", "-p", str(isec_dir), str(t_gz), str(q_gz)])
+
+            def _count_vcf(p: Path) -> int:
+                return sum(1 for ln in p.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#"))
+
+            mw_j = json.loads(mw.stdout) if mw.returncode == 0 else {}
+            bc_fn = _count_vcf(isec_dir / "0000.vcf") if bc.returncode == 0 else -1
+            bc_fp = _count_vcf(isec_dir / "0001.vcf") if bc.returncode == 0 else -1
+            bc_tp = _count_vcf(isec_dir / "0002.vcf") if bc.returncode == 0 else -1
+            passed = (
+                mw.returncode == 0
+                and bc.returncode == 0
+                and mw_j.get("truePositives") == bc_tp == 4
+                and mw_j.get("falsePositives") == bc_fp == 2
+                and mw_j.get("falseNegatives") == bc_fn == 1
+            )
+            cases.append(
+                CaseResult(
+                    case_id="vcf_concordance_bcftools_isec_exact",
+                    family="tier1-remaining",
+                    moonwater_tool="moonwater.vcf-concordance",
+                    reference_tool="bcftools isec -c none",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Exact-allele (TP, FP, FN) counts match bcftools isec -c none across multi-contig biallelic SNPs and indels",
+                    moonwater_observed=f"TP={mw_j.get('truePositives')}, FP={mw_j.get('falsePositives')}, FN={mw_j.get('falseNegatives')}",
+                    reference_observed=f"TP={bc_tp}, FP={bc_fp}, FN={bc_fn}",
+                    rationale="Exact-allele matching over (CHROM, POS, REF, ALT) agrees identically with bcftools isec -c none.",
+                    error=None if passed else f"mw={mw_j} bc={(bc_tp, bc_fp, bc_fn)}",
+                )
+            )
+
+    return cases
+
+
+def run_tier2_apt_cases(
+    mw_bin: Path,
+    jellyfish_bin: str | None,
+    cutadapt_bin: str | None,
+    fastp_bin: str | None,
+    gffread_bin: str | None,
+) -> list[CaseResult]:
+    """ADR-0034 Tier 2: live cross-validation against Ubuntu 24.04 apt incumbents (jellyfish, cutadapt, fastp, gffread)."""
+    cases: list[CaseResult] = []
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-tier2-") as td:
+        tdp = Path(td)
+
+        # 1. seq-kmer vs jellyfish count -C && jellyfish dump -c
+        if jellyfish_bin:
+            fa_in = tdp / "kmer_test.fa"
+            fa_in.write_text(
+                ">s1\nACGTACGTACGTTTGGGCCCAAACGTA\n"
+                ">s2\nTGCATTTTGGGCCCAAACGTACGTNNNACGTA\n",
+                encoding="utf-8",
+            )
+            mw = run_mw(
+                mw_bin,
+                "moonwater.seq-kmer",
+                {
+                    "k": 5,
+                    "canonical": True,
+                    "alphabet": "dna",
+                    "format": "fasta",
+                    "minCount": 1,
+                    "ambiguousBasePolicy": "skip",
+                },
+                input_path=fa_in,
+            )
+            jf_db = tdp / "mers.jf"
+            jf1 = run_cmd([jellyfish_bin, "count", "-m", "5", "-s", "10000", "-C", "-o", str(jf_db), str(fa_in)])
+            jf2 = run_cmd([jellyfish_bin, "dump", "-c", str(jf_db)]) if jf1.returncode == 0 else jf1
+            mw_d = json.loads(mw.stdout) if mw.returncode == 0 else {}
+            mw_map = {e["kmer"]: e["count"] for e in mw_d.get("kmers", [])}
+            jf_map = (
+                {k: int(v) for ln in jf2.stdout.decode("utf-8").splitlines() if ln.strip() for k, v in [ln.split()]}
+                if jf2.returncode == 0
+                else {}
+            )
+            passed = (
+                mw.returncode == 0
+                and jf1.returncode == 0
+                and jf2.returncode == 0
+                and mw_map == jf_map
+                and len(mw_map) > 10
+            )
+            cases.append(
+                CaseResult(
+                    case_id="seq_kmer_canonical_jellyfish_exact",
+                    family="tier2-apt",
+                    moonwater_tool="moonwater.seq-kmer",
+                    reference_tool="jellyfish count -C && jellyfish dump -c",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Canonical 5-mer counts (skipping ambiguous N windows) match jellyfish count -C identically",
+                    moonwater_observed=f"exit={mw.returncode}, distinct_5mers={len(mw_map)}, total={sum(mw_map.values())}",
+                    reference_observed=f"exit={jf2.returncode}, distinct_5mers={len(jf_map)}, total={sum(jf_map.values())}",
+                    rationale="Lexicographic canonical min(kmer, revcomp(kmer)) table with ambiguous-base skipping agrees 100% with jellyfish.",
+                    error=None if passed else f"diff_keys={set(mw_map) ^ set(jf_map)}",
+                )
+            )
+
+        # 2a. seq-trim vs cutadapt (3' adapter + Mott quality trimming)
+        if cutadapt_bin:
+            fq_ca = tdp / "trim_ca.fq"
+            fq_ca.write_text(
+                "@r1\nACGTACGTAGATCGGAAGTTTT\n+\nIIIIIIIIIIIIIIIIIIIIII\n"
+                "@r2\nACGTACGTCC\n+\nIIIIIIII!!\n"
+                "@r3\nTTTTCCCCAGAT\n+\nIIIIIIIIIIII\n",
+                encoding="utf-8",
+            )
+            mw = run_mw(
+                mw_bin,
+                "moonwater.seq-trim",
+                {
+                    "qualityTrimMode": "mott",
+                    "qualityThreshold": 20,
+                    "adapter3Prime": "AGATCGGAAG",
+                    "adapterMinOverlap": 5,
+                    "adapterMaxEdits": 0,
+                    "minLength": 1,
+                    "phredOffset": 33,
+                    "trimLeft": 0,
+                    "trimRight": 0,
+                    "trim5PrimeQuality": False,
+                },
+                input_path=fq_ca,
+            )
+            ca = run_cmd([cutadapt_bin, "-a", "AGATCGGAAG", "-O", "5", "-e", "0", "-q", "20", "-m", "1", str(fq_ca)])
+            passed = mw.returncode == 0 and ca.returncode == 0 and mw.stdout == ca.stdout
+            cases.append(
+                CaseResult(
+                    case_id="seq_trim_adapter_mott_cutadapt_exact",
+                    family="tier2-apt",
+                    moonwater_tool="moonwater.seq-trim",
+                    reference_tool="cutadapt -a -O 5 -e 0 -q 20 -m 1",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="3'-adapter removal and Phred+33 Mott quality trimming match cutadapt byte-for-byte",
+                    moonwater_observed=f"exit={mw.returncode}, bytes={len(mw.stdout)}, sha256={hashlib.sha256(mw.stdout).hexdigest()[:12]}",
+                    reference_observed=f"exit={ca.returncode}, bytes={len(ca.stdout)}, sha256={hashlib.sha256(ca.stdout).hexdigest()[:12]}",
+                    rationale="Exact-match 3'-adapter clipping and Mott Q20 suffix trimming agree byte-for-byte with cutadapt.",
+                    error=None if passed else f"mw={mw.stdout!r} ca={ca.stdout!r}",
+                )
+            )
+
+        # 2b. seq-trim vs fastp (poly-G tail trimming)
+        if fastp_bin:
+            fq_fp = tdp / "trim_fp.fq"
+            fq_fp.write_text(
+                "@r1\nACGTACGTAAAAGGGGGGGGGGGG\n+\nIIIIIIIIIIIIIIIIIIIIIIII\n"
+                "@r2\nTTTTCCCCAAAAGGGG\n+\nIIIIIIIIIIIIIIII\n",
+                encoding="utf-8",
+            )
+            mw = run_mw(
+                mw_bin,
+                "moonwater.seq-trim",
+                {
+                    "qualityTrimMode": "none",
+                    "qualityThreshold": 20,
+                    "polyGMinLen": 10,
+                    "polyGMaxMismatches": 0,
+                    "minLength": 1,
+                    "phredOffset": 33,
+                    "trimLeft": 0,
+                    "trimRight": 0,
+                    "trim5PrimeQuality": False,
+                },
+                input_path=fq_fp,
+            )
+            fp_out = tdp / "fp_out.fq"
+            fp = run_cmd(
+                [
+                    fastp_bin,
+                    "-i",
+                    str(fq_fp),
+                    "-o",
+                    str(fp_out),
+                    "--trim_poly_g",
+                    "--poly_g_min_len",
+                    "10",
+                    "--disable_quality_filtering",
+                    "--disable_adapter_trimming",
+                    "--length_required",
+                    "1",
+                    "-j",
+                    str(tdp / "fp.json"),
+                    "-h",
+                    str(tdp / "fp.html"),
+                ]
+            )
+            fp_bytes = fp_out.read_bytes() if fp_out.exists() else b""
+            passed = mw.returncode == 0 and fp.returncode == 0 and mw.stdout == fp_bytes
+            cases.append(
+                CaseResult(
+                    case_id="seq_trim_polyg_fastp_exact",
+                    family="tier2-apt",
+                    moonwater_tool="moonwater.seq-trim",
+                    reference_tool="fastp --trim_poly_g --poly_g_min_len 10",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Illumina two-color poly-G 3'-tail trimming matches fastp byte-for-byte",
+                    moonwater_observed=f"exit={mw.returncode}, bytes={len(mw.stdout)}, sha256={hashlib.sha256(mw.stdout).hexdigest()[:12]}",
+                    reference_observed=f"exit={fp.returncode}, bytes={len(fp_bytes)}, sha256={hashlib.sha256(fp_bytes).hexdigest()[:12]}",
+                    rationale="Deterministic poly-G tail removal preserves non-poly-G reads and trims >=10bp G-homopolymers identically to fastp.",
+                    error=None if passed else f"mw={mw.stdout!r} fp={fp_bytes!r}",
+                )
+            )
+
+        # 3. gff-stats vs gffread -E (GTF transcript/exon/CDS counts & seqids)
+        if gffread_bin:
+            gtf_in = REPO_ROOT / "crates" / "gff-stats" / "fixtures" / "sample.gtf"
+            mw = run_mw(mw_bin, "moonwater.gff-stats", {"format": "gtf"}, input_path=gtf_in)
+            gr = run_cmd([gffread_bin, "-E", str(gtf_in), "-o", "-"])
+            mw_j = json.loads(mw.stdout) if mw.returncode == 0 else {}
+            gr_feats: dict[str, int] = {}
+            gr_seqids: set[str] = set()
+            if gr.returncode == 0:
+                for ln in gr.stdout.decode("utf-8").splitlines():
+                    if not ln or ln.startswith("#"):
+                        continue
+                    cols = ln.split("\t")
+                    gr_seqids.add(cols[0])
+                    gr_feats[cols[2]] = gr_feats.get(cols[2], 0) + 1
+            mw_feats = {e["featureType"]: e["count"] for e in mw_j.get("featureTypeCounts", [])}
+            mw_seqids = {e["seqid"] for e in mw_j.get("seqids", [])}
+            # sample.gtf has 3 exons + 1 CDS across 2 transcripts on chr1/chr2; gffread emits those plus parent transcript rows.
+            passed = (
+                mw.returncode == 0
+                and gr.returncode == 0
+                and mw_feats.get("exon") == gr_feats.get("exon") == 3
+                and mw_feats.get("CDS") == gr_feats.get("CDS") == 1
+                and mw_seqids == gr_seqids == {"chr1", "chr2"}
+            )
+            cases.append(
+                CaseResult(
+                    case_id="gff_stats_gtf_gffread_exact",
+                    family="tier2-apt",
+                    moonwater_tool="moonwater.gff-stats",
+                    reference_tool="gffread -E",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="GTF exon/CDS feature counts and contig inventory match gffread -E exactly",
+                    moonwater_observed=f"exit={mw.returncode}, exon={mw_feats.get('exon')}, CDS={mw_feats.get('CDS')}, seqids={sorted(mw_seqids)}",
+                    reference_observed=f"exit={gr.returncode}, exon={gr_feats.get('exon')}, CDS={gr_feats.get('CDS')}, seqids={sorted(gr_seqids)}",
+                    rationale="GTF exon/CDS parsing and contig extraction agree identically with gffread -E.",
+                    error=None if passed else f"mw={mw_feats} gr={gr_feats}",
+                )
+            )
+
+    return cases
+
+
+def run_tier3_extended_cases(
+    mw_bin: Path,
+    crossmap_bin: str | None,
+    modkit_bin: str | None,
+    samtools_bin: str | None,
+    has_torch: bool,
+) -> list[CaseResult]:
+    """ADR-0034 Tier 2/3 extended incumbents: CPU torch, CrossMap, and SHA-256-pinned modkit."""
+    cases: list[CaseResult] = []
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-tier3-") as td:
+        tdp = Path(td)
+
+        # 1. mlp-infer vs live PyTorch torch.nn.Module (CPU float64/float32)
+        if has_torch:
+            import torch  # type: ignore[import-not-found]
+            import torch.nn.functional as F  # type: ignore[import-not-found]
+
+            mlp_dir = REPO_ROOT / "crates" / "mlp-infer" / "fixtures"
+            model_path = mlp_dir / "demo-mlp.safetensors"
+            samples_path = mlp_dir / "samples.tsv"
+            mw = run_mw(
+                mw_bin,
+                "moonwater.mlp-infer",
+                {
+                    "format": "tsv",
+                    "classLabels": ["class_alpha", "class_beta", "class_gamma"],
+                    "layers": [
+                        {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"},
+                        {"type": "layer_norm", "weight": "ln1.weight", "bias": "ln1.bias", "eps": "1e-5"},
+                        {"type": "activation", "fn": "gelu"},
+                        {"type": "linear", "weight": "fc2.weight", "bias": "fc2.bias"},
+                    ],
+                    "outputActivation": "softmax",
+                },
+                input_ports={"model": model_path, "features": samples_path},
+            )
+            mw_j = json.loads(mw.stdout) if mw.returncode == 0 else {}
+            tensors = _parse_safetensors_raw(model_path.read_bytes())
+
+            def _t(name: str) -> Any:
+                shape, vals = tensors[name]
+                return torch.tensor(vals, dtype=torch.float64).reshape(shape)
+
+            fc1_w, fc1_b = _t("fc1.weight"), _t("fc1.bias")
+            ln1_w, ln1_b = _t("ln1.weight"), _t("ln1.bias")
+            fc2_w, fc2_b = _t("fc2.weight"), _t("fc2.bias")
+
+            lines = [ln for ln in samples_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            max_prob_diff = 0.0
+            argmax_flips = 0
+            torch_preds: list[int] = []
+            mw_preds = [p["predictedIndex"] for p in mw_j.get("predictions", [])]
+            with torch.no_grad():
+                for idx, ln in enumerate(lines[1:]):
+                    cols = ln.split("\t")
+                    x = torch.tensor([float(v) for v in cols[1:]], dtype=torch.float64)
+                    h = F.linear(x, fc1_w, fc1_b)
+                    h = F.layer_norm(h, (h.shape[-1],), weight=ln1_w, bias=ln1_b, eps=1e-5)
+                    h = F.gelu(h, approximate="none")
+                    logits = F.linear(h, fc2_w, fc2_b)
+                    probs = torch.softmax(logits, dim=-1).tolist()
+                    t_idx = int(torch.argmax(logits).item())
+                    torch_preds.append(t_idx)
+                    if idx < len(mw_j.get("predictions", [])):
+                        mw_p = [float(v) for v in mw_j["predictions"][idx]["probabilities"]]
+                        if mw_preds[idx] != t_idx:
+                            argmax_flips += 1
+                        for a, b in zip(mw_p, probs):
+                            max_prob_diff = max(max_prob_diff, abs(a - b))
+
+            passed = (
+                mw.returncode == 0
+                and len(torch_preds) == len(mw_preds) == 3
+                and argmax_flips == 0
+                and max_prob_diff <= 1e-6
+            )
+            cases.append(
+                CaseResult(
+                    case_id="mlp_infer_pytorch_nn_exact",
+                    family="tier3-extended",
+                    moonwater_tool="moonwater.mlp-infer",
+                    reference_tool="torch nn.Module (PyTorch CPU)",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed,
+                    summary="Linear + LayerNorm + GELU + Linear + Softmax probabilities and argmax match live PyTorch CPU within 1e-6 (6-decimal rounding)",
+                    moonwater_observed=f"exit={mw.returncode}, preds={mw_preds}, max_prob_diff={max_prob_diff:.2e}",
+                    reference_observed=f"torch={torch.__version__}, preds={torch_preds}, argmax_flips={argmax_flips}",
+                    rationale="Zero-dependency IEEE-754 f64 inference matches PyTorch CPU nn.functional with 0 argmax flips and <=1e-6 formatted probability diff.",
+                    error=None if passed else f"flips={argmax_flips} max_diff={max_prob_diff}",
+                )
+            )
+
+        # 2. bed-liftover vs CrossMap bed (exact single-hit + deliberate multi-hit/gap divergence)
+        if crossmap_bin:
+            lo_dir = REPO_ROOT / "crates" / "bed-liftover" / "fixtures"
+            chain = lo_dir / "hg19-to-hg38.chain"
+            panel = lo_dir / "panel-hg19.bed"
+
+            # 2a. Clean single-hit forward + reverse-strand intervals -> EXACT_AGREEMENT
+            single_bed = tdp / "single_hit.bed"
+            single_lines = [
+                ln for ln in panel.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not any(tok in ln for tok in ("EGFR_gap", "MULTI_hit", "UNMAPPED"))
+            ]
+            single_bed.write_text("\n".join(single_lines) + "\n", encoding="utf-8")
+            mw_s = run_mw(
+                mw_bin,
+                "moonwater.bed-liftover",
+                {"minMatch": "0.95", "unmappedPolicy": "drop"},
+                input_ports={"intervals": single_bed, "chains": chain},
+            )
+            cm_s_out = tdp / "cm_single.bed"
+            cm_s = run_cmd([crossmap_bin, "bed", str(chain), str(single_bed), str(cm_s_out)])
+            cm_s_bytes = cm_s_out.read_bytes() if cm_s_out.exists() else b""
+            passed_s = mw_s.returncode == 0 and cm_s.returncode == 0 and mw_s.stdout == cm_s_bytes and len(single_lines) == 3
+            cases.append(
+                CaseResult(
+                    case_id="bed_liftover_single_hit_crossmap_exact",
+                    family="tier3-extended",
+                    moonwater_tool="moonwater.bed-liftover",
+                    reference_tool="CrossMap bed",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_s,
+                    summary="Forward-strand and reverse-strand single-hit UCSC chain liftover matches CrossMap bed byte-for-byte",
+                    moonwater_observed=f"exit={mw_s.returncode}, rows={len(mw_s.stdout.splitlines())}, sha256={hashlib.sha256(mw_s.stdout).hexdigest()[:12]}",
+                    reference_observed=f"exit={cm_s.returncode}, rows={len(cm_s_bytes.splitlines())}, sha256={hashlib.sha256(cm_s_bytes).hexdigest()[:12]}",
+                    rationale="Half-open coordinate projection and reverse-strand flipping match CrossMap bed identically on single-chain targets.",
+                    error=None if passed_s else f"mw={mw_s.stdout!r} cm={cm_s_bytes!r}",
+                )
+            )
+
+            # 2b. Full panel with MULTI_hit & gapped interval -> DELIBERATE_DIVERGENCE
+            mw_p = run_mw(
+                mw_bin,
+                "moonwater.bed-liftover",
+                {"minMatch": "0.95", "multipleMatchPolicy": "highest_chain_score", "unmappedPolicy": "drop"},
+                input_ports={"intervals": panel, "chains": chain},
+            )
+            cm_p_out = tdp / "cm_panel.bed"
+            cm_p = run_cmd([crossmap_bin, "bed", str(chain), str(panel), str(cm_p_out)])
+            mw_p_rows = mw_p.stdout.decode("utf-8").splitlines() if mw_p.returncode == 0 else []
+            cm_p_rows = cm_p_out.read_text(encoding="utf-8").splitlines() if cm_p_out.exists() else []
+            passed_p = (
+                mw_p.returncode == 0
+                and cm_p.returncode == 0
+                and len(mw_p_rows) == 4
+                and len(cm_p_rows) == 7
+                and "chr19\t510\t560\tMULTI_hit\t300\t+" in mw_p_rows
+                and "chr1\t1510\t1560\tMULTI_hit\t300\t+" not in mw_p_rows
+                and "chr1\t1510\t1560\tMULTI_hit\t300\t+" in cm_p_rows
+            )
+            cases.append(
+                CaseResult(
+                    case_id="bed_liftover_multihit_policy_crossmap_divergence",
+                    family="tier3-extended",
+                    moonwater_tool="moonwater.bed-liftover",
+                    reference_tool="CrossMap bed",
+                    classification="DELIBERATE_DIVERGENCE",
+                    passed=passed_p,
+                    summary="Deterministic highest_chain_score & minMatch=0.95 filtering emits 4 canonical hits vs CrossMap's 7 split/multi-hit rows",
+                    moonwater_observed=f"exit={mw_p.returncode}, rows={len(mw_p_rows)} (highest-score MULTI_hit only, sub-minMatch gap dropped)",
+                    reference_observed=f"exit={cm_p.returncode}, rows={len(cm_p_rows)} (emits both MULTI_hit chains and splits gapped interval)",
+                    rationale="Contract specs/tools/bed-liftover-v1.md enforces explicit multipleMatchPolicy=highest_chain_score and whole-interval minMatch rather than emitting duplicate or fragmented intervals.",
+                    error=None if passed_p else f"mw={mw_p_rows} cm={cm_p_rows}",
+                )
+            )
+
+        # 3 & 4. bam-mod-pileup AND mod-pileup-merge vs ONT modkit pileup
+        if modkit_bin and samtools_bin:
+            sam_a = (
+                "@HD\tVN:1.6\tSO:coordinate\n"
+                "@SQ\tSN:chr1\tLN:1000\n"
+                "@SQ\tSN:chr2\tLN:500\n"
+                "r1_fwd\t0\tchr1\t11\t60\t12M\t*\t0\t0\tCGATCGCGATCG\tIIIIIIIIIIII\tMM:Z:C+m.,0,0,0,0;\tML:B:C,240,20,230,10\n"
+                "r2_rev\t16\tchr1\t11\t60\t12M\t*\t0\t0\tCGATCGCGATCG\tIIIIIIIIIIII\tMM:Z:C+m.,0,0,0,0;\tML:B:C,250,15,200,25\n"
+                "r3_duplex\t0\tchr2\t6\t60\t6M\t*\t0\t0\tCGATCG\tIIIIII\tMM:Z:C+m.,0,0;G-m.,0,0;\tML:B:C,240,10,230,20\n"
+            )
+            sam_b = (
+                "@HD\tVN:1.6\tSO:coordinate\n"
+                "@SQ\tSN:chr1\tLN:1000\n"
+                "@SQ\tSN:chr2\tLN:500\n"
+                "r4_fwd\t0\tchr1\t11\t60\t12M\t*\t0\t0\tCGATCGCGATCG\tIIIIIIIIIIII\tMM:Z:C+m.,0,0,0,0;\tML:B:C,10,240,220,250\n"
+                "r5_rev\t16\tchr1\t11\t60\t12M\t*\t0\t0\tCGATCGCGATCG\tIIIIIIIIIIII\tMM:Z:C+m.,0,0,0,0;\tML:B:C,20,235,30,210\n"
+            )
+            bam_a = tdp / "mod_a.bam"
+            bam_b = tdp / "mod_b.bam"
+            bam_ab = tdp / "mod_ab.bam"
+            run_cmd([samtools_bin, "view", "-bS", "-o", str(bam_a)], stdin_bytes=sam_a.encode("utf-8"))
+            run_cmd([samtools_bin, "view", "-bS", "-o", str(bam_b)], stdin_bytes=sam_b.encode("utf-8"))
+            run_cmd([samtools_bin, "merge", "-o", str(bam_ab), str(bam_a), str(bam_b)])
+            for bp in (bam_a, bam_b, bam_ab):
+                run_cmd([samtools_bin, "index", str(bp)])
+
+            pileup_cfg = {
+                "base": "C",
+                "modCodes": ["m"],
+                "minModProbByte": 128,
+                "maxUnmodProbByte": 127,
+                "minMapq": 0,
+                "minValidCov": 1,
+                "primaryOnly": True,
+                "requireBgzfEof": False,
+            }
+            mw_a = run_mw(mw_bin, "moonwater.bam-mod-pileup", pileup_cfg, input_path=bam_a)
+            mw_b = run_mw(mw_bin, "moonwater.bam-mod-pileup", pileup_cfg, input_path=bam_b)
+            mk_a_bed = tdp / "mk_a.bed"
+            mk_ab_bed = tdp / "mk_ab.bed"
+            mk_a = run_cmd([modkit_bin, "pileup", str(bam_a), str(mk_a_bed), "--filter-threshold", "0.0", "--mod-thresholds", "m:0.5"])
+            mk_ab = run_cmd([modkit_bin, "pileup", str(bam_ab), str(mk_ab_bed), "--filter-threshold", "0.0", "--mod-thresholds", "m:0.5"])
+
+            def _parse_mw_mod(raw: bytes) -> list[tuple[str, int, int, str, int, int, int]]:
+                return sorted(
+                    (c[0], int(c[1]), int(c[2]), c[7], int(c[4]), int(c[5]), int(c[6]))
+                    for ln in raw.decode("utf-8").splitlines()
+                    if ln.strip()
+                    for c in [ln.split("\t")]
+                )
+
+            def _parse_mk_mod(path: Path) -> list[tuple[str, int, int, str, int, int, int]]:
+                return sorted(
+                    (c[0], int(c[1]), int(c[2]), c[5], int(c[9]), int(c[11]), int(c[12]))
+                    for ln in path.read_text(encoding="utf-8").splitlines()
+                    if ln.strip()
+                    for c in [ln.split("\t")]
+                    if c[3] == "m"
+                )
+
+            mw_a_rows = _parse_mw_mod(mw_a.stdout) if mw_a.returncode == 0 else []
+            mk_a_rows = _parse_mk_mod(mk_a_bed) if mk_a.returncode == 0 and mk_a_bed.exists() else []
+            passed_pileup = mw_a.returncode == 0 and mk_a.returncode == 0 and mw_a_rows == mk_a_rows and len(mw_a_rows) == 12
+            cases.append(
+                CaseResult(
+                    case_id="bam_mod_pileup_modkit_exact",
+                    family="tier3-extended",
+                    moonwater_tool="moonwater.bam-mod-pileup",
+                    reference_tool="modkit pileup --filter-threshold 0.0 --mod-thresholds m:0.5",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_pileup,
+                    summary="Forward, reverse, and duplex 5mC per-site (validCov, modCount, unmodCount, strand) match ONT modkit pileup across all 12 sites",
+                    moonwater_observed=f"exit={mw_a.returncode}, sites={len(mw_a_rows)}",
+                    reference_observed=f"exit={mk_a.returncode}, sites={len(mk_a_rows)}",
+                    rationale="SAMtags MM/ML decoding and probability thresholding agree site-for-site and strand-for-strand with ONT modkit pileup.",
+                    error=None if passed_pileup else f"mw={mw_a_rows} mk={mk_a_rows}",
+                )
+            )
+
+            # 4. mod-pileup-merge(pileup(A), pileup(B)) == modkit pileup(merge(A, B))
+            pa = tdp / "pa.bed"
+            pb = tdp / "pb.bed"
+            pa.write_bytes(mw_a.stdout)
+            pb.write_bytes(mw_b.stdout)
+            mw_merged = run_mw(
+                mw_bin,
+                "moonwater.mod-pileup-merge",
+                {
+                    "chromMismatchPolicy": "reject",
+                    "chromOrder": "lexicographic",
+                    "duplicateSitePolicy": "reject",
+                    "minValidCov": 1,
+                },
+                input_ports={"left": pa, "right": pb},
+            )
+            mw_m_rows = _parse_mw_mod(mw_merged.stdout) if mw_merged.returncode == 0 else []
+            mk_ab_rows = _parse_mk_mod(mk_ab_bed) if mk_ab.returncode == 0 and mk_ab_bed.exists() else []
+            passed_merge = (
+                mw_merged.returncode == 0
+                and mk_ab.returncode == 0
+                and mw_m_rows == mk_ab_rows
+                and len(mw_m_rows) == 12
+            )
+            cases.append(
+                CaseResult(
+                    case_id="mod_pileup_merge_modkit_batch_homomorphism_exact",
+                    family="tier3-extended",
+                    moonwater_tool="moonwater.mod-pileup-merge",
+                    reference_tool="modkit pileup (merged BAM equivalence)",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_merge,
+                    summary="Incremental mod-pileup-merge(A, B) equals ONT modkit pileup on the merged BAM across all 12 sites",
+                    moonwater_observed=f"exit={mw_merged.returncode}, sites={len(mw_m_rows)}, total_cov={sum(r[4] for r in mw_m_rows)}",
+                    reference_observed=f"exit={mk_ab.returncode}, sites={len(mk_ab_rows)}, total_cov={sum(r[4] for r in mk_ab_rows)}",
+                    rationale="Verifies the ADR-0018 commutative-monoid homomorphism empirically against ONT modkit: merge(pileup(A), pileup(B)) == pileup(A + B).",
+                    error=None if passed_merge else f"mw={mw_m_rows} mk={mk_ab_rows}",
+                )
+            )
+
+    return cases
+
+
 def render_markdown_table(cases: list[CaseResult]) -> str:
     lines = [
         "| # | Case ID | Moonwater Tool | Reference Command | Classification | Moonwater Observed | Reference Observed | Contract Rationale |",
@@ -4319,6 +5228,15 @@ def render_markdown_table(cases: list[CaseResult]) -> str:
         ]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
+
+
+def _probe_python_torch() -> tuple[str | None, str | None]:
+    try:
+        import torch  # type: ignore[import-not-found]
+
+        return sys.executable, f"torch {torch.__version__}"
+    except Exception:
+        return None, None
 
 
 def main() -> int:
@@ -4344,7 +5262,12 @@ def main() -> int:
     parser.add_argument(
         "--require-all-refs",
         action="store_true",
-        help="Exit non-zero if any reference tool (seqkit, bedtools, bcftools, samtools, bgzip, gzip) is missing",
+        help="Exit non-zero if any core apt reference tool (seqkit, bedtools, bcftools, samtools, bgzip, tabix, gzip, jellyfish, cutadapt, fastp, gffread) is missing",
+    )
+    parser.add_argument(
+        "--require-extended-refs",
+        action="store_true",
+        help="Exit non-zero if any Tier 2/3 extended reference tool (torch, CrossMap, modkit) is missing",
     )
     args = parser.parse_args()
 
@@ -4354,19 +5277,38 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    ref_probes = {
+    core_ref_probes = {
         "seqkit": probe_tool_version("seqkit", ["version"]),
         "bedtools": probe_tool_version("bedtools", ["--version"]),
         "bcftools": probe_tool_version("bcftools", ["--version"]),
         "samtools": probe_tool_version("samtools", ["--version"]),
         "bgzip": probe_tool_version("bgzip", ["--version"]),
+        "tabix": probe_tool_version("tabix", ["--version"]),
         "gzip": probe_tool_version("gzip", ["--version"]),
+        "jellyfish": probe_tool_version("jellyfish", ["--version"]),
+        "cutadapt": probe_tool_version("cutadapt", ["--version"]),
+        "fastp": probe_tool_version("fastp", ["--version"]),
+        "gffread": probe_tool_version("gffread", ["--version"]),
     }
+    extended_ref_probes = {
+        "torch": _probe_python_torch(),
+        "CrossMap": probe_tool_version("CrossMap", ["--version"]),
+        "modkit": probe_tool_version("modkit", ["--version"]),
+    }
+    ref_probes = {**core_ref_probes, **extended_ref_probes}
 
-    missing = [name for name, (path, _) in ref_probes.items() if path is None]
-    if missing and args.require_all_refs:
+    missing_core = [name for name, (path, _) in core_ref_probes.items() if path is None]
+    if missing_core and args.require_all_refs:
         print(
-            f"ERROR: Missing required reference tools on PATH: {', '.join(missing)}",
+            f"ERROR: Missing required core reference tools on PATH: {', '.join(missing_core)}",
+            file=sys.stderr,
+        )
+        return 2
+
+    missing_ext = [name for name, (path, _) in extended_ref_probes.items() if path is None]
+    if missing_ext and args.require_extended_refs:
+        print(
+            f"ERROR: Missing required extended reference tools: {', '.join(missing_ext)}",
             file=sys.stderr,
         )
         return 2
@@ -4446,6 +5388,43 @@ def main() -> int:
     else:
         skipped_families.append("alignments-bam-cat-index (samtools not found)")
 
+    all_cases.extend(
+        run_tier1_remaining_cases(
+            mw_bin,
+            ref_probes["seqkit"][0],
+            ref_probes["bedtools"][0],
+            ref_probes["bcftools"][0],
+            ref_probes["bgzip"][0],
+            ref_probes["tabix"][0],
+        )
+    )
+
+    tier2_missing = [n for n in ("jellyfish", "cutadapt", "fastp", "gffread") if not ref_probes[n][0]]
+    all_cases.extend(
+        run_tier2_apt_cases(
+            mw_bin,
+            ref_probes["jellyfish"][0],
+            ref_probes["cutadapt"][0],
+            ref_probes["fastp"][0],
+            ref_probes["gffread"][0],
+        )
+    )
+    if tier2_missing:
+        skipped_families.append(f"tier2-apt ({', '.join(tier2_missing)} not found)")
+
+    tier3_missing = [n for n in ("torch", "CrossMap", "modkit") if not ref_probes[n][0]]
+    all_cases.extend(
+        run_tier3_extended_cases(
+            mw_bin,
+            ref_probes["CrossMap"][0],
+            ref_probes["modkit"][0],
+            ref_probes["samtools"][0],
+            ref_probes["torch"][0] is not None,
+        )
+    )
+    if tier3_missing:
+        skipped_families.append(f"tier3-extended ({', '.join(tier3_missing)} not found)")
+
     exact_count = sum(1 for c in all_cases if c.classification == "EXACT_AGREEMENT")
     div_count = sum(1 for c in all_cases if c.classification == "DELIBERATE_DIVERGENCE")
     failed_count = sum(1 for c in all_cases if not c.passed)
@@ -4493,12 +5472,14 @@ def main() -> int:
         tag = "EXACT" if c.classification == "EXACT_AGREEMENT" else "DIVERGE"
         mark = "PASS" if c.passed else "FAIL"
         print(f"  [{mark}] {idx:02d}. [{tag:7s}] {c.case_id} ({c.moonwater_tool} vs {c.reference_tool})")
+        if not c.passed and c.error:
+            print(f"         ERROR: {c.error}")
 
     if skipped_families:
         print("\n  Skipped families:", ", ".join(skipped_families))
 
     print(
-        f"\nSummary: {len(all_cases)}/{len(all_cases)} passed "
+        f"\nSummary: {len(all_cases) - failed_count}/{len(all_cases)} passed "
         f"({exact_count} EXACT_AGREEMENT, {div_count} DELIBERATE_DIVERGENCE, {failed_count} failed)"
     )
 
