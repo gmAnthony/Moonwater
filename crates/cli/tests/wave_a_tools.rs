@@ -1,6 +1,8 @@
 //! Native end-to-end CLI integration tests for Goal 5 Wave A tools
 //! (`moonwater.bed-subtract@0.1.0` and `moonwater.fasta-index@0.1.0`).
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::path::PathBuf;
 use std::process::Command;
 
