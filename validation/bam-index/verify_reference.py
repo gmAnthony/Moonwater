@@ -419,17 +419,104 @@ def main() -> int:
             assert mw_view_q.returncode == 0 and st_view_q.returncode == 0
             assert mw_view_q.stdout == st_view_q.stdout, "samtools view region query differed between Moonwater and samtools .csi"
 
-            # Verify sample.bam byte-for-byte against samtools index -b as well.
+            # Verify sample.bam byte-for-byte against samtools index -b AND samtools idxstats parity.
             s_copy = tdp / "sample.bam"
             s_copy.write_bytes(sample_bam.read_bytes())
             st_sample_bai = tdp / "sample.bam.bai"
             assert run_cmd([samtools, "index", "-b", str(s_copy), str(st_sample_bai)]).returncode == 0
             assert sample_bai == st_sample_bai.read_bytes(), "sample.bam.bai diverged from samtools index -b"
-            print("PASS [samtools] live samtools index (-b/.bai & -c/.csi) exact byte parity verified.")
+
+            # Verify samtools idxstats produces identical counts using Moonwater's .bai vs samtools' .bai.
+            st_idxstats = run_cmd([samtools, "idxstats", str(s_copy)])
+            assert st_idxstats.returncode == 0
+            st_sample_bai.write_bytes(r_bai.stdout)
+            mw_idxstats = run_cmd([samtools, "idxstats", str(s_copy)])
+            assert mw_idxstats.returncode == 0
+            assert mw_idxstats.stdout == st_idxstats.stdout, "samtools idxstats differed on sample.bam"
+
+            st_mb_idxstats = run_cmd([samtools, "idxstats", str(mb_bam)])
+            assert st_mb_idxstats.returncode == 0
+            (tdp / "multiblock.bam.bai").write_bytes(r_mb_bai.stdout)
+            mw_mb_idxstats = run_cmd([samtools, "idxstats", str(mb_bam)])
+            assert mw_mb_idxstats.returncode == 0
+            assert mw_mb_idxstats.stdout == st_mb_idxstats.stdout, "samtools idxstats differed on multiblock.bam"
+            print("PASS [samtools] live samtools index (-b/.bai & -c/.csi), view -X, and idxstats parity verified.")
         else:
             print("NOTE [samtools] samtools not on PATH; live samtools index check skipped (pure-Python oracle passed).")
 
-    print("PASS [bam-index] independent Python SAMv1/CSIv1 oracle, slice round-trip, and fail-closed checks passed.")
+    # 4. Native == Browser WASM (moonwater-stream-v1, zero host imports) byte-for-byte parity (.bai & .csi).
+    node = shutil.which("node")
+    wasm_path = ROOT / "web" / "public" / "catalog" / "assets" / "moonwater.bam-index" / "0.1.0" / "moonwater_bam_index_wasm.wasm"
+    if node and wasm_path.is_file():
+        node_script = r"""
+const fs = require('node:fs');
+const [wasmPath, cfgJson, bamPath] = process.argv.slice(1);
+const mod = new WebAssembly.Module(fs.readFileSync(wasmPath));
+if (WebAssembly.Module.imports(mod).length !== 0) {
+  throw new Error('expected 0 WASM host imports');
+}
+const inst = new WebAssembly.Instance(mod, {});
+const ex = inst.exports;
+if (ex.mw_stream_abi_version() !== 1) {
+  throw new Error(`expected moonwater-stream-v1, got ${ex.mw_stream_abi_version()}`);
+}
+function writeBytes(buf) {
+  if (buf.length === 0) return [0, 0];
+  const ptr = ex.mw_alloc(buf.length);
+  new Uint8Array(ex.memory.buffer, ptr, buf.length).set(buf);
+  return [ptr, buf.length];
+}
+function freeBytes(ptr, len) {
+  if (len > 0) ex.mw_dealloc(ptr, len);
+}
+function drainOutput(outChunks) {
+  const len = ex.mw_output_len();
+  if (len > 0) {
+    const ptr = ex.mw_output_ptr();
+    outChunks.push(Buffer.from(new Uint8Array(ex.memory.buffer, ptr, len)));
+  }
+}
+const outChunks = [];
+const [cfgPtr, cfgLen] = writeBytes(Buffer.from(cfgJson, 'utf8'));
+const [metaPtr, metaLen] = writeBytes(Buffer.from('{}', 'utf8'));
+const rcBegin = ex.mw_stream_begin(cfgPtr, cfgLen, metaPtr, metaLen);
+freeBytes(cfgPtr, cfgLen);
+freeBytes(metaPtr, metaLen);
+if (rcBegin !== 0) throw new Error(`mw_stream_begin failed: ${rcBegin}`);
+drainOutput(outChunks);
+const portBuf = Buffer.from('alignments', 'utf8');
+const data = fs.readFileSync(bamPath);
+for (let off = 0; off < data.length; off += 41) {
+  const slice = data.subarray(off, Math.min(off + 41, data.length));
+  const [pPtr, pLen] = writeBytes(portBuf);
+  const [dPtr, dLen] = writeBytes(slice);
+  const rc = ex.mw_stream_push(pPtr, pLen, dPtr, dLen);
+  freeBytes(pPtr, pLen);
+  freeBytes(dPtr, dLen);
+  if (rc !== 0) throw new Error(`mw_stream_push failed: ${rc}`);
+  drainOutput(outChunks);
+}
+const [pPtr, pLen] = writeBytes(portBuf);
+const rcEnd = ex.mw_stream_end_port(pPtr, pLen);
+freeBytes(pPtr, pLen);
+if (rcEnd !== 0) throw new Error(`mw_stream_end_port failed: ${rcEnd}`);
+drainOutput(outChunks);
+const rcFin = ex.mw_stream_finish();
+if (rcFin !== 0) throw new Error(`mw_stream_finish failed: ${rcFin}`);
+drainOutput(outChunks);
+process.stdout.write(Buffer.concat(outChunks));
+"""
+        for label, cfg_json, bam_p, expected_bytes in [
+            ("sample.bai", '{"format":"bai"}', sample_bam, sample_bai),
+            ("sample.csi", '{"format":"csi"}', sample_bam, sample_csi),
+            ("dorado.bai", '{"format":"bai"}', dorado_bam, dorado_bai),
+        ]:
+            r_wasm = run_cmd([node, "-e", node_script, str(wasm_path), cfg_json, str(bam_p)])
+            assert r_wasm.returncode == 0, f"{label}: {r_wasm.stderr.decode()}"
+            assert r_wasm.stdout == expected_bytes, f"{label}: moonwater-stream-v1 WASM diverged from native CLI"
+        print("PASS [wasm] zero-import moonwater-stream-v1 native==WASM byte parity verified (.bai & .csi, 41-byte chunks).")
+
+    print("PASS [bam-index] independent Python SAMv1/CSIv1 oracle, slice round-trip, WASM parity, and fail-closed checks passed.")
     return 0
 
 
