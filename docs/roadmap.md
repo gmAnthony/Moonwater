@@ -142,6 +142,7 @@ The `v1.7.0` freeze completed the deterministic plumbing surface (42 / 42 `1.0.0
 
 - `moonwater.bam-cat`, `moonwater.bam-index`, and `recipes/bam-cat-and-index.json` complete independent Python reference oracles, live `samtools cat` / `samtools index` differential & fuzz suites, `>= 100 MiB` benchmarks, and real-corpus burn-in, graduating to **`1.0.0` (`44/44` tools `released`)** via a maintainer ADR.
 - Live differential characterization (`run_differential.py --require-all-refs`), multi-seed differential fuzzing (`fuzz_differential.py`), the Ugly-Data Gauntlet, and all auto-discovered `validation/*/verify_reference.py` oracles run continuously on scheduled CI (`.github/workflows/differential-verification.yml`).
+- **Equivariance & invariance verification:** Expand `validation/tier2b/` and scheduled differential CI with systematic invariance checks—BGZF compression-level invariance (e.g., level 1 vs. level 9), read-name and read-order permutation invariance for order-independent reducers (`bam-stats`, `bam-depth`, `bam-mod-pileup`), and reverse-complement symmetry where contracts are strand-symmetric.
 - Automated real-browser Playwright Web Worker & OPFS benchmarks are published alongside native and `wasm32-wasip1` results (closing [ADR-0025](decisions/0025-phase-e-bioinformatics-fusion-compiler.md) §3 #5).
 - Remaining contract-safe speedups land with zero new crates and bit-identical outputs: faster pure-Rust receipt SHA-256, `O(1)`-RAM sorted BED fast paths, optional Tier 1 zero-copy `BamRecordView<'a>` ([ADR-0027](decisions/0027-lazy-bam-record-view-spike.md)), and `>= 10 MiB` WASI runner regression coverage (#146).
 
@@ -165,7 +166,7 @@ The `v1.7.0` freeze completed the deterministic plumbing surface (42 / 42 `1.0.0
   - `moonwater.vcf-phase-stats` (closed-form phase-block N50 and phased-site metrics from `GT`/`PS` tags).
 - **Wave C (External-Spill Alignment Glue — separate ADR):**
   - `moonwater.bam-merge` (k-way merge of coordinate-sorted BAMs) and bounded-spill `moonwater.bam-sort` (native temp storage + browser OPFS spill), removing the final `samtools` seam after read alignment ([ADR-0026](decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md) §3).
-- **Workflow Integration:** Ship audited drop-in Nextflow/Snakemake/WDL modules demonstrating how Moonwater replaces multi-tool container glue steps while integrating cleanly with external Tier C basecallers, aligners, and empirical callers under one ADR-0008 provenance receipt.
+- **Workflow Integration:** Ship audited drop-in Nextflow/Snakemake/WDL modules demonstrating how Moonwater replaces multi-tool container glue steps while bracketing external Tier C basecallers, aligners, and empirical callers (including phased `VCFv4.3` + SV callers such as `CHIASM` alongside `Dorado`/`minimap2`/`DeepVariant`/`Mutect2`) under one ADR-0008 provenance receipt.
 
 ### Goal 6 — Zero-Upload Edge Oncology Workbench and Additive BYOW Inference
 
@@ -177,6 +178,7 @@ The `v1.7.0` freeze completed the deterministic plumbing surface (42 / 42 `1.0.0
 
 - **Deterministic Methylation Projection & Additive BYOW Inference:** Ship `moonwater.mod-pileup-to-features` (deterministic CpG/probe-array feature projection over `bam-mod-pileup` + `bed-liftover` with explicit missing-site masks) paired with additive frozen-model primitives alongside `moonwater.mlp-infer@1.0.0` (such as sparse/masked linear-logistic, NNLS deconvolution, or tree-ensemble scoring over pinned `.safetensors`/typed schemas—never a general ML runtime, zero clinical weights shipped).
 - **Shallow-WGS & cfDNA Pre-Flight Pack:** Ship `moonwater.bam-bin-counts` (closed-form fixed-window read counts + GC/mappability tables), cfDNA fragment-length QC, and an OPFS crash-resumable live-progress browser workbench view on [moonwater.dev](https://moonwater.dev).
+- **Null-Control Gauntlet & Tier B Constant-Sensitivity Ledger:** Pair Tier B statistical and frozen-model primitives (`mod-pileup-to-features`, `bam-bin-counts`, abstention gates, and additive BYOW scorers) with biological/statistical negative-control suites (pure-reference, depth-gradient, and PCR-jackpot controls complementing the syntax-level Ugly-Data Gauntlet) plus a published constant-sensitivity ledger testing `0.5× / 2.0×` perturbation effects on discrete decisions ([Constitution Article 5](../CONSTITUTION.md#article-5-portability-and-numerical-guarantees)).
 - **Extended Phase E Single-Pass Fusion:** Extend `moonwater compile-recipe` fusion to cover single-pass long-read BAM recipes (e.g., `bam-cat` → `bam-index` + `bam-longread-qc` + `bam-mod-pileup`) under one ADR-0008 provenance receipt.
 
 ---
