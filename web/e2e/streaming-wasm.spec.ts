@@ -404,3 +404,213 @@ test('persists OPFS StageCut checkpoints across page reload (Resumed (OPFS)), cl
   await page.getByTestId('recipe-clear-opfs-checkpoints').click();
   await expect(page.getByText(/Cleared \d+ OPFS checkpoint/i)).toBeVisible();
 });
+
+test('recovers fail-closed from corrupted OPFS .bin/.meta.json checkpoints, invalidates stale keys on input change, and aborts disk sink on mid-write failure', async ({ page }) => {
+  await page.addInitScript(() => {
+    const win = window as unknown as {
+      __failNextSinkWrite?: boolean;
+      __capturedSink?: {
+        suggestedName?: string;
+        chunks: number[][];
+        closed: boolean;
+        aborted: boolean;
+        text: () => string;
+      };
+      showSaveFilePicker?: (options?: { suggestedName?: string }) => Promise<{
+        name: string;
+        createWritable: () => Promise<{
+          write: (data: Uint8Array) => Promise<void>;
+          close: () => Promise<void>;
+          abort: () => Promise<void>;
+        }>;
+      }>;
+    };
+    win.showSaveFilePicker = async (options) => {
+      const state = {
+        suggestedName: options?.suggestedName,
+        chunks: [] as number[][],
+        closed: false,
+        aborted: false,
+        text() {
+          const total = state.chunks.reduce((sum, c) => sum + c.length, 0);
+          const flat = new Uint8Array(total);
+          let off = 0;
+          for (const c of state.chunks) {
+            flat.set(c, off);
+            off += c.length;
+          }
+          return new TextDecoder().decode(flat);
+        },
+      };
+      win.__capturedSink = state;
+      return {
+        name: options?.suggestedName ?? 'recipe-output.json',
+        createWritable: async () => ({
+          write: async (data) => {
+            if (win.__failNextSinkWrite) {
+              throw new Error('Simulated disk full');
+            }
+            state.chunks.push(Array.from(data));
+          },
+          close: async () => {
+            state.closed = true;
+          },
+          abort: async () => {
+            state.aborted = true;
+          },
+        }),
+      };
+    };
+  });
+
+  const vcfInput = [
+    '##fileformat=VCFv4.2',
+    '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+    'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+    'chr1\t110\t.\tC\tT\t15\tPASS\t.',
+    'chr1\t500\t.\tT\tC\t80\tPASS\t.',
+    'chr2\t205\t.\tC\tG\t35\tPASS\t.',
+    '',
+  ].join('\n');
+  const panelInput = 'chr2\t200\t220\nchr1\t100\t120\n';
+
+  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/1.0.0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+  // 1. Clean slate + baseline run saving valid Wave 0 OPFS checkpoint.
+  await page.getByTestId('recipe-clear-opfs-checkpoints').click();
+  await expect(page.getByText(/OPFS checkpoints cleared/i)).toBeVisible();
+
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill(panelInput);
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  const baselineOutput = (await page.getByLabel('Recipe final output').textContent()) ?? '';
+  expect(JSON.parse(baselineOutput)).toMatchObject({ recordCount: 2, chromCount: 2, snpCount: 2 });
+  await expect(page.getByText('Resumed (OPFS)')).toHaveCount(0);
+
+  // 2. Corrupt .bin payload (single bit flip, preserving byte length) -> fail-closed recompute.
+  const corruptedBins = await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const iter = (root as unknown as {
+      entries: () => AsyncIterable<[string, FileSystemHandle]>;
+    }).entries();
+    let count = 0;
+    for await (const [name, handle] of iter) {
+      if (handle.kind === 'file' && name.startsWith('moonwater-stage-') && name.endsWith('.bin')) {
+        const fh = handle as FileSystemFileHandle;
+        const file = await fh.getFile();
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (bytes.length > 0) {
+          bytes[0] ^= 0xff;
+          const w = await fh.createWritable();
+          await w.write(bytes);
+          await w.close();
+          count += 1;
+        }
+      }
+    }
+    return count;
+  });
+  expect(corruptedBins).toBeGreaterThan(0);
+
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill(panelInput);
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  expect((await page.getByLabel('Recipe final output').textContent()) ?? '').toBe(baselineOutput);
+  await expect(page.getByText('Resumed (OPFS)')).toHaveCount(0);
+
+  // 3. Truncate .meta.json sidecar -> fail-closed recompute.
+  const corruptedMetas = await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const iter = (root as unknown as {
+      entries: () => AsyncIterable<[string, FileSystemHandle]>;
+    }).entries();
+    let count = 0;
+    for await (const [name, handle] of iter) {
+      if (handle.kind === 'file' && name.startsWith('moonwater-stage-') && name.endsWith('.meta.json')) {
+        const fh = handle as FileSystemFileHandle;
+        const w = await fh.createWritable();
+        await w.write(new TextEncoder().encode('{"bytes":'));
+        await w.close();
+        count += 1;
+      }
+    }
+    return count;
+  });
+  expect(corruptedMetas).toBeGreaterThan(0);
+
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill(panelInput);
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  expect((await page.getByLabel('Recipe final output').textContent()) ?? '').toBe(baselineOutput);
+  await expect(page.getByText('Resumed (OPFS)')).toHaveCount(0);
+
+  // 4. Modify panel input -> stale checkpoint key is NOT reused.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill('chr1\t100\t120\n');
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Resumed (OPFS)')).toHaveCount(0);
+  const modifiedOutput = (await page.getByLabel('Recipe final output').textContent()) ?? '';
+  expect(JSON.parse(modifiedOutput)).toMatchObject({ recordCount: 1, chromCount: 1 });
+
+  // 5. Original inputs still have valid checkpoint; mid-write sink failure aborts cleanly without closing.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill(panelInput);
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+
+  await page.evaluate(() => {
+    (window as unknown as { __failNextSinkWrite?: boolean }).__failNextSinkWrite = true;
+  });
+  await page.getByTestId('recipe-stream-to-disk').click();
+  await expect.poll(async () => {
+    return page.evaluate(() => {
+      const sink = (window as unknown as {
+        __capturedSink?: { closed: boolean; aborted: boolean };
+      }).__capturedSink;
+      return sink ? { closed: sink.closed, aborted: sink.aborted } : null;
+    });
+  }, { timeout: 30_000 }).toEqual({ closed: false, aborted: true });
+  await expect(page.getByTestId('recipe-streamed-to-disk-notice')).toHaveCount(0);
+  await expect(page.getByTestId('recipe-stream-to-disk')).toBeEnabled({ timeout: 30_000 });
+
+  // 6. Retry without injected disk error -> resumes from OPFS, closes cleanly, exact baseline bytes.
+  await page.evaluate(() => {
+    (window as unknown as { __failNextSinkWrite?: boolean }).__failNextSinkWrite = false;
+  });
+  await page.getByTestId('recipe-stream-to-disk').click();
+  await expect(page.getByTestId('recipe-streamed-to-disk-notice')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Resumed (OPFS)')).toBeVisible();
+  const captured = await page.evaluate(() => {
+    const sink = (window as unknown as {
+      __capturedSink?: { closed: boolean; aborted: boolean; chunks: number[][]; text: () => string };
+    }).__capturedSink;
+    return sink
+      ? { closed: sink.closed, aborted: sink.aborted, chunkCount: sink.chunks.length, text: sink.text() }
+      : null;
+  });
+  expect(captured).not.toBeNull();
+  expect(captured!.closed).toBe(true);
+  expect(captured!.aborted).toBe(false);
+  expect(captured!.chunkCount).toBeGreaterThan(0);
+  expect(captured!.text).toBe(baselineOutput);
+
+  // Clean up persisted OPFS files.
+  await page.getByTestId('recipe-clear-opfs-checkpoints').click();
+  await expect(page.getByText(/Cleared \d+ OPFS checkpoint/i)).toBeVisible();
+});

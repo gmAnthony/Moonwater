@@ -239,89 +239,98 @@ mod native {
         let tmp = TempDir::new("emit16");
         for &(name, recipe_text) in ALL_CURATED_RECIPES {
             for target in [CompileTarget::Native, CompileTarget::Wasm32UnknownUnknown] {
-                let out_dir = tmp.path().join(format!("{name}-{}", target.as_str()));
-                let report = compile_recipe_str(
-                    recipe_text,
-                    &CompileOptions {
-                        out_dir: out_dir.clone(),
-                        target,
-                        profile: CompileProfile::Dev,
-                        emit_only: true,
-                        offline: true,
-                        force: false,
-                        fuse: false,
-                        target_dir: None,
-                        verify_input: None,
-                        verify_input_ports: BTreeMap::new(),
-                    },
-                )
-                .unwrap_or_else(|e| {
-                    panic!("emit-only failed for {name} ({target:?}): {}", e.message)
-                });
+                for fuse in [false, true] {
+                    let fuse_label = if fuse { "fused" } else { "unfused" };
+                    let out_dir = tmp
+                        .path()
+                        .join(format!("{name}-{}-{fuse_label}", target.as_str()));
+                    let report = compile_recipe_str(
+                        recipe_text,
+                        &CompileOptions {
+                            out_dir: out_dir.clone(),
+                            target,
+                            profile: CompileProfile::Dev,
+                            emit_only: true,
+                            offline: true,
+                            force: false,
+                            fuse,
+                            target_dir: None,
+                            verify_input: None,
+                            verify_input_ports: BTreeMap::new(),
+                        },
+                    )
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "emit-only failed for {name} ({target:?}, fuse={fuse}): {}",
+                            e.message
+                        )
+                    });
 
-                assert_eq!(report.scientific_validation, "not-provided");
-                assert!(report.emit_only);
-                assert!(report.artifact_path.is_none());
-                assert!(report.artifact_sha256.is_none());
-                assert_eq!(report.cache_key_sha256.len(), 64);
+                    assert_eq!(report.scientific_validation, "not-provided");
+                    assert!(report.emit_only);
+                    assert!(report.artifact_path.is_none());
+                    assert!(report.artifact_sha256.is_none());
+                    assert_eq!(report.cache_key_sha256.len(), 64);
+                    assert!(report.manifest_path.is_file());
 
-                let manifest_disk = std::fs::read_to_string(&report.manifest_path).unwrap();
-                assert_eq!(manifest_disk.trim_end(), report.manifest_json);
-                let parsed = parse_json(&report.manifest_json).unwrap();
-                let root = parsed.as_object().unwrap();
-                assert_eq!(
-                    root.get("schemaVersion").and_then(JsonValue::as_str),
-                    Some("1")
-                );
-                assert_eq!(
-                    root.get("scientificValidation").and_then(JsonValue::as_str),
-                    Some("not-provided")
-                );
-                assert!(root
-                    .get("wavePlan")
-                    .and_then(JsonValue::as_object)
-                    .is_some());
-                assert_eq!(
-                    root.get("cacheKeySha256").and_then(JsonValue::as_str),
-                    Some(report.cache_key_sha256.as_str())
-                );
-                assert_eq!(root.get("artifact"), Some(&JsonValue::Null));
-                assert_eq!(root.get("equivalenceCheck"), Some(&JsonValue::Null));
-
-                let runner_lib =
-                    std::fs::read_to_string(out_dir.join("runner/src/lib.rs")).unwrap();
-                assert!(runner_lib.contains("#![forbid(unsafe_code)]"));
-                assert!(runner_lib.contains("MIT OR Apache-2.0"));
-                assert!(runner_lib.contains("Provenance notice:"));
-                let runner_main =
-                    std::fs::read_to_string(out_dir.join("runner/src/main.rs")).unwrap();
-                assert!(runner_main.contains("#![forbid(unsafe_code)]"));
-                assert!(runner_main.contains("MIT OR Apache-2.0"));
-
-                if target == CompileTarget::Wasm32UnknownUnknown {
+                    let manifest_disk = std::fs::read_to_string(&report.manifest_path).unwrap();
+                    assert_eq!(manifest_disk.trim_end(), report.manifest_json);
+                    let parsed = parse_json(&report.manifest_json).unwrap();
+                    let root = parsed.as_object().unwrap();
                     assert_eq!(
-                        root.get("streamingAbi").and_then(JsonValue::as_str),
-                        Some("moonwater-stream-v1")
+                        root.get("schemaVersion").and_then(JsonValue::as_str),
+                        Some("1")
                     );
-                    let port_order = root
-                        .get("streamPortOrder")
-                        .and_then(JsonValue::as_array)
-                        .expect("streamPortOrder array");
-                    assert!(!port_order.is_empty());
-                    assert!(out_dir
-                        .join("crates/moonwater-wasm-abi/Cargo.toml")
-                        .is_file());
-                    assert!(out_dir
-                        .join("crates/moonwater-wasm-abi/src/lib.rs")
-                        .is_file());
-                    assert!(out_dir.join("wasm/Cargo.toml").is_file());
-                    let wasm_lib =
-                        std::fs::read_to_string(out_dir.join("wasm/src/lib.rs")).unwrap();
-                    assert!(wasm_lib.contains("MIT OR Apache-2.0"));
-                    assert!(wasm_lib.contains("export_moonwater_stream_v1!"));
-                } else {
-                    assert!(!root.contains_key("streamingAbi"));
-                    assert!(!root.contains_key("streamPortOrder"));
+                    assert_eq!(
+                        root.get("scientificValidation").and_then(JsonValue::as_str),
+                        Some("not-provided")
+                    );
+                    assert!(root
+                        .get("wavePlan")
+                        .and_then(JsonValue::as_object)
+                        .is_some());
+                    assert_eq!(
+                        root.get("cacheKeySha256").and_then(JsonValue::as_str),
+                        Some(report.cache_key_sha256.as_str())
+                    );
+                    assert_eq!(root.get("artifact"), Some(&JsonValue::Null));
+                    assert_eq!(root.get("equivalenceCheck"), Some(&JsonValue::Null));
+
+                    let runner_lib =
+                        std::fs::read_to_string(out_dir.join("runner/src/lib.rs")).unwrap();
+                    assert!(runner_lib.contains("#![forbid(unsafe_code)]"));
+                    assert!(runner_lib.contains("MIT OR Apache-2.0"));
+                    assert!(runner_lib.contains("Provenance notice:"));
+                    let runner_main =
+                        std::fs::read_to_string(out_dir.join("runner/src/main.rs")).unwrap();
+                    assert!(runner_main.contains("#![forbid(unsafe_code)]"));
+                    assert!(runner_main.contains("MIT OR Apache-2.0"));
+
+                    if target == CompileTarget::Wasm32UnknownUnknown {
+                        assert_eq!(
+                            root.get("streamingAbi").and_then(JsonValue::as_str),
+                            Some("moonwater-stream-v1")
+                        );
+                        let port_order = root
+                            .get("streamPortOrder")
+                            .and_then(JsonValue::as_array)
+                            .expect("streamPortOrder array");
+                        assert!(!port_order.is_empty());
+                        assert!(out_dir
+                            .join("crates/moonwater-wasm-abi/Cargo.toml")
+                            .is_file());
+                        assert!(out_dir
+                            .join("crates/moonwater-wasm-abi/src/lib.rs")
+                            .is_file());
+                        assert!(out_dir.join("wasm/Cargo.toml").is_file());
+                        let wasm_lib =
+                            std::fs::read_to_string(out_dir.join("wasm/src/lib.rs")).unwrap();
+                        assert!(wasm_lib.contains("MIT OR Apache-2.0"));
+                        assert!(wasm_lib.contains("export_moonwater_stream_v1!"));
+                    } else {
+                        assert!(!root.contains_key("streamingAbi"));
+                        assert!(!root.contains_key("streamPortOrder"));
+                    }
                 }
             }
         }
@@ -359,6 +368,7 @@ mod native {
     fn codegen_supports_all_46_registered_tools() {
         assert_eq!(TOOLS.len(), 52);
         let tmp = TempDir::new("all42");
+        let mut variadic_count = 0usize;
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest
@@ -422,37 +432,50 @@ mod native {
                 .unwrap()
                 .iter()
                 .any(|p| p.variadic);
-            let res = compile_recipe_str(
-                &recipe_json,
-                &CompileOptions {
-                    out_dir: tmp.path().join(tool.crate_name),
-                    target: CompileTarget::Native,
-                    profile: CompileProfile::Dev,
-                    emit_only: true,
-                    offline: true,
-                    force: false,
-                    fuse: false,
-                    target_dir: None,
-                    verify_input: None,
-                    verify_input_ports: BTreeMap::new(),
-                },
-            );
             if is_variadic {
-                let err = res.expect_err(&format!(
-                    "expected unsupported_topology for variadic tool {}",
-                    tool.id
-                ));
-                assert_eq!(
-                    err.kind, "unsupported_topology",
-                    "unexpected error kind for variadic tool {}: {}",
-                    tool.id, err.message
+                variadic_count += 1;
+            }
+            for (suffix, target, fuse) in [
+                ("native", CompileTarget::Native, false),
+                ("wasm-fused", CompileTarget::Wasm32UnknownUnknown, true),
+            ] {
+                let res = compile_recipe_str(
+                    &recipe_json,
+                    &CompileOptions {
+                        out_dir: tmp.path().join(format!("{}-{suffix}", tool.crate_name)),
+                        target,
+                        profile: CompileProfile::Dev,
+                        emit_only: true,
+                        offline: true,
+                        force: false,
+                        fuse,
+                        target_dir: None,
+                        verify_input: None,
+                        verify_input_ports: BTreeMap::new(),
+                    },
                 );
-            } else {
-                let report = res
-                    .unwrap_or_else(|e| panic!("emit-only failed for {}: {}", tool.id, e.message));
-                assert!(report.manifest_path.is_file());
+                if is_variadic {
+                    let err = res.expect_err(&format!(
+                        "expected unsupported_topology for variadic tool {} ({suffix})",
+                        tool.id
+                    ));
+                    assert_eq!(
+                        err.kind, "unsupported_topology",
+                        "unexpected error kind for variadic tool {} ({suffix}): {}",
+                        tool.id, err.message
+                    );
+                } else {
+                    let report = res.unwrap_or_else(|e| {
+                        panic!("emit-only failed for {} ({suffix}): {}", tool.id, e.message)
+                    });
+                    assert!(report.manifest_path.is_file());
+                }
             }
         }
+        assert_eq!(
+            variadic_count, 2,
+            "expected bam-cat and vcf-concat variadic tools"
+        );
     }
 
     #[test]
@@ -2831,6 +2854,113 @@ assert.equal(
         .expect_err("legacy single-step variadic recipe must be rejected");
         assert_eq!(legacy_err.kind, "unsupported_topology");
         assert_eq!(legacy_err.exit_code, 3);
+
+        let vcf_concat_recipe = r#"{
+            "ref": {"id": "test.legacy-vcf-concat", "version": "0.1.0"},
+            "steps": [
+                {
+                    "id": "s0",
+                    "tool": {"id": "moonwater.vcf-concat", "version": "0.1.0"},
+                    "config": {
+                        "allowDuplicatePositions": true,
+                        "allowOverlaps": false,
+                        "headerPolicy": "strict"
+                    }
+                }
+            ],
+            "edges": [],
+            "scientificValidation": "not-provided"
+        }"#;
+        check_recipe(vcf_concat_recipe).unwrap();
+        let vcf_concat_out = tmp.path().join("legacy-vcf-concat");
+        let vcf_concat_err = compile_recipe_str(
+            vcf_concat_recipe,
+            &CompileOptions {
+                out_dir: vcf_concat_out.clone(),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: true,
+                offline: true,
+                force: false,
+                fuse: false,
+                target_dir: None,
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect_err("variadic vcf-concat recipe must be rejected");
+        assert_eq!(vcf_concat_err.kind, "unsupported_topology");
+        assert_eq!(vcf_concat_err.exit_code, 3);
+        assert!(
+            !vcf_concat_out.exists()
+                || std::fs::read_dir(&vcf_concat_out).unwrap().next().is_none(),
+            "no files should be created on rejected vcf-concat recipe"
+        );
+
+        let cyclic_recipe = r#"{
+            "ref": {"id": "test.cyclic", "version": "0.1.0"},
+            "steps": [
+                {
+                    "id": "a",
+                    "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"},
+                    "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 1000, "minLength": 1}
+                },
+                {
+                    "id": "b",
+                    "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"},
+                    "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 1000, "minLength": 1}
+                }
+            ],
+            "edges": [
+                {"fromStep": "a", "fromPort": "filtered", "toStep": "b", "toPort": "sequences"},
+                {"fromStep": "b", "fromPort": "filtered", "toStep": "a", "toPort": "sequences"}
+            ],
+            "scientificValidation": "not-provided"
+        }"#;
+        let unknown_tool_recipe = r#"{
+            "ref": {"id": "test.unknown-tool", "version": "0.1.0"},
+            "steps": [
+                {
+                    "id": "s0",
+                    "tool": {"id": "moonwater.does-not-exist", "version": "9.9.9"},
+                    "config": {}
+                }
+            ],
+            "edges": [],
+            "scientificValidation": "not-provided"
+        }"#;
+        for (label, bad_recipe) in [
+            ("invalid-json", "{not valid json"),
+            ("cyclic-recipe", cyclic_recipe),
+            ("unknown-tool", unknown_tool_recipe),
+        ] {
+            let out_dir = tmp.path().join(label);
+            let err = compile_recipe_str(
+                bad_recipe,
+                &CompileOptions {
+                    out_dir: out_dir.clone(),
+                    target: CompileTarget::Native,
+                    profile: CompileProfile::Dev,
+                    emit_only: true,
+                    offline: true,
+                    force: false,
+                    fuse: false,
+                    target_dir: None,
+                    verify_input: None,
+                    verify_input_ports: BTreeMap::new(),
+                },
+            )
+            .expect_err(&format!("{label} must be rejected"));
+            assert_eq!(
+                err.exit_code, 3,
+                "expected exit_code 3 for {label}, got {} ({}: {})",
+                err.exit_code, err.kind, err.message
+            );
+            assert!(
+                !out_dir.exists() || std::fs::read_dir(&out_dir).unwrap().next().is_none(),
+                "no files should be created on rejected {label}"
+            );
+        }
     }
 
     #[test]
@@ -3155,6 +3285,321 @@ assert.equal(err.kind, 'input_too_large');
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             );
+        }
+    }
+
+    #[test]
+    fn compiled_experimental_tools_match_run_recipe_and_zero_import_wasm() {
+        let tmp = TempDir::new("experimental-fused");
+        let shared_target_dir = tmp.path().join("shared-target");
+        let root = repo_root();
+
+        let recipe_a = r#"{
+            "ref": {"id": "test.exp-bed-subtract-stats", "version": "0.1.0"},
+            "inputs": [
+                {"name": "a", "toStep": "sub", "toPort": "a"},
+                {"name": "b", "toStep": "sub", "toPort": "b"}
+            ],
+            "steps": [
+                {
+                    "id": "sub",
+                    "tool": {"id": "moonwater.bed-subtract", "version": "0.1.0"},
+                    "config": {
+                        "chromMismatchPolicy": "reject",
+                        "minOverlapFraction": null,
+                        "mode": "trim",
+                        "preserveExtraColumns": true
+                    }
+                },
+                {
+                    "id": "stats",
+                    "tool": {"id": "moonwater.bed-stats", "version": "1.0.0"},
+                    "config": {}
+                }
+            ],
+            "edges": [
+                {"fromStep": "sub", "fromPort": "subtracted", "toStep": "stats", "toPort": "intervals"}
+            ],
+            "scientificValidation": "not-provided"
+        }"#;
+
+        let recipe_b = r#"{
+            "ref": {"id": "test.exp-bam-time-slice-qc", "version": "0.1.0"},
+            "inputs": [
+                {"name": "alignments", "toStep": "slice", "toPort": "alignments"},
+                {"name": "targets", "toStep": "qc", "toPort": "targets"}
+            ],
+            "steps": [
+                {
+                    "id": "slice",
+                    "tool": {"id": "moonwater.bam-time-slice", "version": "0.1.0"},
+                    "config": {
+                        "compressionLevel": 6,
+                        "endUtc": null,
+                        "maxElapsedSeconds": 900,
+                        "minElapsedSeconds": 0,
+                        "missingTagPolicy": "reject",
+                        "mode": "elapsed_seconds",
+                        "requireBgzfEof": false,
+                        "runStartUtc": null,
+                        "startUtc": null
+                    }
+                },
+                {
+                    "id": "qc",
+                    "tool": {"id": "moonwater.bam-longread-qc", "version": "0.1.0"},
+                    "config": {
+                        "chromMismatchPolicy": "reject",
+                        "includeSecondary": false,
+                        "includeSupplementary": false,
+                        "lengthThresholds": [1000, 5000, 10000],
+                        "minMapq": 0,
+                        "minTargetOverlapBp": 1,
+                        "requireBgzfEof": false
+                    }
+                }
+            ],
+            "edges": [
+                {"fromStep": "slice", "fromPort": "sliced", "toStep": "qc", "toPort": "alignments"}
+            ],
+            "scientificValidation": "not-provided"
+        }"#;
+
+        let stream_probe_js = r#"
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+
+const [wasmPath, expectedSha, expectedLenStr, chunkSizeStr, ...portSpecs] = process.argv.slice(1);
+const raw = fs.readFileSync(wasmPath);
+const mod = new WebAssembly.Module(raw);
+assert.equal(WebAssembly.Module.imports(mod).length, 0, 'expected zero host imports');
+const inst = new WebAssembly.Instance(mod, {});
+const ex = inst.exports;
+const mem = ex.memory;
+
+function allocWrite(bytes) {
+  if (bytes.length === 0) return { ptr: 1, len: 0 };
+  const ptr = ex.mw_alloc(bytes.length);
+  assert.notEqual(ptr, 0, 'mw_alloc failed');
+  new Uint8Array(mem.buffer, ptr, bytes.length).set(bytes);
+  return { ptr, len: bytes.length };
+}
+function freeBuf(b) {
+  if (b.len > 0) ex.mw_dealloc(b.ptr, b.len);
+}
+function readOut() {
+  const len = ex.mw_output_len();
+  if (len === 0) return new Uint8Array(0);
+  return new Uint8Array(mem.buffer, ex.mw_output_ptr(), len).slice();
+}
+
+const portMap = new Map();
+for (const spec of portSpecs) {
+  const eq = spec.indexOf('=');
+  portMap.set(spec.slice(0, eq), spec.slice(eq + 1));
+}
+
+assert.equal(ex.mw_stream_abi_version(), 1);
+assert.equal(ex.mw_stream_port_order(), 0);
+const order = JSON.parse(Buffer.from(readOut()).toString('utf8'));
+const cfg = allocWrite(Buffer.from('{}'));
+const meta = allocWrite(Buffer.from('{}'));
+assert.equal(ex.mw_stream_begin(cfg.ptr, cfg.len, meta.ptr, meta.len), 0, Buffer.from(readOut()).toString('utf8'));
+freeBuf(cfg);
+freeBuf(meta);
+
+const chunkSize = Number(chunkSizeStr);
+const hash = crypto.createHash('sha256');
+let outLen = 0;
+for (const port of order) {
+  const filePath = portMap.get(port);
+  assert.ok(filePath, 'missing input port ' + port);
+  const data = fs.readFileSync(filePath);
+  const pBuf = allocWrite(Buffer.from(port, 'utf8'));
+  for (let off = 0; off < data.length; off += chunkSize) {
+    const slice = data.subarray(off, Math.min(off + chunkSize, data.length));
+    const cBuf = allocWrite(slice);
+    const st = ex.mw_stream_push(pBuf.ptr, pBuf.len, cBuf.ptr, cBuf.len);
+    freeBuf(cBuf);
+    assert.equal(st, 0, 'mw_stream_push failed on ' + port + ': ' + Buffer.from(readOut()).toString('utf8'));
+    const out = readOut();
+    if (out.length > 0) {
+      outLen += out.length;
+      hash.update(out);
+    }
+  }
+  const stEnd = ex.mw_stream_end_port(pBuf.ptr, pBuf.len);
+  freeBuf(pBuf);
+  assert.equal(stEnd, 0, 'mw_stream_end_port failed on ' + port + ': ' + Buffer.from(readOut()).toString('utf8'));
+  const endOut = readOut();
+  if (endOut.length > 0) {
+    outLen += endOut.length;
+    hash.update(endOut);
+  }
+}
+assert.equal(ex.mw_stream_finish(), 0, 'mw_stream_finish failed: ' + Buffer.from(readOut()).toString('utf8'));
+const finOut = readOut();
+if (finOut.length > 0) {
+  outLen += finOut.length;
+  hash.update(finOut);
+}
+assert.equal(outLen, Number(expectedLenStr), 'streamed output byte count mismatch');
+assert.equal(hash.digest('hex'), expectedSha, 'streamed output SHA-256 mismatch');
+"#;
+
+        let cases = [
+            (
+                "bed-subtract-stats",
+                recipe_a,
+                vec![
+                    ("a", root.join("crates/bed-subtract/fixtures/targets-a.bed")),
+                    ("b", root.join("crates/bed-subtract/fixtures/mask-b.bed")),
+                ],
+            ),
+            (
+                "bam-time-slice-qc",
+                recipe_b,
+                vec![
+                    (
+                        "alignments",
+                        root.join("crates/bam-time-slice/fixtures/sample.bam"),
+                    ),
+                    (
+                        "targets",
+                        root.join("crates/bam-longread-qc/fixtures/targets.bed"),
+                    ),
+                ],
+            ),
+        ];
+
+        let has_node = Command::new("node").arg("--version").output().is_ok();
+        for (label, recipe_text, ports) in cases {
+            check_recipe(recipe_text)
+                .unwrap_or_else(|e| panic!("check_recipe failed for {label}: {e:?}"));
+            let recipe_path = tmp.path().join(format!("{label}.json"));
+            std::fs::write(&recipe_path, recipe_text).unwrap();
+
+            let mut ref_cmd = moonwater_bin();
+            ref_cmd.args(["run-recipe", recipe_path.to_str().unwrap()]);
+            for (name, path) in &ports {
+                ref_cmd.args(["--input-port", &format!("{name}={}", path.display())]);
+            }
+            let ref_out = ref_cmd.output().unwrap();
+            assert!(
+                ref_out.status.success(),
+                "moonwater run-recipe failed for {label}: {}",
+                String::from_utf8_lossy(&ref_out.stderr)
+            );
+            let expected_bytes = ref_out.stdout;
+            let expected_sha = sha256_hex(&expected_bytes);
+
+            let native_report = compile_recipe_str(
+                recipe_text,
+                &CompileOptions {
+                    out_dir: tmp.path().join(format!("{label}-native")),
+                    target: CompileTarget::Native,
+                    profile: CompileProfile::Dev,
+                    emit_only: false,
+                    offline: true,
+                    force: false,
+                    fuse: true,
+                    target_dir: Some(shared_target_dir.clone()),
+                    verify_input: None,
+                    verify_input_ports: BTreeMap::new(),
+                },
+            )
+            .unwrap_or_else(|e| panic!("native compile failed for {label}: {}", e.message));
+            let native_bin = native_report.artifact_path.unwrap();
+
+            let out_path = tmp.path().join(format!("{label}.out"));
+            let receipt_path = tmp.path().join(format!("{label}.receipt.json"));
+            let mut run_cmd = Command::new(&native_bin);
+            for (name, path) in &ports {
+                run_cmd.args(["--input-port", &format!("{name}={}", path.display())]);
+            }
+            run_cmd.args([
+                "--output",
+                out_path.to_str().unwrap(),
+                "--receipt",
+                receipt_path.to_str().unwrap(),
+            ]);
+            let run_res = run_cmd.output().unwrap();
+            assert!(
+                run_res.status.success(),
+                "compiled native run failed for {label}: {}",
+                String::from_utf8_lossy(&run_res.stderr)
+            );
+            let actual_bytes = std::fs::read(&out_path).unwrap();
+            assert_eq!(
+                actual_bytes, expected_bytes,
+                "native output mismatch for {label}"
+            );
+
+            let mut verify_cmd = moonwater_bin();
+            verify_cmd.args([
+                "verify-receipt",
+                receipt_path.to_str().unwrap(),
+                "--recipe",
+                recipe_path.to_str().unwrap(),
+                "--output",
+                out_path.to_str().unwrap(),
+            ]);
+            for (name, path) in &ports {
+                verify_cmd.args(["--input-port", &format!("{name}={}", path.display())]);
+            }
+            let verify_res = verify_cmd.output().unwrap();
+            assert!(
+                verify_res.status.success(),
+                "verify-receipt failed for {label}: {}",
+                String::from_utf8_lossy(&verify_res.stderr)
+            );
+
+            let wasm_report = compile_recipe_str(
+                recipe_text,
+                &CompileOptions {
+                    out_dir: tmp.path().join(format!("{label}-wasm")),
+                    target: CompileTarget::Wasm32UnknownUnknown,
+                    profile: CompileProfile::Dev,
+                    emit_only: false,
+                    offline: true,
+                    force: false,
+                    fuse: true,
+                    target_dir: Some(shared_target_dir.clone()),
+                    verify_input: None,
+                    verify_input_ports: BTreeMap::new(),
+                },
+            )
+            .unwrap_or_else(|e| panic!("wasm compile failed for {label}: {}", e.message));
+            let wasm_path = wasm_report.artifact_path.unwrap();
+            let wasm_bytes = std::fs::read(&wasm_path).unwrap();
+            let (import_count, exports) = parse_wasm_imports_and_exports(&wasm_bytes);
+            assert_eq!(
+                import_count, 0,
+                "compiled WASM for {label} must have 0 host imports"
+            );
+            assert!(exports.iter().any(|e| e == "mw_stream_begin"));
+
+            if has_node {
+                let mut node_cmd = Command::new("node");
+                node_cmd
+                    .arg("-e")
+                    .arg(stream_probe_js)
+                    .arg(&wasm_path)
+                    .arg(&expected_sha)
+                    .arg(expected_bytes.len().to_string())
+                    .arg("13");
+                for (name, path) in &ports {
+                    node_cmd.arg(format!("{name}={}", path.display()));
+                }
+                let node_res = node_cmd.output().unwrap();
+                assert!(
+                    node_res.status.success(),
+                    "wasm 13-byte stream check failed for {label}:\nstdout={}\nstderr={}",
+                    String::from_utf8_lossy(&node_res.stdout),
+                    String::from_utf8_lossy(&node_res.stderr)
+                );
+            }
         }
     }
 }
