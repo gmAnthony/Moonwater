@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent SAMv1 §5.2 (.bai) & CSIv1 (.csi) reference oracle + samtools index check for moonwater.bam-index (0.1.0)."""
+"""Independent SAMv1 §5.2 (.bai) & CSIv1 (.csi) reference oracle + samtools index check for moonwater.bam-index (1.0.0)."""
 
 from __future__ import annotations
 
@@ -446,7 +446,7 @@ def main() -> int:
 
     # 4. Native == Browser WASM (moonwater-stream-v1, zero host imports) byte-for-byte parity (.bai & .csi).
     node = shutil.which("node")
-    wasm_path = ROOT / "web" / "public" / "catalog" / "assets" / "moonwater.bam-index" / "0.1.0" / "moonwater_bam_index_wasm.wasm"
+    wasm_path = ROOT / "web" / "public" / "catalog" / "assets" / "moonwater.bam-index" / "1.0.0" / "moonwater_bam_index_wasm.wasm"
     if node and wasm_path.is_file():
         node_script = r"""
 const fs = require('node:fs');

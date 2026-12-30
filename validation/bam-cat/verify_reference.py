@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent reference & differential samtools cat verification for moonwater.bam-cat (0.1.0)."""
+"""Independent reference & differential samtools cat verification for moonwater.bam-cat (1.0.0)."""
 
 from __future__ import annotations
 
@@ -327,7 +327,7 @@ def main() -> int:
 
     # 4. Native == Browser WASM (moonwater-stream-v2, zero host imports) byte-for-byte parity.
     node = shutil.which("node")
-    wasm_path = ROOT / "web" / "public" / "catalog" / "assets" / "moonwater.bam-cat" / "0.1.0" / "moonwater_bam_cat_wasm.wasm"
+    wasm_path = ROOT / "web" / "public" / "catalog" / "assets" / "moonwater.bam-cat" / "1.0.0" / "moonwater_bam_cat_wasm.wasm"
     if node and wasm_path.is_file():
         node_script = r"""
 const fs = require('node:fs');

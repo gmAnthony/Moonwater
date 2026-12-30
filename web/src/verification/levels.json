@@ -33,7 +33,7 @@
       "id": "moonwater.bam-cat",
       "name": "bam-cat",
       "domain": "alignments",
-      "maturity": "experimental",
+      "maturity": "released",
       "unitTests": 8,
       "oracle": "validation/bam-cat/verify_reference.py",
       "crossCheck": [
@@ -89,7 +89,7 @@
       "id": "moonwater.bam-index",
       "name": "bam-index",
       "domain": "alignments",
-      "maturity": "experimental",
+      "maturity": "released",
       "unitTests": 13,
       "oracle": "validation/bam-index/verify_reference.py",
       "crossCheck": [
@@ -542,7 +542,7 @@
       "name": "seq-stats",
       "domain": "sequence",
       "maturity": "released",
-      "unitTests": 22,
+      "unitTests": 23,
       "oracle": "validation/seq-stats/verify_reference.py",
       "crossCheck": [
         "seqkit"

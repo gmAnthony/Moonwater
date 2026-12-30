@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.bam-index`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bam-index-v1.md` (ADR-0026)
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional format adapter reusing `moonwater-bamio` (ADR-0004/ADR-0012
@@ -9,10 +9,10 @@
 //! Provenance notice: This crate is designed to be inspected and copied
 //! directly into your own codebase. If you modify these files, update their
 //! provenance identifiers—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 //!
 //! Single-pass streaming SAMv1 §5.2 `.bai` and CSIv1 `.csi` BAM indexer with
-//! strict coordinate sort-order verification (`moonwater.bam-index@0.1.0`).
+//! strict coordinate sort-order verification (`moonwater.bam-index@1.0.0`).
 //!
 //! Streams a SAMv1 §4.1 BGZF-compressed SAMv1 §4.2 binary BAM file in a single
 //! forward pass, tracks exact 48+16-bit BGZF virtual offsets, verifies strict
@@ -83,7 +83,7 @@ impl IndexFormat {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bam-index@0.1.0`.
+/// Explicit scientific configuration for `moonwater.bam-index@1.0.0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Target binary index format (`"bai"` or `"csi"`).
@@ -1014,7 +1014,7 @@ enum BamParsePhase {
     Records,
 }
 
-/// Single-pass streaming BAM indexer (`moonwater.bam-index@0.1.0`).
+/// Single-pass streaming BAM indexer (`moonwater.bam-index@1.0.0`).
 pub struct BamIndexStream {
     config: Config,
     limits: Limits,

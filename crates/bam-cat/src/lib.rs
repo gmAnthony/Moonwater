@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.bam-cat`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bam-cat-v1.md` (ADR-0026)
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional format adapter reusing `moonwater-bamio` (ADR-0004/ADR-0012
@@ -9,7 +9,7 @@
 //! Provenance notice: This crate is designed to be inspected and copied
 //! directly into your own codebase. If you modify these files, update their
 //! provenance identifiers—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 
 #![forbid(unsafe_code)]
 

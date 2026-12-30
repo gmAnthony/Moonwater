@@ -1,7 +1,7 @@
 # ADR-0035: `v1.8.0` Tier A `0.1.0 → 1.0.0` Graduation for `bam-cat`, `bam-index`, and `bam-cat-and-index`
 
 - **Date:** 2026-12-30
-- **Status:** Proposed (Gates 1–5 complete with measured evidence; awaiting explicit human maintainer Gate 6 sign-off under Constitution Article 12 before executing the `0.1.0 → 1.0.0` version bump)
+- **Status:** Accepted (Explicit human maintainer Gate 6 sign-off recorded on 2026-12-30 under Constitution Article 12; `moonwater.bam-cat`, `moonwater.bam-index`, and `recipes/bam-cat-and-index.json` graduated from `0.1.0` to `1.0.0` `released`)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Milestone:** [Goal 4: Full-catalog 1.0.0 verification & continuous evidence](https://github.com/gmAnthony/Moonwater/milestone/4) (`v1.8.0`)
 - **Scope:** `crates/bam-cat` (+ `-wasm`), `crates/bam-index` (+ `-wasm`), `recipes/bam-cat-and-index.json`, `benchmarks/run_bam_cat_index_large_bench.py`, `benchmarks/results/v1.8.0-bam-cat-index-large.{json,md}`, `web/e2e/browser-benchmark.spec.ts`, `benchmarks/results/v1.8.0-browser-opfs-bench.{json,md}`, `validation/invariance/verify_reference.py`
@@ -88,10 +88,10 @@ Recorded via `MOONWATER_WRITE_BROWSER_BENCH=1 npx playwright test e2e/browser-be
 
 ---
 
-## 3. Proposed Decision (Awaiting Gate 6 Maintainer Sign-Off)
+## 3. Decision (Accepted 2026-12-30 — Gate 6 Approved)
 
-Upon explicit maintainer sign-off on Gate 6:
+With explicit maintainer sign-off on Gate 6:
 
 1. Promote `moonwater.bam-cat`, `moonwater.bam-index`, and `recipes/bam-cat-and-index.json` from `0.1.0` (`experimental`) to **`1.0.0` (`released`)** under Constitution Article 12 SemVer guarantees (retaining `scientificValidation: "not-provided"`).
-2. Re-seal the catalog under pinned Rust `1.97.0` and cut release `v1.8.0` once any remaining Goal 4 optimizations or open PRs are merged.
+2. Re-seal the catalog under pinned Rust `1.97.0` with updated manifests, copyable source provenance headers, CLI/Python/`@moonwater/wasm` tests, and browser E2E checks.
 3. Preserve all constitutional invariants: `0` new external Rust crates, `#![forbid(unsafe_code)]`, `0` WASM host imports, offline deterministic execution, and honest reporting of throughput and format trade-offs.
