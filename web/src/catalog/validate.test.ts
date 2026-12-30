@@ -53,7 +53,7 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.7.0 release snapshot with 42 released 1.0.0 tools, 2 experimental 0.1.0 tools (bam-cat, bam-index), 16 released 1.0.0 recipes, and 1 experimental 0.1.0 recipe (bam-cat-and-index)', async () => {
+  it('publishes official v1.7.0 release snapshot with 42 released 1.0.0 tools, 4 experimental 0.1.0 tools (bam-cat, bam-index, bed-subtract, fasta-index), 16 released 1.0.0 recipes, and 1 experimental 0.1.0 recipe (bam-cat-and-index)', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
     expect(snapshot.snapshotId).toBe('v1.7.0');
 
@@ -64,6 +64,8 @@ describe('shipped catalog', () => {
     expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
       'moonwater.bam-cat@0.1.0',
       'moonwater.bam-index@0.1.0',
+      'moonwater.bed-subtract@0.1.0',
+      'moonwater.fasta-index@0.1.0',
     ]);
 
     const releasedRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'released');
@@ -298,11 +300,11 @@ describe('catalog base URL helpers', () => {
     expect(() => catalogAssetUrl('https://example.test/a.wasm', '/')).toThrow(/Unsafe catalog path/);
   });
 
-  it('seals valid documentation.dataFlow profiles onto all 44 tools in public catalog', async () => {
+  it('seals valid documentation.dataFlow profiles onto all 46 tools in public catalog', async () => {
     type DocEntry = { id: string; dataFlow?: { inputPorts: Array<{ port: string }> } };
     type ToolEntry = { documentationRef: string; inputs: Array<{ name: string }> };
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.tools.length).toBe(44);
+    expect(snapshot.tools.length).toBe(46);
     const docs = (documents.documentation ?? []) as DocEntry[];
     const docById = new Map<string, DocEntry>(docs.map((doc) => [doc.id, doc]));
     for (const tool of snapshot.tools as ToolEntry[]) {

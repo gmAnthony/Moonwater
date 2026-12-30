@@ -1,7 +1,7 @@
 # ADR-0033: Goal 5 Wave A — Indexing, Interval Subtraction, and VCF Concatenation/Query Glue
 
-- **Date:** 2026-12-29
-- **Status:** Proposed (Draft contracts awaiting maintainer approval under Constitution Article 12 before any implementation begins)
+- **Date:** 2026-12-29 (Accepted 2026-12-30)
+- **Status:** Accepted (All five §4 contract decisions approved by maintainer on 2026-12-30)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Milestone:** [Goal 5: Long-read & oncology pipeline plumbing completeness](https://github.com/gmAnthony/Moonwater/milestone/5) (Wave A)
 - **Scope:** Five new Tier A `0.1.0` (`experimental`) microtools (`moonwater.bed-subtract`, `moonwater.fasta-index`, `moonwater.tabix-index`, `moonwater.vcf-concat`, `moonwater.vcf-query`), their `-wasm` streaming targets, CLI wiring, independent Python reference oracles, live differential/fuzz suites against `bedtools`, `samtools`, `tabix`, and `bcftools`, and Lean 4 specification proofs.
@@ -165,15 +165,15 @@ After `v1.7.0` (44 tools, 17 recipes), Moonwater covers core FASTA/FASTQ, BED, V
 
 ---
 
-## 4. Open Contract Decisions for Maintainer Approval
+## 4. Approved Contract Decisions
 
-Before any Wave A Rust implementation begins, please confirm or adjust these five specific contract choices:
+All five contract decisions were approved by the maintainer on 2026-12-30:
 
-1. **`bed-subtract` — `minOverlapFraction` semantics under `mode: "trim"`:** Should `minOverlapFraction` apply to the *union* of all `b` intervals overlapping `a` (proposed above, matching `bedtools subtract -f` when `b` is merged), or per individual `b` record? (Recommended: union of merged `b` so `bed-subtract` depends strictly on the mathematical point-set of `b` and satisfies exact set-algebra laws.)
-2. **`fasta-index` — `allowEmptySequences` default:** Default `false` (fail closed on 0-bp FASTA entries) or `true` (emit `0\tOFFSET\t0\t0`, matching `samtools faidx`)? (Recommended: `false` to fail closed on accidental blank contigs, with opt-in `true` for exact `samtools faidx` compatibility.)
-3. **`tabix-index` — symbolic VCF `INFO/END`:** For symbolic VCF records (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`), should `tabix-index` use `INFO/END` as the interval end coordinate (matching htslib `tabix -p vcf`), and fail closed if `INFO/END < POS`? (Recommended: yes.)
-4. **`vcf-concat` — `headerPolicy: "strict"` vs. header merging:** Should `vcf-concat` stay strictly single-pass `O(1)`-RAM by emitting shard #1's header verbatim (proposed above, matching `bam-cat` in ADR-0026), rather than buffering all shards to union `##contig` headers? (Recommended: yes — preserves browser `O(1)`-RAM streaming via `moonwater-stream-v2`.)
-5. **`vcf-query` — `SAMPLE` column placement in `sampleMode: "long"`:** Should `"SAMPLE"` be an explicit selector in `columns` (required when `sampleMode == "long"`), or auto-inserted? (Recommended: explicit `"SAMPLE"` selector when `sampleMode == "long"` so `columns` is the 100% literal, self-documenting output header with zero hidden columns.)
+1. **`bed-subtract` — `minOverlapFraction` semantics under `mode: "trim"` (Approved):** `minOverlapFraction` applies to the **union** of all merged `b` intervals overlapping `a`, evaluated via exact 128-bit integer cross-multiplication (`overlap_bases * den >= a_len * num`) so `bed-subtract` depends strictly on the mathematical point-set of `b`.
+2. **`fasta-index` — `allowEmptySequences` default (Approved):** Defaults to `false` (fail closed with `empty_sequence` on 0-bp FASTA entries), with opt-in `true` emitting `NAME\t0\tOFFSET\t0\t0` for exact `samtools faidx` compatibility.
+3. **`tabix-index` — symbolic VCF `INFO/END` (Approved):** Uses `INFO/END` as the interval end coordinate for symbolic VCF records (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`), failing closed if `INFO/END < POS`.
+4. **`vcf-concat` — `headerPolicy: "strict"` vs. header merging (Approved):** Remains strictly single-pass `O(1)`-RAM by emitting shard #1's header verbatim (matching `bam-cat` in ADR-0026) and validating subsequent shards' sample columns and header definitions without buffering all shards.
+5. **`vcf-query` — `SAMPLE` column placement in `sampleMode: "long"` (Approved):** `"SAMPLE"` is an explicit selector in `columns` when `sampleMode == "long"` so `columns` is the 100% literal output header with zero hidden columns.
 
 ---
 

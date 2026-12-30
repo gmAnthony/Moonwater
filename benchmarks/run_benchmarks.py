@@ -4299,6 +4299,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.bed-",
     "moonwater.bgzf-",
     "moonwater.chrom-",
+    "moonwater.fasta-",
     "moonwater.fastq-",
     "moonwater.gff-",
     "moonwater.gzip-",

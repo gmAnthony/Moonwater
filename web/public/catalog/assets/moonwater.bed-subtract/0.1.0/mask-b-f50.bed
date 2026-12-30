@@ -1,0 +1,4 @@
+chr1	200	300	repeat_1
+chr1	400	650	low_mappability
+chr1	880	1020	blacklist_region
+chr2	100	150	homopolymer

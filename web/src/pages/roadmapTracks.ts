@@ -213,6 +213,20 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     targetRelease: 'v1.8.0',
     remainingGate: 'Multi-cohort .bai / .csi differential burn-in vs samtools index & htslib region queries (Gate 5)',
   },
+  'moonwater.bed-subtract': {
+    tier: 'Tier A',
+    adrId: 'ADR-0033',
+    adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-cohort BED3+ differential burn-in vs bedtools subtract & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.fasta-index': {
+    tier: 'Tier A',
+    adrId: 'ADR-0033',
+    adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Large reference FASTA .fai burn-in vs samtools faidx & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
 };
 
 const DEFAULT_GRADUATION_META: GraduationTrackMeta = {

@@ -387,6 +387,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-subtract"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-subtract-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-subtract",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-windows"
 version = "1.0.0"
 dependencies = [
@@ -466,10 +481,12 @@ dependencies = [
  "moonwater-bed-sample",
  "moonwater-bed-slop",
  "moonwater-bed-stats",
+ "moonwater-bed-subtract",
  "moonwater-bed-windows",
  "moonwater-bedio",
  "moonwater-bgzf-compress",
  "moonwater-chrom-rename",
+ "moonwater-fasta-index",
  "moonwater-fastq-pair-check",
  "moonwater-gff-stats",
  "moonwater-gff-to-bed",
@@ -493,6 +510,18 @@ dependencies = [
  "moonwater-vcf-stats",
  "moonwater-vcf-to-bcf",
  "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-fasta-index"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-fasta-index-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-fasta-index",
+ "moonwater-wasm-abi",
 ]
 
 [[package]]

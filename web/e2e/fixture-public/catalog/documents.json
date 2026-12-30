@@ -86,6 +86,10 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.bed-subtract",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bed-windows",
       "defaultVersion": "1.0.0"
     },
@@ -96,6 +100,10 @@
     {
       "id": "moonwater.chrom-rename",
       "defaultVersion": "1.0.0"
+    },
+    {
+      "id": "moonwater.fasta-index",
+      "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.fastq-pair-check",
@@ -1439,6 +1447,67 @@
       "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
     },
     {
+      "id": "doc.moonwater.bed-subtract.0.1.0",
+      "title": "BED interval subtract 0.1.0",
+      "whenToUse": "Use it to subtract low-complexity, blacklist, or exclusion BED3+ regions (port `b`) from query BED3+ intervals (port `a`) offline in CLI or browser WASM, emitting trimmed fragments (`trim`) or dropping covered records (`remove_entire`) with exact 128-bit union overlap fraction thresholds.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) BED streams directly without decompressing first (or passing --decompress-port in moonwater CLI).",
+      "assumptions": [
+        "Both ports `b` and `a` are plain-text BED3+ streams conforming to moonwater-bedio (0-based half-open [start, end) with start < end, compressed magic rejected at byte 0).",
+        "Port `b` is ingested first and merged per chromosome into canonical disjoint half-open intervals; port `a` is then streamed in O(1) per-record memory.",
+        "minOverlapFraction is evaluated on the exact union of all merged `b` intervals overlapping `a` using 128-bit integer cross-multiplication (overlap_bases * den >= a_len * num, ADR-0033 §4 Decision 1).",
+        "When preserveExtraColumns is true, BED4+ columns from `a` are preserved verbatim on every emitted fragment."
+      ],
+      "limitations": [
+        "Materializes merged exclusion intervals from port `b` in memory (`O(|merged(B)|)`) before streaming `a`.",
+        "Zero external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Experimental 0.1.0 contract (ADR-0033); scientificValidation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-subtract-v1.md",
+          "note": "Approved 0.1.0 contract (ADR-0033) for moonwater.bed-subtract."
+        },
+        {
+          "label": "docs/decisions/0033-goal-5-wave-a-indexing-and-interval-vcf-glue.md",
+          "note": "ADR-0033 recording Goal 5 Wave A contracts and approved §4 decisions."
+        },
+        {
+          "label": "validation/bed-subtract/verify_reference.py",
+          "note": "Independent pure-Python exact interval-subtraction oracle with live bedtools subtract cross-check."
+        }
+      ],
+      "complexity": {
+        "summary": "Sorts and merges port `b` per chromosome, then binary-searches overlaps per streamed `a` record",
+        "time": "O(M log M + N log M + F_out)",
+        "space": "O(M)",
+        "variables": [
+          "M = number of intervals in port `b`",
+          "N = number of intervals in port `a`",
+          "F_out = total surviving output fragments"
+        ],
+        "note": "Streams port `a` record-by-record in O(1) per-record RAM once `b` is indexed."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "b",
+            "role": "materialize-index"
+          },
+          {
+            "port": "a",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "incremental-records",
+        "pipelineBreaker": false,
+        "volumeProfile": "filtering",
+        "computeWeight": "light",
+        "hostGuidance": "Feed port `b` to EOF first (materializing canonical disjoint exclusion intervals), then stream `a` record-by-record with a 256 KiB BufReader/BufWriter."
+      },
+      "markdown": "Zero-dependency exact half-open BED3+ interval subtraction (`A \\ B`, `moonwater-bed-subtract`, ADR-0033).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.bed-subtract --out <DIR>`.\n- **Exact set-algebra semantics**: canonicalizes `b` per chromosome, supports `trim` and `remove_entire` (`-A`), evaluates `minOverlapFraction` on the exact union of merged `b` using 128-bit integer arithmetic, and preserves BED4+ columns.\n- **Streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"b\",\"a\"]` streaming `a` in `O(1)` per-record RAM."
+    },
+    {
       "id": "doc.moonwater.bed-windows.1.0.0",
       "title": "BED genome windows 1.0.0",
       "whenToUse": "Use it to deterministically partition every chromosome in a UCSC .chrom.sizes or SAMtools .fa.fai genome table into contiguous tiling, overlapping sliding (Decision 1A: stops as soon as end == chrom_len without redundant proper-subset trailing windows), or gapped 0-based half-open BED3/BED4 windows. You can also copy crates/bed-windows/src/lib.rs directly into your Rust codebase.",
@@ -1608,6 +1677,62 @@
         "hostGuidance": "Drain TSV `aliases` first (O(num_aliases) map), then stream `input` records with immediate chunk output; pass 256 KiB BufReader/BufWriter and honor format=bed|vcf|gff|chrom_sizes."
       },
       "markdown": "Exact, zero-dependency chromosome/contig renamer (`moonwater-chrom-rename`).\n\n- **Pure Rust `std` only (0 dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.chrom-rename --out <DIR>`.\n- **Multi-input WebAssembly (`moonwater-abi-v2`, 0 host imports)**: accepts named ports `input` and `aliases`.\n- **Explicit format & fail-closed guardrails**: supports `bed`, `vcf` (rewriting `##contig=<...,ID=OLD,...>`), `gff` (rewriting `##sequence-region` and stopping cleanly at `##FASTA`), and `chrom_sizes` (2-col `.chrom.sizes` and 5-col `.fa.fai`, rejecting duplicate output contigs).\n- **Decision 4A dynamic port typing**: in recipes and the Visual Recipe Composer, `input` and `renamed` resolve directly to BED3+, VCF4, GFF3/GTF, or chrom.sizes based on `config.format`."
+    },
+    {
+      "id": "doc.moonwater.fasta-index.0.1.0",
+      "title": "FASTA index builder (.fai) 0.1.0",
+      "whenToUse": "Use it to build a standard 5-column SAMtools/htslib .fai index (NAME, LENGTH, OFFSET, LINEBASES, LINEWIDTH) in a single O(1)-RAM streaming pass over a plain-text FASTA reference file in CLI pipelines or offline in browser WebAssembly.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bgz/.bz2/.xz/.zst) FASTA streams directly without decompressing first, and do not feed ragged-wrap FASTA files whose interior sequence lines vary in width (random-access .fai offset math requires uniform interior line widths).",
+      "assumptions": [
+        "Input is plain-text FASTA with LF or CRLF line endings and UTF-8 header lines; compressed streams are rejected fail-closed at byte 0 (compressed_input).",
+        "NAME is the first ASCII whitespace-delimited token after `>` and must be non-empty and unique across the file.",
+        "Every non-final sequence line of a contig must share identical LINEBASES and identical LINEWIDTH (mixing LF/CRLF or inconsistent interior wrapping fails closed with inconsistent_line_width).",
+        "By default (allowEmptySequences=false, ADR-0033 §4 Decision 2), 0-bp FASTA entries fail closed with empty_sequence; setting allowEmptySequences=true emits NAME\\t0\\tOFFSET\\t0\\t0."
+      ],
+      "limitations": [
+        "Zero dependencies (Rust std only, 0 external crates, 0 internal crates) and #![forbid(unsafe_code)].",
+        "Experimental 0.1.0 contract (ADR-0033); scientificValidation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/fasta-index-v1.md",
+          "note": "Approved 0.1.0 contract (ADR-0033) for moonwater.fasta-index."
+        },
+        {
+          "label": "docs/decisions/0033-goal-5-wave-a-indexing-and-interval-vcf-glue.md",
+          "note": "ADR-0033 recording Goal 5 Wave A contracts and approved §4 decisions."
+        },
+        {
+          "label": "validation/fasta-index/verify_reference.py",
+          "note": "Independent pure-Python FASTA .fai oracle with live samtools faidx cross-check."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass streaming byte scanner over FASTA lines -> exact 5-column .fai TSV emission per contig",
+        "time": "O(B_in)",
+        "space": "O(C_names + L_max)",
+        "variables": [
+          "B_in = total FASTA bytes scanned",
+          "C_names = set of seen contig names for duplicate rejection",
+          "L_max = longest single line buffered"
+        ],
+        "note": "Emits each contig's .fai row as soon as the next header or EOF arrives, keeping peak RAM bounded to contig names and one line buffer."
+      },
+      "dataFlow": {
+        "memoryClass": "O(1)-streaming",
+        "inputPorts": [
+          {
+            "port": "fasta",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "incremental-records",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "light",
+        "hostGuidance": "Stream arbitrary-sized plain-text FASTA references in chunks via moonwater-stream-v1 (File.slice() in browser WASM) to generate .fai indexes offline."
+      },
+      "markdown": "Zero-dependency single-pass streaming FASTA `.fai` index builder (`moonwater-fasta-index`, ADR-0033).\n\n- **Zero dependencies (`std` only, `#![forbid(unsafe_code)]`)**: copy `lib.rs` directly or run `moonwater vendor moonwater.fasta-index --out <DIR>`.\n- **Byte-exact `samtools faidx` parity**: emits standard 5-column `NAME\\tLENGTH\\tOFFSET\\tLINEBASES\\tLINEWIDTH` TSV on LF and CRLF references while failing closed on ragged wrapping, blank lines, duplicate contig names, or compressed streams.\n- **Streaming WASM (`moonwater-abi-v1` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"fasta\"]`."
     },
     {
       "id": "doc.moonwater.fastq-pair-check.1.0.0",
@@ -3665,6 +3790,43 @@
       "fields": []
     },
     {
+      "id": "schema.moonwater.bed-subtract.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "values": [
+            "trim",
+            "remove_entire"
+          ],
+          "default": "trim"
+        },
+        {
+          "name": "minOverlapFraction",
+          "kind": "string",
+          "nullable": true,
+          "minLength": 1,
+          "maxLength": 24,
+          "default": null
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "preserveExtraColumns",
+          "kind": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bed-windows.v1",
       "version": "1",
       "fields": [
@@ -3742,6 +3904,17 @@
             "drop"
           ],
           "default": "reject"
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.fasta-index.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "allowEmptySequences",
+          "kind": "boolean",
+          "default": false
         }
       ]
     },
@@ -8236,6 +8409,12 @@
       "note": "Cross-checked byte-for-byte against validation/bed-stats/verify_reference.py and a brute-force coordinate-set oracle. Component conformance only."
     },
     {
+      "id": "suite.bed-subtract-v1",
+      "version": "1",
+      "name": "bed-subtract v1 independent reference & bedtools suite",
+      "note": "Verified byte-for-byte against validation/bed-subtract/verify_reference.py and live bedtools subtract v2.31.1 across trim/remove_entire modes, union minOverlapFraction, BED4+ preservation, and contig-mismatch guardrails. Component conformance only."
+    },
+    {
       "id": "suite.bed-windows-v1",
       "version": "1",
       "name": "bed-windows v1 independent reference suite",
@@ -8252,6 +8431,12 @@
       "version": "1",
       "name": "chrom-rename v1 independent reference suite",
       "note": "Cross-checked byte-for-byte against validation/chrom-rename/verify_reference.py across BED, VCF, GFF3, and .fa.fai/chrom.sizes, all 3 unmapped policies, CLI, and WASM moonwater-abi-v2. Component conformance only."
+    },
+    {
+      "id": "suite.fasta-index-v1",
+      "version": "1",
+      "name": "fasta-index v1 samtools faidx & independent reference suite",
+      "note": "Verified byte-for-byte against live samtools faidx 1.19.2 and validation/fasta-index/verify_reference.py across LF/CRLF references, fail-closed width/blank-line/duplicate guards, and native/WASM chunk invariance. Component conformance only."
     },
     {
       "id": "suite.fastq-pair-check-v1",
@@ -8472,6 +8657,10 @@
       "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bed-subtract-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-subtract-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bed-windows-wasm.1.0.0",
       "summary": "Release build of moonwater-bed-windows-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -8482,6 +8671,10 @@
     {
       "id": "manifest.chrom-rename-wasm.1.0.0",
       "summary": "Release build of moonwater-chrom-rename-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.fasta-index-wasm.0.1.0",
+      "summary": "Release build of moonwater-fasta-index-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, zero deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.fastq-pair-check-wasm.1.0.0",
@@ -8672,6 +8865,10 @@
     {
       "id": "semantic.genomics.chrom-alias-map-v1",
       "summary": "Plain-text 2-column tab-separated chromosome alias map (old_name\\tnew_name); blank and '#' comment lines skipped, duplicate keys and whitespace/empty names rejected."
+    },
+    {
+      "id": "semantic.sequence.fasta-fai-v1",
+      "summary": "5-column tab-separated SAMtools/htslib FASTA index (NAME, LENGTH, OFFSET, LINEBASES, LINEWIDTH) terminated by \\n."
     },
     {
       "id": "semantic.sequence.plain-text-fasta-or-fastq",
@@ -8962,6 +9159,10 @@
       "markdown": "Run locally with `cargo run -p moonwater-bed-stats -- < intervals.bed` or `moonwater run moonwater.bed-stats --config '{}' --input intervals.bed`, or verify via `python3 validation/bed-stats/verify_reference.py`."
     },
     {
+      "id": "doc.command.bed-subtract-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-subtract -- -a targets-a.bed -b mask-b.bed` or `moonwater run moonwater.bed-subtract --input-port b=mask-b.bed --input-port a=targets-a.bed`, or verify via `python3 validation/bed-subtract/verify_reference.py`."
+    },
+    {
       "id": "doc.command.bed-windows-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-windows -- --window-size 50 < genome.chrom.sizes`, `moonwater bed-windows --window-size 50 --step-size 25 --input genome.chrom.sizes`, or `moonwater run moonwater.bed-windows --config '{\"emitName\":false,\"minWindowSize\":1,\"stepSize\":50,\"windowSize\":50}' --input genome.chrom.sizes`, or verify via `python3 validation/bed-windows/verify_reference.py`."
     },
@@ -8972,6 +9173,10 @@
     {
       "id": "doc.command.chrom-rename-v1",
       "markdown": "Run locally with `cargo run -p moonwater-chrom-rename -- --format bed --aliases aliases.tsv --input sample.bed`, `moonwater chrom-rename --format bed --aliases aliases.tsv --input sample.bed`, or `moonwater run moonwater.chrom-rename --config '{\"format\":\"bed\",\"unmappedPolicy\":\"reject\"}' --input-port input=sample.bed --input-port aliases=aliases.tsv`, or verify via `python3 validation/chrom-rename/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.fasta-index-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-fasta-index -- reference.fa -o reference.fa.fai` or `moonwater run moonwater.fasta-index --input reference.fa --output reference.fa.fai`, or verify via `python3 validation/fasta-index/verify_reference.py`."
     },
     {
       "id": "doc.command.fastq-pair-check-v1",
@@ -10916,6 +11121,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.bed-subtract",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bed-windows",
         "version": "1.0.0"
       },
@@ -10932,6 +11144,13 @@
       "subject": {
         "id": "moonwater.chrom-rename",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.fasta-index",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

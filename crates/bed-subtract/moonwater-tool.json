@@ -1,0 +1,272 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bed-subtract",
+      "version": "0.1.0"
+    },
+    "name": "BED interval subtract",
+    "summary": "Zero-dependency exact half-open BED3+ interval subtraction (A \\ B) with trim/remove_entire modes, exact 128-bit union minOverlapFraction, BED4+ preservation, and contig-mismatch guardrail.",
+    "domain": "intervals",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "bed",
+      "bed3",
+      "subtract",
+      "mask",
+      "multi-input",
+      "streaming",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "b",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      },
+      {
+        "name": "a",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "subtracted",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bed-subtract.0.1.0",
+    "configSchemaRef": "schema.moonwater.bed-subtract.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "minOverlapFraction": null,
+      "mode": "trim",
+      "preserveExtraColumns": true
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bed-subtract.0.1.0",
+    "title": "BED interval subtract 0.1.0",
+    "whenToUse": "Use it to subtract low-complexity, blacklist, or exclusion BED3+ regions (port `b`) from query BED3+ intervals (port `a`) offline in CLI or browser WASM, emitting trimmed fragments (`trim`) or dropping covered records (`remove_entire`) with exact 128-bit union overlap fraction thresholds.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) BED streams directly without decompressing first (or passing --decompress-port in moonwater CLI).",
+    "assumptions": [
+      "Both ports `b` and `a` are plain-text BED3+ streams conforming to moonwater-bedio (0-based half-open [start, end) with start < end, compressed magic rejected at byte 0).",
+      "Port `b` is ingested first and merged per chromosome into canonical disjoint half-open intervals; port `a` is then streamed in O(1) per-record memory.",
+      "minOverlapFraction is evaluated on the exact union of all merged `b` intervals overlapping `a` using 128-bit integer cross-multiplication (overlap_bases * den >= a_len * num, ADR-0033 §4 Decision 1).",
+      "When preserveExtraColumns is true, BED4+ columns from `a` are preserved verbatim on every emitted fragment."
+    ],
+    "limitations": [
+      "Materializes merged exclusion intervals from port `b` in memory (`O(|merged(B)|)`) before streaming `a`.",
+      "Zero external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+      "Experimental 0.1.0 contract (ADR-0033); scientificValidation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bed-subtract-v1.md",
+        "note": "Approved 0.1.0 contract (ADR-0033) for moonwater.bed-subtract."
+      },
+      {
+        "label": "docs/decisions/0033-goal-5-wave-a-indexing-and-interval-vcf-glue.md",
+        "note": "ADR-0033 recording Goal 5 Wave A contracts and approved §4 decisions."
+      },
+      {
+        "label": "validation/bed-subtract/verify_reference.py",
+        "note": "Independent pure-Python exact interval-subtraction oracle with live bedtools subtract cross-check."
+      }
+    ],
+    "complexity": {
+      "summary": "Sorts and merges port `b` per chromosome, then binary-searches overlaps per streamed `a` record",
+      "time": "O(M log M + N log M + F_out)",
+      "space": "O(M)",
+      "variables": [
+        "M = number of intervals in port `b`",
+        "N = number of intervals in port `a`",
+        "F_out = total surviving output fragments"
+      ],
+      "note": "Streams port `a` record-by-record in O(1) per-record RAM once `b` is indexed."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "b",
+          "role": "materialize-index"
+        },
+        {
+          "port": "a",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "light",
+      "hostGuidance": "Feed port `b` to EOF first (materializing canonical disjoint exclusion intervals), then stream `a` record-by-record with a 256 KiB BufReader/BufWriter."
+    },
+    "markdown": "Zero-dependency exact half-open BED3+ interval subtraction (`A \\ B`, `moonwater-bed-subtract`, ADR-0033).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.bed-subtract --out <DIR>`.\n- **Exact set-algebra semantics**: canonicalizes `b` per chromosome, supports `trim` and `remove_entire` (`-A`), evaluates `minOverlapFraction` on the exact union of merged `b` using 128-bit integer arithmetic, and preserves BED4+ columns.\n- **Streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"b\",\"a\"]` streaming `a` in `O(1)` per-record RAM."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bed-subtract.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "mode",
+        "kind": "enum",
+        "values": [
+          "trim",
+          "remove_entire"
+        ],
+        "default": "trim"
+      },
+      {
+        "name": "minOverlapFraction",
+        "kind": "string",
+        "nullable": true,
+        "minLength": 1,
+        "maxLength": 24,
+        "default": null
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "preserveExtraColumns",
+        "kind": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bed-subtract-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bed-subtract -- -a targets-a.bed -b mask-b.bed` or `moonwater run moonwater.bed-subtract --input-port b=mask-b.bed --input-port a=targets-a.bed`, or verify via `python3 validation/bed-subtract/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bed-subtract-v1",
+    "version": "1",
+    "name": "bed-subtract v1 independent reference & bedtools suite",
+    "note": "Verified byte-for-byte against validation/bed-subtract/verify_reference.py and live bedtools subtract v2.31.1 across trim/remove_entire modes, union minOverlapFraction, BED4+ preservation, and contig-mismatch guardrails. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bed-subtract/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bed-subtract-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bed_subtract_wasm.wasm",
+    "assetName": "moonwater_bed_subtract_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bed-subtract-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bed-subtract-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bed-subtract-trim",
+      "label": "Subtract exclusion mask from BED6 targets (trim mode, BED4+ preserved)",
+      "inputPaths": {
+        "b": "fixtures/mask-b.bed",
+        "a": "fixtures/targets-a.bed"
+      },
+      "assetNames": {
+        "b": "mask-b.bed",
+        "a": "targets-a.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minOverlapFraction": null,
+        "mode": "trim",
+        "preserveExtraColumns": true
+      },
+      "expectedPath": "fixtures/expected-trim.bed",
+      "expectedAssetName": "expected-trim.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-subtract-trim",
+        "detailsAssetName": "evidence-trim.json",
+        "referenceName": "bedtools-subtract-and-python-oracle",
+        "referenceVersion": "bedtools-2.31.1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Byte-for-byte identical to bedtools subtract v2.31.1 and independent Python oracle. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-subtract-remove-f50",
+      "label": "Drop targets with >=50% union overlap (remove_entire, minOverlapFraction=0.5)",
+      "inputPaths": {
+        "b": "fixtures/mask-b.bed",
+        "a": "fixtures/targets-a.bed"
+      },
+      "assetNames": {
+        "b": "mask-b-f50.bed",
+        "a": "targets-a-f50.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minOverlapFraction": "0.5",
+        "mode": "remove_entire",
+        "preserveExtraColumns": true
+      },
+      "expectedPath": "fixtures/expected-remove-entire-f50.bed",
+      "expectedAssetName": "expected-remove-entire-f50.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-subtract-remove-f50",
+        "detailsAssetName": "evidence-remove-f50.json",
+        "referenceName": "moonwater-bed-subtract-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified against independent Python exact rational oracle under ADR-0033 §4 Decision 1 (union of merged B). Component conformance only."
+      }
+    }
+  ]
+}

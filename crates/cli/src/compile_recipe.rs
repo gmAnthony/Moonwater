@@ -1382,6 +1382,44 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
+        ("moonwater.bed-subtract", "0.1.0") => (
+            true,
+            r#"{
+    let config = moonwater_bed_subtract::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bed_subtract::Limits::new(limits.max_line_bytes, limits.max_records);
+    let b_reader = inputs.remove("b").ok_or_else(|| RunnerError::usage("missing required input port `b`").with_port("b"))?;
+    let a_reader = inputs.remove("a").ok_or_else(|| RunnerError::usage("missing required input port `a`").with_port("a"))?;
+    moonwater_bed_subtract::subtract_intervals(b_reader, a_reader, &mut writer, &config, &lim).map(|_| ()).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else if err.exit_code() == 1 {
+            RunnerError::io(err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+        }
+    })
+}"#,
+        ),
+        ("moonwater.fasta-index", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_fasta_index::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_fasta_index::Limits::new(limits.max_line_bytes, limits.max_records);
+    moonwater_fasta_index::index_fasta(reader, &mut writer, &config, &lim).map(|_| ()).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else if err.exit_code() == 1 {
+            RunnerError::io(err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+        }
+    })
+}"#,
+        ),
         ("moonwater.bed-slop", "1.0.0") => (
             true,
             r#"{
@@ -2043,6 +2081,22 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             init_expr: "{\n    let config = moonwater_bed_liftover::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bed_liftover::Limits::new(limits.max_line_bytes, limits.max_records, moonwater_bed_liftover::Limits::DEFAULT_MAX_CHAINS, moonwater_bed_liftover::Limits::DEFAULT_MAX_CHAIN_BLOCKS);\n    StepState::BedLiftover(TwoPortState::new(moonwater_bed_liftover::BedLiftoverStream::new(config, lim)))\n}",
             push_body: "s_opt.push(port, \"chains\", \"intervals\", chunk, target_out, |s, c| s.push_chains(c).map_err(map_stream_bed_liftover), |s, c, o| s.push_intervals(c, o).map_err(map_stream_bed_liftover))",
             end_body: "s_opt.end(port, \"chains\", \"intervals\", target_out, |s| s.end_chains().map_err(map_stream_bed_liftover), |s, c, o| s.push_intervals(c, o).map_err(map_stream_bed_liftover), |s, o| s.end_intervals(o).map_err(map_stream_bed_liftover), |s, o| s.finish(o).map_err(map_stream_bed_liftover))",
+        },
+        ("moonwater.bed-subtract", "0.1.0") => StreamToolSpec {
+            variant: "BedSubtract",
+            state_type: "TwoPortState<moonwater_bed_subtract::BedSubtractStream>",
+            err_mapper_def: "fn map_stream_bed_subtract(err: moonwater_bed_subtract::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else if err.exit_code() == 1 {\n        RunnerError::io(err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bed_subtract::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bed_subtract::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::BedSubtract(TwoPortState::new(moonwater_bed_subtract::BedSubtractStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"b\", \"a\", chunk, target_out, |s, c| s.push_b(c).map_err(map_stream_bed_subtract), |s, c, o| s.push_a(c, o).map_err(map_stream_bed_subtract))",
+            end_body: "s_opt.end(port, \"b\", \"a\", target_out, |s| s.end_b().map_err(map_stream_bed_subtract), |s, c, o| s.push_a(c, o).map_err(map_stream_bed_subtract), |s, o| s.end_a(o).map_err(map_stream_bed_subtract), |s, _o| s.finish().map(|_| ()).map_err(map_stream_bed_subtract))",
+        },
+        ("moonwater.fasta-index", "0.1.0") => StreamToolSpec {
+            variant: "FastaIndex",
+            state_type: "Option<moonwater_fasta_index::FastaIndexStream>",
+            err_mapper_def: "fn map_stream_fasta_index(err: moonwater_fasta_index::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else if err.exit_code() == 1 {\n        RunnerError::io(err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    }\n}",
+            init_expr: "{\n    let config = moonwater_fasta_index::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_fasta_index::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::FastaIndex(Some(moonwater_fasta_index::FastaIndexStream::new(config, lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_fasta_index)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map(|_| ()).map_err(map_stream_fasta_index)?; Ok(true) }",
         },
         ("moonwater.bed-map", "1.0.0") => StreamToolSpec {
             variant: "BedMap",
@@ -5529,8 +5583,8 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_codegen_supports_all_44_registered_tools() {
-        assert_eq!(TOOLS.len(), 44);
+    fn in_memory_codegen_supports_all_46_registered_tools() {
+        assert_eq!(TOOLS.len(), 46);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

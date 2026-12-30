@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 44,
+  totalTools: 46,
   releasedTools: 42,
-  experimentalTools: 2,
-  streamingTools: 34,
+  experimentalTools: 4,
+  streamingTools: 36,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 31,
@@ -323,6 +323,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     streamingInvariant: false,
     zeroHostImports: true,
   },
+  'moonwater.bed-subtract': {
+    standards: ['UCSC BED3+', 'Half-open [start, end)', 'Exact u128 union minOverlapFraction (ADR-0033)'],
+    differential: {
+      reference: 'bedtools subtract v2.31.1',
+      summary: 'Exact byte-for-byte trim and remove_entire parity vs bedtools subtract v2.31.1 across goldens and 25 randomized suites',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python exact-rational oracle (validation/bed-subtract/verify_reference.py) + live bedtools subtract & moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
   'moonwater.bed-windows': {
     standards: ['UCSC BED3+', '.chrom.sizes / FASTA .fai'],
     differential: {
@@ -348,6 +359,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   'moonwater.chrom-rename': {
     standards: ['UCSC BED / VCF / GFF3', 'Contig alias map'],
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.fasta-index': {
+    standards: ['GA4GH SAMtools .fai TSV', 'NCBI FASTA'],
+    differential: {
+      reference: 'samtools faidx 1.19.2',
+      summary: 'Exact byte-for-byte 5-column .fai parity vs samtools faidx 1.19.2 across LF/CRLF goldens and 20 randomized references',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python .fai oracle (validation/fasta-index/verify_reference.py) + live samtools faidx & moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },
