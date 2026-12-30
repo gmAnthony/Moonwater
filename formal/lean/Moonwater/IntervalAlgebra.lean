@@ -451,4 +451,242 @@ theorem slopInterval_contains (iv : Interval) (left right L : Nat) (h : iv.end_ 
     Nat.le_min.mpr ⟨Nat.le_add_right _ _, h⟩
   exact Nat.lt_of_lt_of_le he hmin
 
+/-! ### Pairwise Interval Intersection (`bed-intersect`, `vcf-bed-intersect`) -/
+
+/-- Exact half-open intersection of two intervals `[a.start, a.end_) ∩ [b.start, b.end_)`. -/
+def intervalIntersect (a b : Interval) : Option Interval :=
+  if h : max a.start b.start < min a.end_ b.end_ then
+    some { start := max a.start b.start, end_ := min a.end_ b.end_, valid := h }
+  else
+    none
+
+/-- Point membership in an optional interval. -/
+def memOption (x : Nat) : Option Interval → Prop
+  | none => False
+  | some iv => iv.mem x
+
+/-- Exact set-intersection semantics: `x` lies in `intervalIntersect a b` iff
+    `x` lies in both `a` and `b`. -/
+theorem mem_intervalIntersect (a b : Interval) (x : Nat) :
+    memOption x (intervalIntersect a b) ↔ a.mem x ∧ b.mem x := by
+  unfold intervalIntersect
+  by_cases h : max a.start b.start < min a.end_ b.end_
+  · simp only [h, ↓reduceDIte, memOption, Interval.mem]
+    omega
+  · simp only [h, ↓reduceDIte, memOption, Interval.mem]
+    constructor
+    · intro hf; exact False.elim hf
+    · intro ⟨⟨_, _⟩, ⟨_, _⟩⟩; omega
+
+/-- Symmetry of interval intersection: `intervalIntersect a b = intervalIntersect b a`. -/
+theorem intervalIntersect_comm (a b : Interval) :
+    intervalIntersect a b = intervalIntersect b a := by
+  unfold intervalIntersect
+  have hmax : max a.start b.start = max b.start a.start := by omega
+  have hmin : min a.end_ b.end_ = min b.end_ a.end_ := by omega
+  simp only [hmax, hmin]
+
+/-- Idempotence of interval intersection: `intervalIntersect a a = some a`. -/
+theorem intervalIntersect_idem (a : Interval) :
+    intervalIntersect a a = some a := by
+  unfold intervalIntersect
+  have hmax : max a.start a.start = a.start := Nat.max_self a.start
+  have hmin : min a.end_ a.end_ = a.end_ := Nat.min_self a.end_
+  have hv : max a.start a.start < min a.end_ a.end_ := by
+    rw [hmax, hmin]
+    exact a.valid
+  simp only [hv, ↓reduceDIte]
+  cases a
+  simp [hmax, hmin]
+
+/-! ### Merged Coverage Measure (`bed-stats`) -/
+
+/-- Exact length of a single half-open interval (`end_ - start`). -/
+def Interval.len (iv : Interval) : Nat := iv.end_ - iv.start
+
+/-- Total summed base span of a list of half-open intervals. -/
+def totalLen : List Interval → Nat
+  | [] => 0
+  | iv :: rest => iv.len + totalLen rest
+
+private theorem totalLen_mergeStep_le (rest : List Interval) (cur : Interval) :
+    totalLen (mergeStep cur rest) ≤ cur.len + totalLen rest := by
+  induction rest generalizing cur with
+  | nil => simp [mergeStep, totalLen]
+  | cons next rest ih =>
+    unfold mergeStep
+    split
+    · rename_i htouch
+      have hsub := ih {
+        start := cur.start
+        end_ := max cur.end_ next.end_
+        valid := Nat.lt_of_lt_of_le cur.valid (Nat.le_max_left _ _)
+      }
+      simp only [totalLen, Interval.len] at hsub ⊢
+      have hc : cur.start < cur.end_ := cur.valid
+      have hn : next.start < next.end_ := next.valid
+      omega
+    · simp only [totalLen]
+      have hsub := ih next
+      omega
+
+/-- Subadditivity of merged coverage (`bed-stats`): merged union bases never
+    exceed the raw sum of input interval lengths. -/
+theorem totalLen_mergeSorted_le (xs : List Interval) :
+    totalLen (mergeSorted xs) ≤ totalLen xs := by
+  cases xs with
+  | nil => simp [mergeSorted, totalLen]
+  | cons a rest =>
+    simpa [mergeSorted, totalLen] using totalLen_mergeStep_le rest a
+
+/-- On canonical (disjoint, non-overlapping) intervals, merged coverage equals
+    the exact sum of individual interval lengths (`bed-stats`). -/
+theorem totalLen_mergeSorted_canonical {xs : List Interval} (hcan : Canonical xs) :
+    totalLen (mergeSorted xs) = totalLen xs := by
+  rw [mergeSorted_idempotent hcan]
+
+/-! ### Fixed-Width Contig Tiling (`bed-windows`) -/
+
+/-- Recursive non-overlapping fixed-width window generator (`step = w > 0`)
+    over `[cursor, L)`, matching `crates/bed-windows/src/lib.rs` with `step = window`. -/
+def tileWindowsAux (cursor L w : Nat) (hw : 0 < w) : List Interval :=
+  if h : cursor < L then
+    let end_ := min (cursor + w) L
+    let iv : Interval := { start := cursor, end_ := end_, valid := by omega }
+    iv :: tileWindowsAux end_ L w hw
+  else
+    []
+termination_by L - cursor
+decreasing_by
+  omega
+
+/-- Non-overlapping fixed-width tiling of `[0, L)` into windows of width `w > 0`. -/
+def tileWindows (L w : Nat) (hw : 0 < w) : List Interval :=
+  tileWindowsAux 0 L w hw
+
+/-- Pairwise non-overlapping adjacent intervals (`a.end_ ≤ b.start` — allows
+    exact book-ended partition edges `a.end_ = b.start`). -/
+def NonOverlapping : List Interval → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => a.end_ ≤ b.start ∧ NonOverlapping (b :: rest)
+
+private theorem mem_tileWindowsAux (cursor L w : Nat) (hw : 0 < w) (x : Nat) :
+    memList x (tileWindowsAux cursor L w hw) ↔ cursor ≤ x ∧ x < L := by
+  unfold tileWindowsAux
+  split
+  · rename_i hlt
+    have ih := mem_tileWindowsAux (min (cursor + w) L) L w hw x
+    constructor
+    · intro hmem
+      rcases hmem with ⟨iv, hiv, hix⟩
+      cases List.mem_cons.mp hiv with
+      | inl heq =>
+        subst heq
+        rcases hix with ⟨hs, he⟩
+        dsimp only at hs he
+        omega
+      | inr htail =>
+        have ⟨hlo, hhi⟩ := ih.mp ⟨iv, htail, hix⟩
+        omega
+    · intro ⟨hcx, hxL⟩
+      by_cases hx_in : x < min (cursor + w) L
+      · exact ⟨{ start := cursor, end_ := min (cursor + w) L, valid := by omega },
+          List.mem_cons_self .., ⟨hcx, hx_in⟩⟩
+      · have ⟨iv, hiv, hix⟩ := ih.mpr ⟨by omega, hxL⟩
+        exact ⟨iv, List.mem_cons_of_mem _ hiv, hix⟩
+  · rename_i hnlt
+    constructor
+    · intro ⟨_, hiv, _⟩; cases hiv
+    · intro ⟨hcx, hxL⟩; omega
+termination_by L - cursor
+decreasing_by
+  omega
+
+/-- Exact gap-free coverage of `bed-windows` tiling (`step = window`): a coordinate
+    `x` is covered by `tileWindows L w hw` iff `x < L`. -/
+theorem mem_tileWindows (L w : Nat) (hw : 0 < w) (x : Nat) :
+    memList x (tileWindows L w hw) ↔ x < L := by
+  have hm := mem_tileWindowsAux 0 L w hw x
+  simpa [tileWindows] using hm
+
+private theorem tileWindowsAux_nonOverlapping (cursor L w : Nat) (hw : 0 < w) :
+    NonOverlapping (tileWindowsAux cursor L w hw) ∧
+      ∀ iv ∈ tileWindowsAux cursor L w hw, cursor ≤ iv.start := by
+  unfold tileWindowsAux
+  split
+  · rename_i hlt
+    have ⟨hno, hge⟩ := tileWindowsAux_nonOverlapping (min (cursor + w) L) L w hw
+    dsimp only
+    refine ⟨?_, ?_⟩
+    · cases htail : tileWindowsAux (min (cursor + w) L) L w hw with
+      | nil => trivial
+      | cons b rest =>
+        simp only [NonOverlapping]
+        refine ⟨?_, ?_⟩
+        · exact hge b (by rw [htail]; exact List.mem_cons_self ..)
+        · rw [htail] at hno
+          exact hno
+    · intro iv hiv
+      cases List.mem_cons.mp hiv with
+      | inl heq => subst heq; exact Nat.le_refl _
+      | inr htail =>
+        have h := hge iv htail
+        omega
+  · exact ⟨trivial, fun _ h => by cases h⟩
+termination_by L - cursor
+decreasing_by
+  omega
+
+/-- Non-overlapping partition guarantee of `bed-windows` (`step = window`): no
+    two emitted windows overlap. -/
+theorem tileWindows_nonOverlapping (L w : Nat) (hw : 0 < w) :
+    NonOverlapping (tileWindows L w hw) :=
+  (tileWindowsAux_nonOverlapping 0 L w hw).1
+
+/-! ### 1-Based Closed GFF3/GTF to 0-Based Half-Open BED Bijection (`gff-to-bed`) -/
+
+/-- A valid 1-based closed GFF3/GTF coordinate interval `[start1, end1]` (`1 ≤ start1 ≤ end1`). -/
+structure GffInterval where
+  start1 : Nat
+  end1 : Nat
+  pos : 1 ≤ start1
+  ordered : start1 ≤ end1
+deriving DecidableEq, Repr
+
+/-- Exact coordinate projection from 1-based closed GFF3/GTF to 0-based half-open BED
+    (`bedStart = start1 - 1`, `bedEnd = end1`), matching `crates/gff-to-bed/src/lib.rs`. -/
+def gffToBed (g : GffInterval) : Interval where
+  start := g.start1 - 1
+  end_ := g.end1
+  valid := by have := g.pos; have := g.ordered; omega
+
+/-- Inverse projection from 0-based half-open BED `[start, end_)` back to 1-based
+    closed GFF `[start + 1, end_]`. -/
+def bedToGff (b : Interval) : GffInterval where
+  start1 := b.start + 1
+  end1 := b.end_
+  pos := by omega
+  ordered := b.valid
+
+/-- Exact bijection and length preservation between 1-based closed GFF3/GTF
+    intervals and 0-based half-open BED intervals (`gff-to-bed`). -/
+theorem gff_bed_bijection (g : GffInterval) (b : Interval) :
+    bedToGff (gffToBed g) = g ∧
+    gffToBed (bedToGff b) = b ∧
+    (gffToBed g).len = g.end1 - g.start1 + 1 := by
+  refine ⟨?_, ?_, ?_⟩
+  · cases g with
+    | mk s e hp ho =>
+      simp only [bedToGff, gffToBed, GffInterval.mk.injEq]
+      exact ⟨by omega, trivial⟩
+  · cases b with
+    | mk s e hv =>
+      simp only [gffToBed, bedToGff, Interval.mk.injEq]
+      exact ⟨by omega, trivial⟩
+  · simp only [gffToBed, Interval.len]
+    have := g.pos
+    have := g.ordered
+    omega
+
 end Moonwater.IntervalAlgebra

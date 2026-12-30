@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('inspects all seven Lean 4 proof files on /about/validation/formal with GitHub source and CI links', async ({ page }) => {
+test('inspects all eight Lean 4 proof files on /about/validation/formal with GitHub source and CI links', async ({ page }) => {
   await page.goto('/about/validation/formal');
 
   await expect(page.getByRole('heading', { level: 1, name: 'Formal verification (Lean 4)' })).toBeVisible();
@@ -59,12 +59,18 @@ test('inspects all seven Lean 4 proof files on /about/validation/formal with Git
   await expect(bgzfSource).toBeVisible();
   await expect(bgzfSource).toContainText('theorem compressParallel_eq_compressSerial');
 
+  // Switch to SequenceTransforms.lean
+  await proofTabs.getByRole('tab', { name: 'SequenceTransforms.lean' }).click();
+  const seqTransformsSource = page.getByLabel('Lean 4 proof source for SequenceTransforms.lean');
+  await expect(seqTransformsSource).toBeVisible();
+  await expect(seqTransformsSource).toContainText('theorem revcomp_involutive');
+
   // Switch to VerifyAxioms.lean
   await proofTabs.getByRole('tab', { name: 'VerifyAxioms.lean' }).click();
   const axiomsSource = page.getByLabel('Lean 4 proof source for VerifyAxioms.lean');
   await expect(axiomsSource).toBeVisible();
   await expect(axiomsSource).toContainText('#print axioms');
-  await expect(proofTabs).toContainText('40 / 40 theorems audited');
+  await expect(proofTabs).toContainText('62 / 62 theorems audited');
 });
 
 test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normalize validation tab and expands source', async ({ page }) => {

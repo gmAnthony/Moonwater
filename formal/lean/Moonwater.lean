@@ -10,4 +10,5 @@ import Moonwater.RecipeDag
 import Moonwater.ModPileupMonoid
 import Moonwater.GenomicIndex
 import Moonwater.ParallelBgzf
+import Moonwater.SequenceTransforms
 

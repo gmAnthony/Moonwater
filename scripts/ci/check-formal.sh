@@ -31,6 +31,7 @@ PROOF_FILES=(
   "$LEAN_DIR/Moonwater/ModPileupMonoid.lean"
   "$LEAN_DIR/Moonwater/GenomicIndex.lean"
   "$LEAN_DIR/Moonwater/ParallelBgzf.lean"
+  "$LEAN_DIR/Moonwater/SequenceTransforms.lean"
 )
 
 if grep -nE '\b(sorry|admit|partial)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' "${PROOF_FILES[@]}"; then
@@ -79,6 +80,14 @@ required_theorems = [
     "Moonwater.IntervalAlgebra.mem_complementSorted",
     "Moonwater.IntervalAlgebra.slopInterval_bounds",
     "Moonwater.IntervalAlgebra.slopInterval_contains",
+    "Moonwater.IntervalAlgebra.mem_intervalIntersect",
+    "Moonwater.IntervalAlgebra.intervalIntersect_comm",
+    "Moonwater.IntervalAlgebra.intervalIntersect_idem",
+    "Moonwater.IntervalAlgebra.totalLen_mergeSorted_le",
+    "Moonwater.IntervalAlgebra.totalLen_mergeSorted_canonical",
+    "Moonwater.IntervalAlgebra.mem_tileWindows",
+    "Moonwater.IntervalAlgebra.tileWindows_nonOverlapping",
+    "Moonwater.IntervalAlgebra.gff_bed_bijection",
     "Moonwater.VcfNormalize.normalize_preserves_ref",
     "Moonwater.VcfNormalize.normalize_preserves_haplotype",
     "Moonwater.VcfNormalize.normalize_parsimonious",
@@ -88,6 +97,10 @@ required_theorems = [
     "Moonwater.ParallelMonoid.combine_comm",
     "Moonwater.ParallelMonoid.reduceSerial_append",
     "Moonwater.ParallelMonoid.reduceChunked_eq_reduceSerial",
+    "Moonwater.ParallelMonoid.reduceChunkedGen_eq_reduceSerialGen",
+    "Moonwater.ParallelMonoid.natMap_chunked_eq_serial",
+    "Moonwater.ParallelMonoid.countVec_chunked_eq_serial",
+    "Moonwater.ParallelMonoid.gffStats_chunked_eq_serial",
     "Moonwater.RecipeDag.topoOrder_edges_forward",
     "Moonwater.RecipeDag.stagedEval_all_inputs_ready",
     "Moonwater.RecipeDag.stagedEval_completes_all",
@@ -108,10 +121,20 @@ required_theorems = [
     "Moonwater.GenomicIndex.levelOffset_disjoint",
     "Moonwater.GenomicIndex.reg2bin_covers_interval",
     "Moonwater.GenomicIndex.reg2bins_overlap_sound",
+    "Moonwater.GenomicIndex.linearIndex_window_covers",
+    "Moonwater.GenomicIndex.bamCat_records_assoc",
     "Moonwater.ParallelBgzf.splitBlocks_concat",
     "Moonwater.ParallelBgzf.compressParallel_eq_compressSerial",
     "Moonwater.ParallelBgzf.bgzfFrame_deterministic",
     "Moonwater.ParallelBgzf.bgzfBlocks_roundtrip",
+    "Moonwater.ParallelBgzf.decompress_compress_roundtrip",
+    "Moonwater.SequenceTransforms.complementBase_involutive",
+    "Moonwater.SequenceTransforms.revcomp_length",
+    "Moonwater.SequenceTransforms.revcomp_involutive",
+    "Moonwater.SequenceTransforms.filter_append",
+    "Moonwater.SequenceTransforms.filter_idempotent",
+    "Moonwater.SequenceTransforms.rename_preserves_length",
+    "Moonwater.SequenceTransforms.rename_bijective_roundtrip",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

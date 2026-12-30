@@ -27,7 +27,7 @@ export const ADR = {
 export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'tabix', 'bgzip'] as const;
 
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
-export const FORMAL_THEOREM_COUNT = 40;
+export const FORMAL_THEOREM_COUNT = 62;
 
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 

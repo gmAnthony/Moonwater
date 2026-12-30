@@ -113,4 +113,13 @@ theorem bgzfBlocks_roundtrip (enc dec : Bytes → Bytes)
     simp only [decodeBlocks, List.map_cons, List.flatten_cons] at *
     rw [hinv b, ih]
 
+/-- Full end-to-end BGZF/gzip compress-then-decompress round-trip
+    (`moonwater.bgzf-compress` + `moonwater.gzip-decompress`): splitting any
+    byte stream into positive-size blocks, compressing each block with `enc`,
+    and inflating every block with `dec` recovers the exact original byte stream. -/
+theorem decompress_compress_roundtrip (blockSize : Nat) (hpos : 0 < blockSize)
+    (enc dec : Bytes → Bytes) (hinv : ∀ b, dec (enc b) = b) (data : Bytes) :
+    decodeBlocks dec ((splitBlocks blockSize hpos data).map enc) = data := by
+  rw [bgzfBlocks_roundtrip enc dec hinv, splitBlocks_concat blockSize hpos data]
+
 end Moonwater.ParallelBgzf

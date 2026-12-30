@@ -199,4 +199,30 @@ theorem reg2bins_overlap_sound (minShift depth alBeg alEnd qBeg qEnd x : Nat)
   · rw [← hcover]; exact hlo
   · rw [← hcover]; exact hhi
 
+/-! ### SAMv1 §5.2 Linear Index Coverage (`bam-index`) & Multi-Batch Concatenation (`bam-cat`) -/
+
+/-- SAMv1 §5.2 16 KiB linear-index window size (`1 << 14 = 16384`). -/
+def LINEAR_WINDOW_SIZE : Nat := 16384
+
+/-- Linear-index window coverage (`moonwater.bam-index`): if an alignment
+    `[alBeg, alEnd)` overlaps any coordinate `x` in 16 KiB window `w`
+    (`w = x / 16384`), then `w` lies in `[alBeg / 16384, (alEnd - 1) / 16384]`,
+    guaranteeing the SAMv1 linear index records a virtual offset at or before
+    this alignment. -/
+theorem linearIndex_window_covers (alBeg alEnd x : Nat)
+    (hlo : alBeg ≤ x) (hhi : x < alEnd) :
+    alBeg / LINEAR_WINDOW_SIZE ≤ x / LINEAR_WINDOW_SIZE ∧
+    x / LINEAR_WINDOW_SIZE ≤ (alEnd - 1) / LINEAR_WINDOW_SIZE := by
+  exact ⟨div_mono_left hlo, div_mono_left (by omega)⟩
+
+/-- Multi-batch BAM concatenation associativity (`moonwater.bam-cat`):
+    grouping input BAM record streams into arbitrary sequential batches
+    produces the exact same ordered record stream. -/
+theorem bamCat_records_assoc {Rec : Type} (batches : List (List (List Rec))) :
+    (batches.map List.flatten).flatten = batches.flatten.flatten := by
+  induction batches with
+  | nil => rfl
+  | cons b rest ih =>
+    simp only [List.map_cons, List.flatten_cons, List.flatten_append, ih]
+
 end Moonwater.GenomicIndex
