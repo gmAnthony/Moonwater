@@ -7,7 +7,7 @@
 -/
 import Moonwater
 
--- IntervalAlgebra (`bed-merge`, `bed-complement`, `bed-slop`)
+-- IntervalAlgebra (`bed-merge`, `bed-complement`, `bed-slop`, `bed-intersect`, `vcf-bed-intersect`, `bed-stats`, `bed-windows`, `gff-to-bed`)
 #print axioms Moonwater.IntervalAlgebra.mergeSorted_canonical
 #print axioms Moonwater.IntervalAlgebra.mem_mergeSorted
 #print axioms Moonwater.IntervalAlgebra.mergeSorted_idempotent
@@ -15,19 +15,31 @@ import Moonwater
 #print axioms Moonwater.IntervalAlgebra.mem_complementSorted
 #print axioms Moonwater.IntervalAlgebra.slopInterval_bounds
 #print axioms Moonwater.IntervalAlgebra.slopInterval_contains
+#print axioms Moonwater.IntervalAlgebra.mem_intervalIntersect
+#print axioms Moonwater.IntervalAlgebra.intervalIntersect_comm
+#print axioms Moonwater.IntervalAlgebra.intervalIntersect_idem
+#print axioms Moonwater.IntervalAlgebra.totalLen_mergeSorted_le
+#print axioms Moonwater.IntervalAlgebra.totalLen_mergeSorted_canonical
+#print axioms Moonwater.IntervalAlgebra.mem_tileWindows
+#print axioms Moonwater.IntervalAlgebra.tileWindows_nonOverlapping
+#print axioms Moonwater.IntervalAlgebra.gff_bed_bijection
 
 -- VcfNormalize (`vcf-normalize`, Tan, Abecasis & Kang 2015 Algorithm 1)
 #print axioms Moonwater.VcfNormalize.normalize_preserves_ref
 #print axioms Moonwater.VcfNormalize.normalize_preserves_haplotype
 #print axioms Moonwater.VcfNormalize.normalize_parsimonious
 
--- ParallelMonoid (`seq-stats`, ADR-0006 `--threads` determinism)
+-- ParallelMonoid (`seq-stats`, `seq-qual`, `vcf-stats`, `bam-stats`, `bam-depth`, `gff-stats`, `seq-kmer`)
 #print axioms Moonwater.ParallelMonoid.combine_empty_left
 #print axioms Moonwater.ParallelMonoid.combine_empty_right
 #print axioms Moonwater.ParallelMonoid.combine_assoc
 #print axioms Moonwater.ParallelMonoid.combine_comm
 #print axioms Moonwater.ParallelMonoid.reduceSerial_append
 #print axioms Moonwater.ParallelMonoid.reduceChunked_eq_reduceSerial
+#print axioms Moonwater.ParallelMonoid.reduceChunkedGen_eq_reduceSerialGen
+#print axioms Moonwater.ParallelMonoid.natMap_chunked_eq_serial
+#print axioms Moonwater.ParallelMonoid.countVec_chunked_eq_serial
+#print axioms Moonwater.ParallelMonoid.gffStats_chunked_eq_serial
 
 -- RecipeDag (ADR-0011 multi-port DAG & ADR-0016 wave-decomposed stage-cut streaming plan)
 #print axioms Moonwater.RecipeDag.topoOrder_edges_forward
@@ -48,16 +60,28 @@ import Moonwater
 #print axioms Moonwater.ModPileupMonoid.mergeBatches_append
 #print axioms Moonwater.ModPileupMonoid.mergeChunked_eq_mergeBatches
 
--- GenomicIndex (`moonwater-bamio::index` / `moonwater slice`, ADR-0017 Pillar 5)
+-- GenomicIndex (`moonwater-bamio::index` / `bam-index` / `bam-cat`, ADR-0017 Pillar 5 & ADR-0026)
 #print axioms Moonwater.GenomicIndex.virtualOffset_roundtrip
 #print axioms Moonwater.GenomicIndex.virtualOffset_order_lex
 #print axioms Moonwater.GenomicIndex.levelOffset_disjoint
 #print axioms Moonwater.GenomicIndex.reg2bin_covers_interval
 #print axioms Moonwater.GenomicIndex.reg2bins_overlap_sound
+#print axioms Moonwater.GenomicIndex.linearIndex_window_covers
+#print axioms Moonwater.GenomicIndex.bamCat_records_assoc
 
--- ParallelBgzf (`bgzf-compress` / `bamio` `--threads`, ADR-0017 Pillar 4)
+-- ParallelBgzf (`bgzf-compress` / `gzip-decompress` / `bamio` `--threads`, ADR-0017 Pillar 4)
 #print axioms Moonwater.ParallelBgzf.splitBlocks_concat
 #print axioms Moonwater.ParallelBgzf.compressParallel_eq_compressSerial
 #print axioms Moonwater.ParallelBgzf.bgzfFrame_deterministic
 #print axioms Moonwater.ParallelBgzf.bgzfBlocks_roundtrip
+#print axioms Moonwater.ParallelBgzf.decompress_compress_roundtrip
+
+-- SequenceTransforms (`seq-revcomp`, `seq-filter`, `vcf-filter`, `chrom-rename`)
+#print axioms Moonwater.SequenceTransforms.complementBase_involutive
+#print axioms Moonwater.SequenceTransforms.revcomp_length
+#print axioms Moonwater.SequenceTransforms.revcomp_involutive
+#print axioms Moonwater.SequenceTransforms.filter_append
+#print axioms Moonwater.SequenceTransforms.filter_idempotent
+#print axioms Moonwater.SequenceTransforms.rename_preserves_length
+#print axioms Moonwater.SequenceTransforms.rename_bijective_roundtrip
 

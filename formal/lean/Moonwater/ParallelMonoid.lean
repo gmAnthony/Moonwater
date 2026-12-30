@@ -196,4 +196,136 @@ theorem reduceChunked_eq_reduceSerial (chunks : List (List SeqRecord)) :
   unfold reduceChunked
   rw [foldl_chunked_shift, combine_empty_left]
 
+/-! ### Generic Commutative Monoid Chunk-Invariance (`seq-qual`, `vcf-stats`, `bam-stats`, `bam-depth`, `gff-stats`, `seq-kmer`) -/
+
+/-- Commutative monoid algebra guaranteeing exact `--threads N == --threads 1`
+    chunk-partition invariance for any Moonwater parallel summary accumulator. -/
+structure CommMonoid (α : Type) where
+  empty : α
+  combine : α → α → α
+  empty_left : ∀ a, combine empty a = a
+  empty_right : ∀ a, combine a empty = a
+  assoc : ∀ a b c, combine (combine a b) c = combine a (combine b c)
+  comm : ∀ a b, combine a b = combine b a
+
+/-- Serial reduction over an arbitrary commutative monoid `M`. -/
+def reduceSerialGen {α ρ : Type} (M : CommMonoid α) (proj : ρ → α) (rs : List ρ) : α :=
+  rs.foldl (fun acc r => M.combine acc (proj r)) M.empty
+
+/-- Chunked parallel-style reduction over an arbitrary commutative monoid `M`. -/
+def reduceChunkedGen {α ρ : Type} (M : CommMonoid α) (proj : ρ → α) (chunks : List (List ρ)) : α :=
+  chunks.foldl (fun acc chunk => M.combine acc (reduceSerialGen M proj chunk)) M.empty
+
+private theorem foldl_gen_shift {α ρ : Type} (M : CommMonoid α) (proj : ρ → α)
+    (rs : List ρ) (init : α) :
+    rs.foldl (fun acc r => M.combine acc (proj r)) init =
+      M.combine init (reduceSerialGen M proj rs) := by
+  induction rs generalizing init with
+  | nil => simp [reduceSerialGen, M.empty_right]
+  | cons r rest ih =>
+    simp only [List.foldl_cons, reduceSerialGen]
+    rw [ih (M.combine init (proj r))]
+    rw [ih (M.combine M.empty (proj r))]
+    rw [M.empty_left, M.assoc]
+
+private theorem reduceSerialGen_append {α ρ : Type} (M : CommMonoid α) (proj : ρ → α)
+    (xs ys : List ρ) :
+    reduceSerialGen M proj (xs ++ ys) =
+      M.combine (reduceSerialGen M proj xs) (reduceSerialGen M proj ys) := by
+  unfold reduceSerialGen
+  rw [List.foldl_append]
+  exact foldl_gen_shift M proj ys _
+
+private theorem foldl_chunkedGen_shift {α ρ : Type} (M : CommMonoid α) (proj : ρ → α)
+    (chunks : List (List ρ)) (init : α) :
+    chunks.foldl (fun acc chunk => M.combine acc (reduceSerialGen M proj chunk)) init =
+      M.combine init (reduceSerialGen M proj chunks.flatten) := by
+  induction chunks generalizing init with
+  | nil => simp [reduceSerialGen, M.empty_right]
+  | cons c rest ih =>
+    simp only [List.foldl_cons, List.flatten_cons]
+    rw [ih (M.combine init (reduceSerialGen M proj c)), reduceSerialGen_append, M.assoc]
+
+/-- Universal chunk-partition invariance: for ANY commutative monoid `M` and ANY
+    record projection `proj`, chunked parallel reduction equals serial reduction. -/
+theorem reduceChunkedGen_eq_reduceSerialGen {α ρ : Type} (M : CommMonoid α) (proj : ρ → α)
+    (chunks : List (List ρ)) :
+    reduceChunkedGen M proj chunks = reduceSerialGen M proj chunks.flatten := by
+  unfold reduceChunkedGen
+  rw [foldl_chunkedGen_shift, M.empty_left]
+
+/-- Pointwise `Nat` frequency-table monoid (`κ → Nat`), modeling:
+    - `moonwater.seq-qual` (Phred quality histogram bins)
+    - `moonwater.seq-kmer` (canonical/strand-specific k-mer counts)
+    - `moonwater.bam-depth` (per-coordinate depth counts) -/
+def natMapMonoid (κ : Type) : CommMonoid (κ → Nat) where
+  empty := fun _ => 0
+  combine := fun a b k => a k + b k
+  empty_left := fun _ => by funext k; exact Nat.zero_add _
+  empty_right := fun _ => by funext k; exact Nat.add_zero _
+  assoc := fun _ _ _ => by funext k; exact Nat.add_assoc _ _ _
+  comm := fun _ _ => by funext k; exact Nat.add_comm _ _
+
+/-- Exact chunk-invariance for keyed `Nat` frequency tables (`seq-qual`, `seq-kmer`, `bam-depth`). -/
+theorem natMap_chunked_eq_serial {κ ρ : Type} (proj : ρ → κ → Nat)
+    (chunks : List (List ρ)) :
+    reduceChunkedGen (natMapMonoid κ) proj chunks =
+      reduceSerialGen (natMapMonoid κ) proj chunks.flatten :=
+  reduceChunkedGen_eq_reduceSerialGen (natMapMonoid κ) proj chunks
+
+/-- Fixed-width counter-vector monoid (`Fin n → Nat`), modeling:
+    - `moonwater.vcf-stats` (record/SNP/indel/pass/filter/Ti/Tv counters)
+    - `moonwater.bam-stats` (16-field QC-pass/QC-fail flagstat counters) -/
+def countVecMonoid (n : Nat) : CommMonoid (Fin n → Nat) :=
+  natMapMonoid (Fin n)
+
+/-- Exact chunk-invariance for fixed-width counter vectors (`vcf-stats`, `bam-stats`). -/
+theorem countVec_chunked_eq_serial {n : Nat} {ρ : Type} (proj : ρ → Fin n → Nat)
+    (chunks : List (List ρ)) :
+    reduceChunkedGen (countVecMonoid n) proj chunks =
+      reduceSerialGen (countVecMonoid n) proj chunks.flatten :=
+  reduceChunkedGen_eq_reduceSerialGen (countVecMonoid n) proj chunks
+
+/-- Exact GFF3/GTF annotation summary accumulator matching `crates/gff-stats/src/lib.rs`. -/
+structure GffStatsAcc where
+  recordCount : Nat
+  totalSpanBases : Nat
+  minLength : Option Nat
+  maxLength : Option Nat
+  plusCount : Nat
+  minusCount : Nat
+  unknownStrandCount : Nat
+  unstrandedCount : Nat
+deriving DecidableEq, Repr
+
+/-- Commutative monoid instance for `GffStatsAcc` (`moonwater.gff-stats`). -/
+def gffStatsMonoid : CommMonoid GffStatsAcc where
+  empty := ⟨0, 0, none, none, 0, 0, 0, 0⟩
+  combine := fun a b =>
+    { recordCount := a.recordCount + b.recordCount
+      totalSpanBases := a.totalSpanBases + b.totalSpanBases
+      minLength := optMin a.minLength b.minLength
+      maxLength := optMax a.maxLength b.maxLength
+      plusCount := a.plusCount + b.plusCount
+      minusCount := a.minusCount + b.minusCount
+      unknownStrandCount := a.unknownStrandCount + b.unknownStrandCount
+      unstrandedCount := a.unstrandedCount + b.unstrandedCount }
+  empty_left := fun a => by
+    cases a; simp [optMin_none_left, optMax_none_left]
+  empty_right := fun a => by
+    cases a; simp [optMin_none_right, optMax_none_right]
+  assoc := fun a b c => by
+    cases a; cases b; cases c
+    simp [Nat.add_assoc, optMin_assoc, optMax_assoc]
+  comm := fun a b => by
+    cases a; cases b
+    simp [Nat.add_comm, optMin_comm, optMax_comm]
+
+/-- Exact chunk-invariance for `GffStatsAcc` (`moonwater.gff-stats`). -/
+theorem gffStats_chunked_eq_serial {ρ : Type} (proj : ρ → GffStatsAcc)
+    (chunks : List (List ρ)) :
+    reduceChunkedGen gffStatsMonoid proj chunks =
+      reduceSerialGen gffStatsMonoid proj chunks.flatten :=
+  reduceChunkedGen_eq_reduceSerialGen gffStatsMonoid proj chunks
+
 end Moonwater.ParallelMonoid
