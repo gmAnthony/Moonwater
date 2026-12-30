@@ -933,6 +933,59 @@ pub fn compute_qc<R1: Read, R2: Read>(
     Ok(acc.finish(bgzf_eof_present, target_span_bp))
 }
 
+/// Record-level BAM consumer sink for Phase E single-pass `BamFanoutKernel` fusion (ADR-0025, ADR-0037).
+pub struct BamLongreadQcRecordSink {
+    config: Config,
+    raw_targets: Option<RawTargetSet>,
+    bound_targets: Option<BoundTargetIndex>,
+    bound_checked: bool,
+    acc: QcAccumulator,
+}
+
+impl BamLongreadQcRecordSink {
+    pub fn new<RT: Read>(targets: RT, config: Config, limits: &Limits) -> Result<Self, Error> {
+        config.validate()?;
+        let raw_targets = RawTargetSet::from_bed_reader(io::BufReader::new(targets), limits.bed)?;
+        let acc = QcAccumulator::new(config.clone());
+        Ok(Self {
+            config,
+            raw_targets,
+            bound_targets: None,
+            bound_checked: false,
+            acc,
+        })
+    }
+
+    pub fn init_header(&mut self, header: &BamHeader) -> Result<(), Error> {
+        if !self.bound_checked {
+            if let Some(ref raw) = self.raw_targets {
+                self.bound_targets =
+                    Some(raw.bind_to_header(header, self.config.chrom_mismatch_policy)?);
+            }
+            self.bound_checked = true;
+        }
+        Ok(())
+    }
+
+    pub fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        if !self.bound_checked {
+            self.init_header(header)?;
+        }
+        self.acc.push_record(rec, self.bound_targets.as_ref())
+    }
+
+    pub fn finish(mut self, header: &BamHeader, bgzf_eof_present: bool) -> Result<Summary, Error> {
+        if self.config.require_bgzf_eof && !bgzf_eof_present {
+            return Err(Error::from(BamError::MissingBgzfEof));
+        }
+        if !self.bound_checked {
+            self.init_header(header)?;
+        }
+        let span = self.bound_targets.as_ref().map(|t| t.target_span_bp);
+        Ok(self.acc.finish(bgzf_eof_present, span))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Push-streaming engine (`moonwater-stream-v1`, ports `["targets", "alignments"]`)
 // ---------------------------------------------------------------------------

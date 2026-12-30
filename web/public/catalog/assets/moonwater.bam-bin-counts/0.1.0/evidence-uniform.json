@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified uniform @SQ binning, ADR-0037 §4 #4 midpoints, duplicate/R2/low-MAPQ filtering, and short/long ratios against independent Python oracle and samtools view. Component conformance only."}

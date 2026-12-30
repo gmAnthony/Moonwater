@@ -984,6 +984,27 @@ const VCF_PHASE_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 
 const VCF_PHASE_STATS_TESTS: &[EmbeddedFile] = &[];
 
+const BAM_BIN_COUNTS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_bin_counts.rs",
+    contents: include_str!("../../bam-bin-counts/src/lib.rs"),
+}];
+
+const BAM_BIN_COUNTS_TESTS: &[EmbeddedFile] = &[];
+
+const LINEAR_INFER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "linear_infer.rs",
+    contents: include_str!("../../linear-infer/src/lib.rs"),
+}];
+
+const LINEAR_INFER_TESTS: &[EmbeddedFile] = &[];
+
+const MOD_PILEUP_TO_FEATURES_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "mod_pileup_to_features.rs",
+    contents: include_str!("../../mod-pileup-to-features/src/lib.rs"),
+}];
+
+const MOD_PILEUP_TO_FEATURES_TESTS: &[EmbeddedFile] = &[];
+
 pub static TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.allele-concordance",
@@ -1010,6 +1031,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-allele-counts/moonwater-tool.json"),
         source_files: BAM_ALLELE_COUNTS_SOURCES,
         test_files: BAM_ALLELE_COUNTS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-bin-counts",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-bin-counts",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-bin-counts/moonwater-tool.json"),
+        source_files: BAM_BIN_COUNTS_SOURCES,
+        test_files: BAM_BIN_COUNTS_TESTS,
     },
     ToolEntry {
         id: "moonwater.bam-cat",
@@ -1402,6 +1436,19 @@ pub static TOOLS: &[ToolEntry] = &[
         test_files: GZIP_DECOMPRESS_TESTS,
     },
     ToolEntry {
+        id: "moonwater.linear-infer",
+        version: "0.1.0",
+        crate_name: "moonwater-linear-infer",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../linear-infer/moonwater-tool.json"),
+        source_files: LINEAR_INFER_SOURCES,
+        test_files: LINEAR_INFER_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.mlp-infer",
         version: "1.0.0",
         crate_name: "moonwater-mlp-infer",
@@ -1426,6 +1473,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../mod-pileup-merge/moonwater-tool.json"),
         source_files: MOD_PILEUP_MERGE_SOURCES,
         test_files: MOD_PILEUP_MERGE_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.mod-pileup-to-features",
+        version: "0.1.0",
+        crate_name: "moonwater-mod-pileup-to-features",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../mod-pileup-to-features/moonwater-tool.json"),
+        source_files: MOD_PILEUP_TO_FEATURES_SOURCES,
+        test_files: MOD_PILEUP_TO_FEATURES_TESTS,
     },
     ToolEntry {
         id: "moonwater.redact",
@@ -2025,6 +2085,11 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.vcf-normalize", "1.0.0") => moonwater_vcf_normalize::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bam-bin-counts", "0.1.0") => {
+            moonwater_bam_bin_counts::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.bam-longread-qc", "0.1.0") => {
             moonwater_bam_longread_qc::parse_config(config_json)
                 .map(|_| ())
@@ -2032,6 +2097,14 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         }
         ("moonwater.bam-time-slice", "0.1.0") => {
             moonwater_bam_time_slice::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
+        ("moonwater.linear-infer", "0.1.0") => moonwater_linear_infer::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.mod-pileup-to-features", "0.1.0") => {
+            moonwater_mod_pileup_to_features::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
@@ -2434,8 +2507,17 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.vcf-normalize", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-normalize requires multiple named input ports (`reference`, `variants`); pass `--input-port reference=<FASTA> --input-port variants=<VCF>`",
         )),
+        ("moonwater.bam-bin-counts", "0.1.0") => Err(CliError::usage(
+            "moonwater.bam-bin-counts requires multiple named input ports (`windows`, `alignments`); pass `--input-port windows=<BED> --input-port alignments=<BAM>`",
+        )),
         ("moonwater.bam-longread-qc", "0.1.0") => Err(CliError::usage(
             "moonwater.bam-longread-qc requires multiple named input ports (`alignments`, `targets`); pass `--input-port alignments=<BAM> --input-port targets=<BED>`",
+        )),
+        ("moonwater.linear-infer", "0.1.0") => Err(CliError::usage(
+            "moonwater.linear-infer requires multiple named input ports (`model`, `features`); pass `--input-port model=<SAFETENSORS> --input-port features=<TSV>`",
+        )),
+        ("moonwater.mod-pileup-to-features", "0.1.0") => Err(CliError::usage(
+            "moonwater.mod-pileup-to-features requires multiple named input ports (`manifest`, `pileup`); pass `--input-port manifest=<BED4> --input-port pileup=<BEDMETHYL>`",
         )),
         ("moonwater.bam-time-slice", "0.1.0") => {
             let config = moonwater_bam_time_slice::parse_config(config_json)
@@ -2651,6 +2733,32 @@ fn run_tool_multi_inner<W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.bam-bin-counts", "0.1.0") => {
+            let config = moonwater_bam_bin_counts::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bin_limits = moonwater_bam_bin_counts::Limits::new(
+                limits.max_decompressed_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+            );
+            let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
+                CliError::usage("missing required input port `alignments`").with_port("alignments")
+            })?;
+            let windows_reader = inputs.remove("windows").ok_or_else(|| {
+                CliError::usage("missing required input port `windows`").with_port("windows")
+            })?;
+            let res = moonwater_bam_bin_counts::count_bins(
+                alignments_reader,
+                windows_reader,
+                &config,
+                &bin_limits,
+            )
+            .map_err(map_bam_bin_counts_err)?;
+            writer
+                .write_all(&res.to_tsv_bytes())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.bam-longread-qc", "0.1.0") => {
             let config = moonwater_bam_longread_qc::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2675,6 +2783,57 @@ fn run_tool_multi_inner<W: Write>(
             .map_err(map_bam_longread_qc_err)?;
             writer
                 .write_all(&summary.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.linear-infer", "0.1.0") => {
+            let config = moonwater_linear_infer::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let max_bytes = usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX);
+            let inf_limits = moonwater_linear_infer::Limits::new(
+                4 * 1024 * 1024,
+                max_bytes,
+                max_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+            );
+            let model_reader = inputs.remove("model").ok_or_else(|| {
+                CliError::usage("missing required input port `model`").with_port("model")
+            })?;
+            let features_reader = inputs.remove("features").ok_or_else(|| {
+                CliError::usage("missing required input port `features`").with_port("features")
+            })?;
+            let report =
+                moonwater_linear_infer::infer(model_reader, features_reader, &config, &inf_limits)
+                    .map_err(map_linear_infer_err)?;
+            writer
+                .write_all(&report.to_canonical_json())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.mod-pileup-to-features", "0.1.0") => {
+            let config = moonwater_mod_pileup_to_features::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let proj_limits = moonwater_mod_pileup_to_features::Limits::new(
+                limits.max_line_bytes,
+                limits.max_records,
+                limits.max_records.max(100_000_000),
+            );
+            let manifest_reader = inputs.remove("manifest").ok_or_else(|| {
+                CliError::usage("missing required input port `manifest`").with_port("manifest")
+            })?;
+            let pileup_reader = inputs.remove("pileup").ok_or_else(|| {
+                CliError::usage("missing required input port `pileup`").with_port("pileup")
+            })?;
+            let result = moonwater_mod_pileup_to_features::project(
+                manifest_reader,
+                pileup_reader,
+                &config,
+                &proj_limits,
+            )
+            .map_err(map_mod_pileup_to_features_err)?;
+            writer
+                .write_all(&result.to_output_bytes(&config))
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
@@ -3584,6 +3743,40 @@ fn map_bam_time_slice_err(err: moonwater_bam_time_slice::Error) -> CliError {
         _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
         _ if err.exit_code() == 1 => CliError::io(err.to_string()),
         _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    }
+}
+
+fn map_bam_bin_counts_err(err: moonwater_bam_bin_counts::Error) -> CliError {
+    match &err {
+        moonwater_bam_bin_counts::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_bam_bin_counts::Error::Io(io_e) => CliError::io(io_e.to_string()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ => CliError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
+}
+
+fn map_linear_infer_err(err: moonwater_linear_infer::Error) -> CliError {
+    if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        CliError::limit(err.kind_name(), err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), None)
+    }
+}
+
+fn map_mod_pileup_to_features_err(err: moonwater_mod_pileup_to_features::Error) -> CliError {
+    if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        CliError::limit(err.kind_name(), err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), None)
     }
 }
 
@@ -8673,7 +8866,7 @@ mod fanout_portable_tests {
 
     #[test]
     fn all_52_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 52);
+        assert_eq!(TOOLS.len(), 55);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

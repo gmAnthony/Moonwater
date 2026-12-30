@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-linear-infer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-dependency deterministic frozen-model masked linear/logistic/softmax and NNLS deconvolution inference microtool (ADR-0037)."
+
+[lib]
+name = "moonwater_linear_infer"
+
+[[bin]]
+name = "moonwater-linear-infer"
+path = "src/main.rs"
+
+# Strictly zero external dependencies (pure Rust std only).
+[dependencies]

@@ -366,7 +366,7 @@ mod native {
 
     #[test]
     fn codegen_supports_all_46_registered_tools() {
-        assert_eq!(TOOLS.len(), 52);
+        assert_eq!(TOOLS.len(), 55);
         let tmp = TempDir::new("all42");
         let mut variadic_count = 0usize;
         for tool in TOOLS {

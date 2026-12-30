@@ -39,6 +39,9 @@ pub enum BamConsumerKind {
     BamStats,
     BamDepth,
     BamAlleleCounts,
+    BamModPileup,
+    BamLongreadQc,
+    BamBinCounts,
 }
 
 impl BamConsumerKind {
@@ -47,6 +50,9 @@ impl BamConsumerKind {
             Self::BamStats => "bam_stats",
             Self::BamDepth => "bam_depth",
             Self::BamAlleleCounts => "bam_allele_counts",
+            Self::BamModPileup => "bam_mod_pileup",
+            Self::BamLongreadQc => "bam_longread_qc",
+            Self::BamBinCounts => "bam_bin_counts",
         }
     }
 }
@@ -551,12 +557,35 @@ fn parse_bam_consumer_predicate(
     config_canonical: &str,
 ) -> HoistedBamPredicate {
     match kind {
-        BamConsumerKind::BamStats => HoistedBamPredicate {
+        BamConsumerKind::BamStats | BamConsumerKind::BamLongreadQc => HoistedBamPredicate {
             mapped_only: false,
             primary_only: false,
             min_mapq: 0,
         },
-        BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
+        BamConsumerKind::BamBinCounts => {
+            let parsed = parse_json(config_canonical).ok();
+            let map = parsed.as_ref().and_then(JsonValue::as_object);
+            let min_mapq = map
+                .and_then(|m| match m.get("minMapq") {
+                    Some(JsonValue::Int(v)) => u8::try_from(*v).ok(),
+                    _ => None,
+                })
+                .unwrap_or(20);
+            let exclude_flags = map
+                .and_then(|m| match m.get("excludeFlags") {
+                    Some(JsonValue::Int(v)) => u16::try_from(*v).ok(),
+                    _ => None,
+                })
+                .unwrap_or(0x0704);
+            HoistedBamPredicate {
+                mapped_only: true,
+                primary_only: (exclude_flags & 0x0900) == 0x0900,
+                min_mapq,
+            }
+        }
+        BamConsumerKind::BamDepth
+        | BamConsumerKind::BamAlleleCounts
+        | BamConsumerKind::BamModPileup => {
             let parsed = parse_json(config_canonical).ok();
             let map = parsed.as_ref().and_then(JsonValue::as_object);
             let primary_only = map
@@ -595,14 +624,24 @@ fn classify_bam_consumer(
     tool_version: &str,
     to_port: &str,
 ) -> Option<(BamConsumerKind, Option<&'static str>)> {
-    if tool_version != "1.0.0" {
-        return None;
-    }
-    match (tool_id, to_port) {
-        ("moonwater.bam-stats", "alignments" | "input") => Some((BamConsumerKind::BamStats, None)),
-        ("moonwater.bam-depth", "alignments") => Some((BamConsumerKind::BamDepth, Some("targets"))),
-        ("moonwater.bam-allele-counts", "alignments") => {
+    match (tool_id, tool_version, to_port) {
+        ("moonwater.bam-stats", "1.0.0", "alignments" | "input") => {
+            Some((BamConsumerKind::BamStats, None))
+        }
+        ("moonwater.bam-depth", "1.0.0", "alignments") => {
+            Some((BamConsumerKind::BamDepth, Some("targets")))
+        }
+        ("moonwater.bam-allele-counts", "1.0.0", "alignments") => {
             Some((BamConsumerKind::BamAlleleCounts, Some("sites")))
+        }
+        ("moonwater.bam-mod-pileup", "1.0.0", "alignments") => {
+            Some((BamConsumerKind::BamModPileup, None))
+        }
+        ("moonwater.bam-longread-qc", "0.1.0", "alignments") => {
+            Some((BamConsumerKind::BamLongreadQc, Some("targets")))
+        }
+        ("moonwater.bam-bin-counts", "0.1.0", "alignments") => {
+            Some((BamConsumerKind::BamBinCounts, Some("windows")))
         }
         _ => None,
     }
@@ -716,6 +755,7 @@ pub fn plan_recipe_fusion(validated: &ValidatedRecipe, wave_plan: &RecipeWavePla
             let mut min_mapq = u8::MAX;
             let mut reads_seq = false;
             let mut reads_qual = false;
+            let mut reads_general_aux = false;
 
             for c in &consumers {
                 let pred = parse_bam_consumer_predicate(
@@ -725,9 +765,19 @@ pub fn plan_recipe_fusion(validated: &ValidatedRecipe, wave_plan: &RecipeWavePla
                 mapped_only &= pred.mapped_only;
                 primary_only &= pred.primary_only;
                 min_mapq = min_mapq.min(pred.min_mapq);
-                if matches!(c.kind, BamConsumerKind::BamAlleleCounts) {
-                    reads_seq = true;
-                    reads_qual = true;
+                match c.kind {
+                    BamConsumerKind::BamAlleleCounts => {
+                        reads_seq = true;
+                        reads_qual = true;
+                    }
+                    BamConsumerKind::BamModPileup => {
+                        reads_seq = true;
+                        reads_general_aux = true;
+                    }
+                    BamConsumerKind::BamLongreadQc => {
+                        reads_general_aux = true;
+                    }
+                    _ => {}
                 }
             }
             if !mapped_only {
@@ -764,7 +814,7 @@ pub fn plan_recipe_fusion(validated: &ValidatedRecipe, wave_plan: &RecipeWavePla
                     reads_cigar: true,
                     reads_seq,
                     reads_qual,
-                    reads_general_aux: false,
+                    reads_general_aux,
                 },
                 eliminated_bgzf_decodes,
             }));
@@ -1332,6 +1382,78 @@ fn run_fused_bam_fanout_{kid}(
     }})?;"#
                 );
             }
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    out,
+                    r#"    let cfg_{ci} = moonwater_bam_mod_pileup::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+        .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+    let lim_{ci} = moonwater_bam_mod_pileup::Limits::new(limits.max_decompressed_bytes).with_threads(1);
+    let mut sink_{ci} = moonwater_bam_mod_pileup::BamModPileupRecordSink::new(cfg_{ci}, &lim_{ci})
+        .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc => {
+                let _ = writeln!(
+                    out,
+                    r#"    let cfg_{ci} = moonwater_bam_longread_qc::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+        .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+    let lim_{ci} = moonwater_bam_longread_qc::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records).with_threads(1);
+    let mut aux_reader_{ci}: Option<Box<dyn BufRead + Send>> = None;
+    if let Some(ref mut raw_ext) = ext_readers {{
+        for &(other_ext, to_port) in &external_bindings[{sidx}] {{
+            if to_port == "targets" {{
+                aux_reader_{ci} = Some(acquire_ext_reader(other_ext, raw_ext, remaining_ext_consumers, ext_buffers, limits)?);
+            }}
+        }}
+    }}
+    for &(from_idx, to_port) in &stage_cut_in[{sidx}] {{
+        if to_port == "targets" {{
+            let buf = stage_cut_buffers[from_idx].as_ref().expect("StageCut buffer populated in prior wave");
+            aux_reader_{ci} = Some(Box::new(Cursor::new(Arc::clone(buf))));
+            remaining_stage_cut_consumers[from_idx] -= 1;
+            if remaining_stage_cut_consumers[from_idx] == 0 {{
+                stage_cut_buffers[from_idx] = None;
+            }}
+        }}
+    }}
+    let aux_reader_{ci} = aux_reader_{ci}.ok_or_else(|| RunnerError::usage("missing required input port `targets`").with_step({step_id_lit}).with_tool({tool_id_lit}).with_port("targets"))?;
+    let mut sink_{ci} = moonwater_bam_longread_qc::BamLongreadQcRecordSink::new(aux_reader_{ci}, cfg_{ci}, &lim_{ci}).map_err(|err| {{
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+        e.with_step({step_id_lit}).with_tool({tool_id_lit})
+    }})?;"#
+                );
+            }
+            BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"    let cfg_{ci} = moonwater_bam_bin_counts::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+        .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+    let lim_{ci} = moonwater_bam_bin_counts::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records);
+    let mut aux_reader_{ci}: Option<Box<dyn BufRead + Send>> = None;
+    if let Some(ref mut raw_ext) = ext_readers {{
+        for &(other_ext, to_port) in &external_bindings[{sidx}] {{
+            if to_port == "windows" {{
+                aux_reader_{ci} = Some(acquire_ext_reader(other_ext, raw_ext, remaining_ext_consumers, ext_buffers, limits)?);
+            }}
+        }}
+    }}
+    for &(from_idx, to_port) in &stage_cut_in[{sidx}] {{
+        if to_port == "windows" {{
+            let buf = stage_cut_buffers[from_idx].as_ref().expect("StageCut buffer populated in prior wave");
+            aux_reader_{ci} = Some(Box::new(Cursor::new(Arc::clone(buf))));
+            remaining_stage_cut_consumers[from_idx] -= 1;
+            if remaining_stage_cut_consumers[from_idx] == 0 {{
+                stage_cut_buffers[from_idx] = None;
+            }}
+        }}
+    }}
+    let aux_reader_{ci} = aux_reader_{ci}.ok_or_else(|| RunnerError::usage("missing required input port `windows`").with_step({step_id_lit}).with_tool({tool_id_lit}).with_port("windows"))?;
+    let mut sink_{ci} = moonwater_bam_bin_counts::BamBinCountsRecordSink::new(aux_reader_{ci}, cfg_{ci}, &lim_{ci}).map_err(|err| {{
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+        e.with_step({step_id_lit}).with_tool({tool_id_lit})
+    }})?;"#
+                );
+            }
         }
     }
 
@@ -1367,7 +1489,7 @@ fn run_fused_bam_fanout_{kid}(
             BamConsumerKind::BamStats => {
                 let _ = writeln!(out, "    sink_{ci}.init_header(&header);");
             }
-            BamConsumerKind::BamDepth => {
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
                 let _ = writeln!(
                     out,
                     r#"    sink_{ci}.init_header(&header).map_err(|err| {{
@@ -1377,12 +1499,20 @@ fn run_fused_bam_fanout_{kid}(
     }})?;"#
                 );
             }
-            BamConsumerKind::BamAlleleCounts => {
+            BamConsumerKind::BamModPileup => {
                 let _ = writeln!(
                     out,
                     r#"    sink_{ci}.init_header(&header).map_err(|err| {{
-        let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
-        if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+        e.with_step({step_id_lit}).with_tool({tool_id_lit})
+    }})?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc | BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"    sink_{ci}.init_header(&header).map_err(|err| {{
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
         e.with_step({step_id_lit}).with_tool({tool_id_lit})
     }})?;"#
                 );
@@ -1442,7 +1572,7 @@ fn run_fused_bam_fanout_{kid}(
         }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
                 );
             }
-            BamConsumerKind::BamDepth => {
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
                 let _ = writeln!(
                     out,
                     r#"        sink_{ci}.observe_record(&header, &rec).map_err(|err| {{
@@ -1452,12 +1582,20 @@ fn run_fused_bam_fanout_{kid}(
         }})?;"#
                 );
             }
-            BamConsumerKind::BamAlleleCounts => {
+            BamConsumerKind::BamModPileup => {
                 let _ = writeln!(
                     out,
                     r#"        sink_{ci}.observe_record(&header, &rec).map_err(|err| {{
-            let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
-            if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc | BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"        sink_{ci}.observe_record(&header, &rec).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
             e.with_step({step_id_lit}).with_tool({tool_id_lit})
         }})?;"#
                 );
@@ -1475,7 +1613,7 @@ fn run_fused_bam_fanout_{kid}(
     let _ = io::copy(&mut bam_input, &mut io::sink());"#
     );
 
-    // Finalize every consumer and route canonical JSON to `sink_outputs` or `stage_cut_buffers`.
+    // Finalize every consumer and route canonical output to `sink_outputs` or `stage_cut_buffers`.
     for (ci, c) in k.consumers.iter().enumerate() {
         let sidx = c.step_idx;
         let step_id_lit = rust_str(&c.step_id);
@@ -1489,7 +1627,7 @@ fn run_fused_bam_fanout_{kid}(
     bytes_{ci}.push(b'\n');"#
                 );
             }
-            BamConsumerKind::BamDepth => {
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
                 let _ = writeln!(
                     out,
                     r#"    let summary_{ci} = sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
@@ -1500,15 +1638,35 @@ fn run_fused_bam_fanout_{kid}(
     let bytes_{ci} = summary_{ci}.to_canonical_json_line();"#
                 );
             }
-            BamConsumerKind::BamAlleleCounts => {
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    out,
+                    r#"    let pileup_{ci} = sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+        e.with_step({step_id_lit}).with_tool({tool_id_lit})
+    }})?;
+    let mut bytes_{ci} = Vec::new();
+    pileup_{ci}.write_bed(&mut bytes_{ci}).map_err(|e| RunnerError::io(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc => {
                 let _ = writeln!(
                     out,
                     r#"    let summary_{ci} = sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
-        let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
-        if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
         e.with_step({step_id_lit}).with_tool({tool_id_lit})
     }})?;
     let bytes_{ci} = summary_{ci}.to_canonical_json_line();"#
+                );
+            }
+            BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"    let res_{ci} = sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
+        let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+        e.with_step({step_id_lit}).with_tool({tool_id_lit})
+    }})?;
+    let bytes_{ci} = res_{ci}.to_tsv_bytes();"#
                 );
             }
         }
@@ -3153,6 +3311,9 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
             BamConsumerKind::BamAlleleCounts => {
                 "moonwater_bam_allele_counts::BamAlleleCountsRecordSink"
             }
+            BamConsumerKind::BamModPileup => "moonwater_bam_mod_pileup::BamModPileupRecordSink",
+            BamConsumerKind::BamLongreadQc => "moonwater_bam_longread_qc::BamLongreadQcRecordSink",
+            BamConsumerKind::BamBinCounts => "moonwater_bam_bin_counts::BamBinCountsRecordSink",
         };
         let _ = writeln!(out, "    sink_{ci}: {ty},");
     }
@@ -3185,6 +3346,24 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
                     r#"            sink_{ci}.init_header(header).map_err(|err| {{
                 let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
                 if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+                e.with_step({step_id_lit}).with_tool({tool_id_lit})
+            }})?;"#
+                );
+            }
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"            sink_{ci}.init_header(header).map_err(|err| {{
+                let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+                e.with_step({step_id_lit}).with_tool({tool_id_lit})
+            }})?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc | BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"            sink_{ci}.init_header(header).map_err(|err| {{
+                let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
                 e.with_step({step_id_lit}).with_tool({tool_id_lit})
             }})?;"#
                 );
@@ -3231,6 +3410,24 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
                     r#"        sink_{ci}.observe_record(header, rec).map_err(|err| {{
             let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
             if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        sink_{ci}.observe_record(header, rec).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc | BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        sink_{ci}.observe_record(header, rec).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
             e.with_step({step_id_lit}).with_tool({tool_id_lit})
         }})?;"#
                 );
@@ -3343,6 +3540,42 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
         }})?;"#
                 );
             }
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_bam_mod_pileup::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_bam_mod_pileup::Limits::new(limits.max_decompressed_bytes).with_threads(1);
+        let sink_{ci} = moonwater_bam_mod_pileup::BamModPileupRecordSink::new(cfg_{ci}, &lim_{ci})
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_bam_longread_qc::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_bam_longread_qc::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records).with_threads(1);
+        let aux_bytes_{ci} = std::mem::take(&mut self.aux_buf_{ci});
+        let sink_{ci} = moonwater_bam_longread_qc::BamLongreadQcRecordSink::new(Cursor::new(aux_bytes_{ci}), cfg_{ci}, &lim_{ci}).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+            BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_bam_bin_counts::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_bam_bin_counts::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records);
+        let aux_bytes_{ci} = std::mem::take(&mut self.aux_buf_{ci});
+        let sink_{ci} = moonwater_bam_bin_counts::BamBinCountsRecordSink::new(Cursor::new(aux_bytes_{ci}), cfg_{ci}, &lim_{ci}).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
         }
     }
 
@@ -3427,6 +3660,24 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
             }})?;"#
                 );
             }
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    out,
+                    r#"            active.sink_{ci}.init_header(&header).map_err(|err| {{
+                let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+                e.with_step({step_id_lit}).with_tool({tool_id_lit})
+            }})?;"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc | BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"            active.sink_{ci}.init_header(&header).map_err(|err| {{
+                let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+                e.with_step({step_id_lit}).with_tool({tool_id_lit})
+            }})?;"#
+                );
+            }
         }
     }
     let _ = writeln!(
@@ -3457,6 +3708,40 @@ fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
             e.with_step({step_id_lit}).with_tool({tool_id_lit})
         }})?;
         let bytes_{ci} = summary_{ci}.to_canonical_json_line();
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+            BamConsumerKind::BamModPileup => {
+                let _ = writeln!(
+                    out,
+                    r#"        let pileup_{ci} = active.sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;
+        let mut bytes_{ci} = Vec::new();
+        pileup_{ci}.write_bed(&mut bytes_{ci}).map_err(|e| RunnerError::io(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+            BamConsumerKind::BamLongreadQc => {
+                let _ = writeln!(
+                    out,
+                    r#"        let summary_{ci} = active.sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;
+        let bytes_{ci} = summary_{ci}.to_canonical_json_line();
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+            BamConsumerKind::BamBinCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"        let res_{ci} = active.sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
+            let e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;
+        let bytes_{ci} = res_{ci}.to_tsv_bytes();
         emitted.push(({sidx}, bytes_{ci}));"#
                 );
             }

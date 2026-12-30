@@ -187,11 +187,11 @@ All **97** headline theorems depend strictly on Lean 4's standard foundational a
 | `fastqPairCheck_iff_eq` | Paired-end FASTQ ID concordance returns `true` iff `r1 = r2` (equal lengths and identical IDs at every index). | `propext` |
 | `redact_mask_length_and_idempotent` | Constant-mask replacement preserves length and is idempotent; `redactRec` satisfies header non-interference (records differing only in arbitrary PHI-bearing headers produce identical output) and preserves `seq`/`qual` lengths for any length-preserving `maskSeq`. | `propext` |
 
-### 9. `Moonwater.CodecAndMetrics` — Concordance Metrics, BCFv2.2 `GT` Codec, MLP, VCF Query, Time Slicing, Long-Read N50/N90 & Phase-Block NG50 (18 theorems)
+### 9. `Moonwater.CodecAndMetrics` — Concordance Metrics, BCFv2.2 `GT` Codec, MLP, VCF Query, Time Slicing, Long-Read N50/N90, Phase-Block NG50 & Goal 6 Oncology Primitives (24 theorems)
 
 - **Source:** `formal/lean/Moonwater/CodecAndMetrics.lean`
-- **Corresponding contracts:** `moonwater.vcf-concordance`, `moonwater.allele-concordance`, `moonwater.vcf-to-bcf`, `moonwater.bcf-to-vcf`, `moonwater.mlp-infer`, `moonwater.vcf-query`, `moonwater.bam-time-slice`, `moonwater.bam-longread-qc`, `moonwater.vcf-phase-stats`
-- **Model:** Variant call confusion counts (`ConfusionCounts`), diploid genotype states (`Genotype`, `isExactMatch`, `isLohCompatible`, `isOppositeHom`, `exactCount`, `lohCompatibleCount`, `oppositeHomCount`), concrete BCFv2.2 §6.3.3 `GT` bit-packing (`BcfGtAllele`, `encodeBcfGt`, `decodeBcfGt`), exact integer MLP layers (`affineLayer`, `reluInt`, `argmaxIdx`), VCF long/wide shape models (`vcfQueryLongRows`, `vcfQueryWideColumns`), half-open timestamp slicing (`timeSlice`), adaptive-sampling `sumReadBases`, and descending cumulative quantile lookup (`SortedDesc`, `sumNat`, `computeNx`).
+- **Corresponding contracts:** `moonwater.vcf-concordance`, `moonwater.allele-concordance`, `moonwater.vcf-to-bcf`, `moonwater.bcf-to-vcf`, `moonwater.mlp-infer`, `moonwater.vcf-query`, `moonwater.bam-time-slice`, `moonwater.bam-longread-qc`, `moonwater.vcf-phase-stats`, `moonwater.mod-pileup-to-features`, `moonwater.bam-bin-counts`, `moonwater.linear-infer`
+- **Model:** Variant call confusion counts (`ConfusionCounts`), diploid genotype states (`Genotype`, `isExactMatch`, `isLohCompatible`, `isOppositeHom`, `exactCount`, `lohCompatibleCount`, `oppositeHomCount`), concrete BCFv2.2 §6.3.3 `GT` bit-packing (`BcfGtAllele`, `encodeBcfGt`, `decodeBcfGt`), exact integer MLP layers (`affineLayer`, `reluInt`, `argmaxIdx`), VCF long/wide shape models (`vcfQueryLongRows`, `vcfQueryWideColumns`), half-open timestamp slicing (`timeSlice`), adaptive-sampling `sumReadBases`, descending cumulative quantile lookup (`SortedDesc`, `sumNat`, `computeNx`), exact integer `(n_mod, n_valid)` batch sums (`addModCounts`), clamped cfDNA midpoints, and masked integer dot products (`maskedDot`).
 
 | Theorem | Mathematical statement | Axioms |
 | --- | --- | --- |
@@ -208,11 +208,17 @@ All **97** headline theorems depend strictly on Lean 4's standard foundational a
 | `vcfQuery_wide_column_count` | Wide-mode VCF→TSV extraction emits exactly `(# site/INFO columns) + (# FORMAT columns) * sampleCount` columns. | `propext`, `Quot.sound` |
 | `timeSlice_window_idempotent` | Slicing a timestamped BAM stream twice with identical half-open `[lo, hi)` bounds is idempotent. | `propext`, `Quot.sound` |
 | `timeSlice_elapsed_shift_equiv` | Translating both `runStart` and read timestamp by any fixed UTC offset `delta` leaves elapsed-window membership invariant. | `propext`, `Classical.choice`, `Quot.sound` |
-| `timeSlice_adjacent_partition` | Splitting `[a, c)` at any `b` with `a ≤ b ≤ c` partitions timestamped reads disjointly and without gaps (`|[a, b)| + |[b, c)| = |[a, c)|`). | `propext`, `Classical.choice`, `Quot.sound` |
+| `timeSlice_adjacent_partition` | Splitting `[a, c)` at any `b` with `a ≤ b ≤ c` partitions timestamped reads disjointly and without gaps (`count([a, b)) + count([b, c)) = count([a, c))`). | `propext`, `Classical.choice`, `Quot.sound` |
 | `longreadQc_n50_n90_order` | For any non-empty descending list of positive read lengths, both `N50` and `N90` exist, belong to `xs`, and satisfy `N90 ≤ N50`. | `propext`, `Classical.choice`, `Quot.sound` |
 | `longreadQc_adaptive_partition` | Partitioning mapped QC-pass reads into `onTarget` and `offTarget` sets preserves exact total base yield. | `propext`, `Quot.sound` |
 | `vcfPhaseStats_ng50_le_n50` | Whenever `sumNat spans ≤ genomeLen`, defined `NG50` implies defined `N50` with `NG50 ≤ N50` (both drawn from `spans`), and shortfall below `ceil(genomeLen / 2)` yields `none`. | `propext`, `Classical.choice`, `Quot.sound` |
 | `vcfPhaseStats_blockSpan_nonneg_and_mono` | Extending a phase block `[minPos, maxPos]` with a new variant at `p` never shrinks its span `maxPos - minPos`. | `propext`, `Quot.sound` |
+| `modPileupToFeatures_weighted_assoc` | Coverage-weighted `(n_mod, n_valid)` integer summation across `mod-pileup-merge` batches is strictly associative. | `propext` |
+| `modPileupToFeatures_observed_mono` | Tightening `minValidCoverage` (`m1 ≤ m2`) monotonically shrinks or preserves the observed probe mask. | `propext`, `Quot.sound` |
+| `bamBinCounts_midpoint_in_bounds` | Clamping any proper-pair fragment midpoint `rawMid` to `[0, contigLen - 1]` stays strictly inside `[0, contigLen)`. | `propext`, `Classical.choice`, `Quot.sound` |
+| `bamBinCounts_short_long_disjoint_bound` | When `shortHi < longLo`, short and long cfDNA fragment intervals are disjoint so `shortCount + longCount ≤ totalCount`. | `propext`, `Quot.sound` |
+| `linearInfer_masked_dot_zero_unobserved` | When every entry has `observed = false`, `maskedDot = 0` regardless of weights or placeholder values. | `propext` |
+| `linearInfer_abstention_mono` | Raising `minObservedFeatures` (`m1 ≤ m2`) never turns an abstaining sample into a non-abstaining call. | `propext`, `Quot.sound` |
 
 ## Reproducing Locally
 
@@ -226,7 +232,7 @@ The script checks that:
 
 1. No proof file contains `sorry`, `admit`, `partial`, or custom `axiom` declarations.
 2. `lake build` compiles all modules in `formal/lean/` with zero errors and zero warnings.
-3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all **97** headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
+3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all **103** headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
 
 ## Future Milestones
 

@@ -1,0 +1,358 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-bin-counts",
+      "version": "0.1.0"
+    },
+    "name": "BAM fixed-window bin & cfDNA fragment counts",
+    "summary": "Single-pass streaming fixed-window BAM read/fragment binner and cfDNA short/long fragment-length QC reducer supporting @SQ uniform tiling or annotated GC/mappability BED3+ windows (ADR-0037).",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bed",
+      "bgzf",
+      "cfdna",
+      "swgs",
+      "fragmentomics",
+      "bins",
+      "multi-input",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "windows",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      },
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "bins",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-bin-counts.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-bin-counts.v1",
+    "resolvedDefaults": {
+      "binSizeBp": 100000,
+      "chromMismatchPolicy": "reject",
+      "excludeFlags": 1796,
+      "longFragmentRange": [
+        151,
+        220
+      ],
+      "maxFragmentLength": 1000,
+      "minMapq": 20,
+      "pairedEndMode": "proper_first_in_pair",
+      "requireBgzfEof": false,
+      "shortFragmentRange": [
+        90,
+        150
+      ]
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-bin-counts.0.1.0",
+    "title": "BAM fixed-window bin & cfDNA fragment counts 0.1.0",
+    "whenToUse": "Use it to bin shallow-WGS or cfDNA BAM alignments into uniform @SQ-derived genomic windows or pre-annotated GC/mappability BED3+ windows with exact short/long fragment-length counts and ratios in a single streaming pass.",
+    "whenNotToUse": "Do not feed plain-text SAM, CRAM, or compressed windows BED directly (rejected fail-closed with exit code 2). Pass an empty 0-byte windows file to auto-tile contigs directly from the BAM @SQ header.",
+    "assumptions": [
+      "Under proper_first_in_pair (ADR-0037 §4 #4), each passing proper first-in-pair fragment is assigned to the bin containing pos + abs(tlen)/2 (tlen > 0) or (pos + ref_len) - abs(tlen)/2 (tlen < 0), clamped to [0, contig_len - 1].",
+      "Default excludeFlags=1796 (0x0704) excludes unmapped (0x4), secondary (0x100), QC-fail (0x200), and PCR/optical duplicate (0x400) alignments.",
+      "Short/long fragment ratios use exact u128 6-decimal round-half-to-even formatting (0.000000 when long_count == 0)."
+    ],
+    "limitations": [
+      "Optional read-only format adapter reusing moonwater-bamio (ADR-0004 flate2) and zero-dependency moonwater-bedio (0 new external crates, #![forbid(unsafe_code)], 0 WASM host imports) under ADR-0037.",
+      "Component conformance is verified against an independent Python oracle and live samtools view cross-checks; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-bin-counts-v1.md",
+        "note": "Approved contract for moonwater.bam-bin-counts 0.1.0 (ADR-0037)."
+      },
+      {
+        "label": "docs/decisions/0037-goal-6-edge-oncology-workbench-and-additive-byow.md",
+        "note": "ADR-0037 recording accepted Goal 6 contracts."
+      },
+      {
+        "label": "validation/bam-bin-counts/verify_reference.py",
+        "note": "Independent pure-Python cfDNA binning oracle and live samtools parity verifier."
+      }
+    ],
+    "complexity": {
+      "summary": "Assigns passing alignment/fragment midpoints to @SQ uniform bins in O(1) or explicit BED3+ windows in O(log W) during a single streaming BAM pass",
+      "time": "O(B_bam + W log W + R log W)",
+      "space": "O(W)",
+      "variables": [
+        "B_bam = decompressed BAM bytes",
+        "W = genomic bin/window count",
+        "R = passing alignment/fragment count"
+      ],
+      "note": "Reuses one BamRecordBuf across the BAM stream; auto-tiled @SQ bins use O(1) integer division indexing."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "windows",
+          "role": "materialize-index"
+        },
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "heavy",
+      "hostGuidance": "Drain windows (BED3+ or empty 0 bytes) to EOF first, then stream alignments (BAM) in 256 KiB chunks."
+    },
+    "markdown": "Single-pass streaming fixed-window BAM binner & cfDNA fragmentomics QC (`moonwater-bam-bin-counts`, ADR-0037).\n\n- **Exact integer midpoints**: assigns proper paired-end fragments via `pos + abs(tlen)/2` or `(pos + ref_len) - abs(tlen)/2`.\n- **Flexible tiling**: pass empty `windows` for uniform `@SQ` tiling or BED5 for `gc` / `mappability` passthrough."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-bin-counts.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "binSizeBp",
+        "kind": "integer",
+        "minimum": 1000,
+        "maximum": 1000000000,
+        "default": 100000
+      },
+      {
+        "name": "minMapq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 20
+      },
+      {
+        "name": "excludeFlags",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 65535,
+        "default": 1796
+      },
+      {
+        "name": "pairedEndMode",
+        "kind": "enum",
+        "values": [
+          "proper_first_in_pair",
+          "all_reads"
+        ],
+        "default": "proper_first_in_pair"
+      },
+      {
+        "name": "shortFragmentRange",
+        "kind": "unsupported",
+        "construct": "2-element integer array [min, max]",
+        "note": "Inclusive short cfDNA fragment length range in bp.",
+        "default": [
+          90,
+          150
+        ]
+      },
+      {
+        "name": "longFragmentRange",
+        "kind": "unsupported",
+        "construct": "2-element integer array [min, max]",
+        "note": "Inclusive long cfDNA fragment length range in bp.",
+        "default": [
+          151,
+          220
+        ]
+      },
+      {
+        "name": "maxFragmentLength",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000,
+        "default": 1000
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-bin-counts-v1",
+    "markdown": "Run locally with `moonwater run moonwater.bam-bin-counts --config '{\"binSizeBp\":1000}' --input-port alignments=sample.bam --input-port windows=empty.bed`, or verify via `python3 validation/bam-bin-counts/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-bin-counts-v1",
+    "version": "1",
+    "name": "bam-bin-counts v1 independent oracle and samtools parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python oracle and live samtools view verification in validation/bam-bin-counts/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-bin-counts/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-bin-counts-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_bin_counts_wasm.wasm",
+    "assetName": "moonwater_bam_bin_counts_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-bin-counts-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-bin-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0037). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-bin-counts-uniform",
+      "label": "Uniform 1 kb @SQ-tiled cfDNA paired-end fragment binning (empty windows BED)",
+      "inputPaths": {
+        "alignments": "fixtures/sample-cfdna.bam",
+        "windows": "fixtures/empty.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-cfdna-uniform.bam",
+        "windows": "empty-uniform.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "windows": "text/plain"
+      },
+      "config": {
+        "binSizeBp": 1000,
+        "chromMismatchPolicy": "reject",
+        "excludeFlags": 1796,
+        "longFragmentRange": [
+          151,
+          220
+        ],
+        "maxFragmentLength": 1000,
+        "minMapq": 20,
+        "pairedEndMode": "proper_first_in_pair",
+        "requireBgzfEof": false,
+        "shortFragmentRange": [
+          90,
+          150
+        ]
+      },
+      "expectedPath": "fixtures/expected-uniform.tsv",
+      "expectedAssetName": "expected-uniform.tsv",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bam-bin-counts-uniform",
+        "detailsAssetName": "evidence-uniform.json",
+        "referenceName": "python-oracle-and-samtools",
+        "referenceVersion": "samtools-1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified uniform @SQ binning, ADR-0037 §4 #4 midpoints, duplicate/R2/low-MAPQ filtering, and short/long ratios against independent Python oracle and samtools view. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-bin-counts-annotated",
+      "label": "Pre-annotated GC & mappability BED5 windows with passthrough columns",
+      "inputPaths": {
+        "alignments": "fixtures/sample-cfdna.bam",
+        "windows": "fixtures/windows.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-cfdna-windows.bam",
+        "windows": "windows-annotated.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "windows": "text/plain"
+      },
+      "config": {
+        "binSizeBp": 100000,
+        "chromMismatchPolicy": "reject",
+        "excludeFlags": 1796,
+        "longFragmentRange": [
+          151,
+          220
+        ],
+        "maxFragmentLength": 1000,
+        "minMapq": 20,
+        "pairedEndMode": "proper_first_in_pair",
+        "requireBgzfEof": false,
+        "shortFragmentRange": [
+          90,
+          150
+        ]
+      },
+      "expectedPath": "fixtures/expected-windows.tsv",
+      "expectedAssetName": "expected-windows.tsv",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bam-bin-counts-annotated",
+        "detailsAssetName": "evidence-windows.json",
+        "referenceName": "python-oracle-and-samtools",
+        "referenceVersion": "samtools-1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified explicit BED5 windows with gc and mappability passthrough columns against independent Python oracle. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

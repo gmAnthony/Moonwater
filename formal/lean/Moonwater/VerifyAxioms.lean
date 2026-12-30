@@ -102,7 +102,7 @@ import Moonwater
 #print axioms Moonwater.SequenceTransforms.fastqPairCheck_iff_eq
 #print axioms Moonwater.SequenceTransforms.redact_mask_length_and_idempotent
 
--- CodecAndMetrics (`vcf-concordance`, `allele-concordance`, `vcf-to-bcf`, `bcf-to-vcf`, `mlp-infer`, `vcf-query`, `bam-time-slice`, `bam-longread-qc`, `vcf-phase-stats`)
+-- CodecAndMetrics (`vcf-concordance`, `allele-concordance`, `vcf-to-bcf`, `bcf-to-vcf`, `mlp-infer`, `vcf-query`, `bam-time-slice`, `bam-longread-qc`, `vcf-phase-stats`, `mod-pileup-to-features`, `bam-bin-counts`, `linear-infer`)
 #print axioms Moonwater.CodecAndMetrics.vcfConcordance_f1_bounds
 #print axioms Moonwater.CodecAndMetrics.alleleConcordance_loh_partition
 #print axioms Moonwater.CodecAndMetrics.alleleConcordance_symm
@@ -121,6 +121,13 @@ import Moonwater
 #print axioms Moonwater.CodecAndMetrics.longreadQc_adaptive_partition
 #print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_ng50_le_n50
 #print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_blockSpan_nonneg_and_mono
+#print axioms Moonwater.CodecAndMetrics.modPileupToFeatures_weighted_assoc
+#print axioms Moonwater.CodecAndMetrics.modPileupToFeatures_observed_mono
+#print axioms Moonwater.CodecAndMetrics.bamBinCounts_midpoint_in_bounds
+#print axioms Moonwater.CodecAndMetrics.bamBinCounts_short_long_disjoint_bound
+#print axioms Moonwater.CodecAndMetrics.linearInfer_masked_dot_zero_unobserved
+#print axioms Moonwater.CodecAndMetrics.linearInfer_abstention_mono
+
 
 
 

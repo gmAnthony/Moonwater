@@ -30,6 +30,20 @@
       "proved": true
     },
     {
+      "id": "moonwater.bam-bin-counts",
+      "name": "bam-bin-counts",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 3,
+      "oracle": "validation/bam-bin-counts/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
       "id": "moonwater.bam-cat",
       "name": "bam-cat",
       "domain": "alignments",
@@ -452,6 +466,18 @@
       "proved": true
     },
     {
+      "id": "moonwater.linear-infer",
+      "name": "linear-infer",
+      "domain": "inference",
+      "maturity": "experimental",
+      "unitTests": 4,
+      "oracle": "validation/linear-infer/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
       "id": "moonwater.mlp-infer",
       "name": "mlp-infer",
       "domain": "inference",
@@ -474,6 +500,20 @@
       "oracle": "validation/mod-pileup-merge/verify_reference.py",
       "crossCheck": [
         "modkit"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
+      "id": "moonwater.mod-pileup-to-features",
+      "name": "mod-pileup-to-features",
+      "domain": "intervals",
+      "maturity": "experimental",
+      "unitTests": 5,
+      "oracle": "validation/mod-pileup-to-features/verify_reference.py",
+      "crossCheck": [
+        "bedtools"
       ],
       "inDifferentialSuite": true,
       "fuzzed": false,

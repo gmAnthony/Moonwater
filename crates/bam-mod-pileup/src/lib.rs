@@ -1275,6 +1275,45 @@ impl BamModPileupStream {
     }
 }
 
+/// Record-level BAM consumer sink for Phase E single-pass `BamFanoutKernel` fusion (ADR-0025, ADR-0037).
+pub struct BamModPileupRecordSink {
+    acc: PileupAccumulator,
+}
+
+impl BamModPileupRecordSink {
+    pub fn new(config: Config, limits: &Limits) -> Result<Self, Error> {
+        config.validate()?;
+        if limits.threads == 0 {
+            return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+        }
+        Ok(Self {
+            acc: PileupAccumulator::new(config),
+        })
+    }
+
+    pub fn init_header(&mut self, header: &BamHeader) -> Result<(), Error> {
+        self.acc.init_bam_header(header)
+    }
+
+    pub fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        self.acc.observe_record(header, rec)
+    }
+
+    pub fn finish(
+        mut self,
+        header: &BamHeader,
+        bgzf_eof_present: bool,
+    ) -> Result<PileupResult, Error> {
+        if self.acc.config.require_bgzf_eof && !bgzf_eof_present {
+            return Err(Error::from(BamError::MissingBgzfEof));
+        }
+        if !self.acc.is_header_initialized() {
+            self.acc.init_bam_header(header)?;
+        }
+        self.acc.finish(header, bgzf_eof_present)
+    }
+}
+
 /// Stream a SAMv1 §4.2 BAM stream (BGZF or RFC 1952 gzip) and compute exact
 /// genomic base-modification pileup counts from SAMv1 §1.7 `MM`/`ML` (or legacy
 /// `Mm`/`Ml`) tags.

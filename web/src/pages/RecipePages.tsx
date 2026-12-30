@@ -28,7 +28,7 @@ import type { Catalog, Recipe } from '../catalog/types.ts';
 import { CliCommandSnippet } from '../components/CliCommandSnippet.tsx';
 import { buildRecipeCliCommand } from '../components/cli-command-model.ts';
 import { QcSummaryCard } from '../components/QcSummaryCard.tsx';
-import { extractQcSummary, tryParseJsonObject } from '../components/qc-summary-model.ts';
+import { extractQcSummary, tryParseJsonObject, tryParseStructuredOutput } from '../components/qc-summary-model.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import {
   CodeBlock,
@@ -677,10 +677,10 @@ function RecipeDetailPage({
     ) {
       return null;
     }
-    const parsed = tryParseJsonObject(finalText);
-    if (!parsed) return null;
     const stepById = new Map(resolvedSteps.map((s) => [s.stepId, s]));
     if (plan.sinkStepIds.length >= 2) {
+      const parsed = tryParseJsonObject(finalText);
+      if (!parsed) return null;
       const recipeSinkTools: Record<string, { id: string; version: string }> = {};
       for (const sinkId of plan.sinkStepIds) {
         const sinkStep = stepById.get(sinkId);
@@ -699,12 +699,14 @@ function RecipeDetailPage({
     }
     const singleSink = stepById.get(plan.sinkStepIds[0] ?? '') ?? resolvedSteps[resolvedSteps.length - 1];
     if (!singleSink) return null;
+    const parsedSingle = tryParseStructuredOutput(singleSink.tool.ref.id, finalText);
+    if (!parsedSingle) return null;
     return extractQcSummary({
       recipeId: recipe.ref.id,
       recipeVersion: recipe.ref.version,
       toolId: singleSink.tool.ref.id,
       toolVersion: singleSink.tool.ref.version,
-      outputJson: parsed,
+      outputJson: parsedSingle,
       inputFilenames: recipeInputFilenames,
       outputSha256: runner.state.finalOutputSha256,
     });
@@ -1771,6 +1773,46 @@ function RecipeDetailPage({
             </span>
           ) : null}
         </div>
+        {plan.ok && runner.state.phase !== 'idle' && resolvedSteps.length > 0 ? (() => {
+          const completedSteps = runner.state.steps.filter((t) => t.status === 'ok').length;
+          const resumedSteps = runner.state.steps.filter((t) => t.resumedFromCheckpoint).length;
+          const pct = Math.min(100, Math.round((completedSteps / resolvedSteps.length) * 100));
+          return (
+            <div
+              data-testid="recipe-live-progress"
+              className="space-y-1.5 border-y py-2.5 text-xs text-muted-foreground"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono tabular-nums text-foreground">
+                  {completedSteps} / {resolvedSteps.length} steps completed ({pct}%)
+                </span>
+                <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+                  {enableOpfsCheckpoints ? (
+                    <span>
+                      OPFS checkpoints: on{resumedSteps > 0 ? ` · ${resumedSteps} resumed` : ''}
+                    </span>
+                  ) : null}
+                  {runner.state.streamingStepIds.length > 0 ? (
+                    <span>{runner.state.streamingStepIds.length} streamed</span>
+                  ) : null}
+                </div>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Recipe step completion"
+                aria-valuemin={0}
+                aria-valuemax={resolvedSteps.length}
+                aria-valuenow={completedSteps}
+                className="h-1 w-full overflow-hidden bg-muted"
+              >
+                <div
+                  className="h-full bg-foreground transition-[width] duration-150"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })() : null}
         {plan.ok && runner.state.streaming ? (
           <div
             data-testid="recipe-streaming-status"

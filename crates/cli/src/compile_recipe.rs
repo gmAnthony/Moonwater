@@ -1940,6 +1940,61 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
+        ("moonwater.bam-bin-counts", "0.1.0") => (
+            true,
+            r#"{
+    let config = moonwater_bam_bin_counts::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_bin_counts::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records);
+    let alignments_reader = inputs.remove("alignments").ok_or_else(|| RunnerError::usage("missing required input port `alignments`").with_port("alignments"))?;
+    let windows_reader = inputs.remove("windows").ok_or_else(|| RunnerError::usage("missing required input port `windows`").with_port("windows"))?;
+    let res = moonwater_bam_bin_counts::count_bins(alignments_reader, windows_reader, &config, &lim).map_err(|err| match &err {
+        moonwater_bam_bin_counts::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        moonwater_bam_bin_counts::Error::Io(io_e) => RunnerError::io(io_e.to_string()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),
+    })?;
+    writer.write_all(&res.to_tsv_bytes()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
+}"#,
+        ),
+        ("moonwater.linear-infer", "0.1.0") => (
+            true,
+            r#"{
+    let config = moonwater_linear_infer::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let max_b = usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX);
+    let lim = moonwater_linear_infer::Limits::new(4 * 1024 * 1024, max_b, max_b, limits.max_line_bytes, limits.max_records);
+    let model_reader = inputs.remove("model").ok_or_else(|| RunnerError::usage("missing required input port `model`").with_port("model"))?;
+    let features_reader = inputs.remove("features").ok_or_else(|| RunnerError::usage("missing required input port `features`").with_port("features"))?;
+    let report = moonwater_linear_infer::infer(model_reader, features_reader, &config, &lim).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), None)
+        }
+    })?;
+    writer.write_all(&report.to_canonical_json()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
+}"#,
+        ),
+        ("moonwater.mod-pileup-to-features", "0.1.0") => (
+            true,
+            r#"{
+    let config = moonwater_mod_pileup_to_features::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_mod_pileup_to_features::Limits::new(limits.max_line_bytes, limits.max_records, limits.max_records.max(100_000_000));
+    let manifest_reader = inputs.remove("manifest").ok_or_else(|| RunnerError::usage("missing required input port `manifest`").with_port("manifest"))?;
+    let pileup_reader = inputs.remove("pileup").ok_or_else(|| RunnerError::usage("missing required input port `pileup`").with_port("pileup"))?;
+    let res = moonwater_mod_pileup_to_features::project(manifest_reader, pileup_reader, &config, &lim).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), None)
+        }
+    })?;
+    writer.write_all(&res.to_output_bytes(&config)).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
+}"#,
+        ),
         ("moonwater.vcf-phase-stats", "0.1.0") => (
             false,
             r#"{
@@ -2222,6 +2277,30 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             init_expr: "{\n    let config = moonwater_bam_longread_qc::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_longread_qc::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records);\n    StepState::BamLongreadQc(TwoPortState::new(moonwater_bam_longread_qc::BamLongreadQcStream::new(config, lim).map_err(map_stream_bam_longread_qc)?, limits.max_input_bytes))\n}",
             push_body: "s_opt.push(port, \"targets\", \"alignments\", chunk, target_out, |s, c| s.push_targets(c).map_err(map_stream_bam_longread_qc), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_longread_qc))",
             end_body: "s_opt.end(port, \"targets\", \"alignments\", target_out, |s| s.end_targets().map_err(map_stream_bam_longread_qc), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_longread_qc), |s, _o| s.end_alignments().map_err(map_stream_bam_longread_qc), |s, o| { let summary = s.finish().map_err(map_stream_bam_longread_qc)?; o.extend_from_slice(&summary.to_canonical_json_line()); Ok(()) })",
+        },
+        ("moonwater.bam-bin-counts", "0.1.0") => StreamToolSpec {
+            variant: "BamBinCounts",
+            state_type: "TwoPortState<moonwater_bam_bin_counts::BamBinCountsStream>",
+            err_mapper_def: "fn map_stream_bam_bin_counts(err: moonwater_bam_bin_counts::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_bin_counts::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        moonwater_bam_bin_counts::Error::Io(io_e) => RunnerError::io(io_e.to_string()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_bin_counts::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_bin_counts::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records);\n    StepState::BamBinCounts(TwoPortState::new(moonwater_bam_bin_counts::BamBinCountsStream::new(config, lim).map_err(map_stream_bam_bin_counts)?, limits.max_input_bytes))\n}",
+            push_body: "s_opt.push(port, \"windows\", \"alignments\", chunk, target_out, |s, c| s.push_windows(c).map_err(map_stream_bam_bin_counts), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_bin_counts))",
+            end_body: "s_opt.end(port, \"windows\", \"alignments\", target_out, |s| s.end_windows().map_err(map_stream_bam_bin_counts), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_bin_counts), |s, _o| s.end_alignments().map_err(map_stream_bam_bin_counts), |s, o| { let res = s.finish().map_err(map_stream_bam_bin_counts)?; o.extend_from_slice(&res.to_tsv_bytes()); Ok(()) })",
+        },
+        ("moonwater.linear-infer", "0.1.0") => StreamToolSpec {
+            variant: "LinearInfer",
+            state_type: "TwoPortState<moonwater_linear_infer::LinearInferStream>",
+            err_mapper_def: "fn map_stream_linear_infer(err: moonwater_linear_infer::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        RunnerError::limit(err.kind_name(), err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), None)\n    }\n}",
+            init_expr: "{\n    let config = moonwater_linear_infer::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let max_b = usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX);\n    let lim = moonwater_linear_infer::Limits::new(4 * 1024 * 1024, max_b, max_b, limits.max_line_bytes, limits.max_records);\n    StepState::LinearInfer(TwoPortState::new(moonwater_linear_infer::LinearInferStream::new(config, lim).map_err(map_stream_linear_infer)?, limits.max_input_bytes))\n}",
+            push_body: "s_opt.push(port, \"model\", \"features\", chunk, target_out, |s, c| s.push_model(c).map_err(map_stream_linear_infer), |s, c, _o| s.push_features(c).map_err(map_stream_linear_infer))",
+            end_body: "s_opt.end(port, \"model\", \"features\", target_out, |s| s.end_model().map_err(map_stream_linear_infer), |s, c, _o| s.push_features(c).map_err(map_stream_linear_infer), |s, _o| s.end_features().map_err(map_stream_linear_infer), |s, o| { let rep = s.finish().map_err(map_stream_linear_infer)?; o.extend_from_slice(&rep.to_canonical_json()); Ok(()) })",
+        },
+        ("moonwater.mod-pileup-to-features", "0.1.0") => StreamToolSpec {
+            variant: "ModPileupToFeatures",
+            state_type: "TwoPortState<(moonwater_mod_pileup_to_features::Config, moonwater_mod_pileup_to_features::ModPileupToFeaturesStream)>",
+            err_mapper_def: "fn map_stream_mod_pileup_to_features(err: moonwater_mod_pileup_to_features::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        RunnerError::limit(err.kind_name(), err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), None)\n    }\n}",
+            init_expr: "{\n    let config = moonwater_mod_pileup_to_features::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_mod_pileup_to_features::Limits::new(limits.max_line_bytes, limits.max_records, limits.max_records.max(100_000_000));\n    let stream = moonwater_mod_pileup_to_features::ModPileupToFeaturesStream::new(config.clone(), lim).map_err(map_stream_mod_pileup_to_features)?;\n    StepState::ModPileupToFeatures(TwoPortState::new((config, stream), limits.max_input_bytes))\n}",
+            push_body: "s_opt.push(port, \"manifest\", \"pileup\", chunk, target_out, |s, c| s.1.push_manifest(c).map_err(map_stream_mod_pileup_to_features), |s, c, _o| s.1.push_pileup(c).map_err(map_stream_mod_pileup_to_features))",
+            end_body: "s_opt.end(port, \"manifest\", \"pileup\", target_out, |s| s.1.end_manifest().map_err(map_stream_mod_pileup_to_features), |s, c, _o| s.1.push_pileup(c).map_err(map_stream_mod_pileup_to_features), |s, _o| s.1.end_pileup().map_err(map_stream_mod_pileup_to_features), |s, o| { let res = s.1.finish().map_err(map_stream_mod_pileup_to_features)?; o.extend_from_slice(&res.to_output_bytes(&s.0)); Ok(()) })",
         },
         ("moonwater.vcf-phase-stats", "0.1.0") => StreamToolSpec {
             variant: "VcfPhaseStats",
@@ -5744,7 +5823,7 @@ mod tests {
 
     #[test]
     fn in_memory_codegen_supports_all_52_registered_tools() {
-        assert_eq!(TOOLS.len(), 52);
+        assert_eq!(TOOLS.len(), 55);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

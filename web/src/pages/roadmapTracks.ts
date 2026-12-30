@@ -134,15 +134,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-6-edge-oncology-byow',
     eyebrow: 'Goal 6 · Milestone 6',
     release: 'Goal 6',
-    statusLabel: 'Next · ADR-0037',
-    statusKind: 'quiet',
+    statusLabel: 'Active · Phase 6.1 Shipped',
+    statusKind: 'pass',
     title: 'Zero-Upload Edge Oncology Workbench and Additive BYOW Inference',
     summary:
-      'Pair deterministic methylation probe projection with additive bring-your-own-weights (BYOW) frozen-model inference, shallow-WGS/cfDNA binning, and single-pass long-read fusion — zero clinical weights shipped.',
+      'Pair deterministic methylation probe projection (mod-pileup-to-features) with additive bring-your-own-weights (BYOW) linear/logistic/NNLS inference (linear-infer), shallow-WGS/cfDNA binning (bam-bin-counts), biological null-control gauntlet, and single-pass long-read fusion — zero clinical weights shipped.',
     sprawlPolicy: 'Strict scientificValidation: not-provided · zero shipped clinical weights',
     highlights: [
-      'mod-pileup-to-features probe projector + additive BYOW frozen-model primitives alongside mlp-infer@1.0.0 with abstention gates',
-      'bam-bin-counts GC/mappability binning, cfDNA QC, biological null-control gauntlet & 0.5×/2.0× constant-sensitivity ledger, and extended Phase E ONT fusion',
+      'mod-pileup-to-features@0.1.0, bam-bin-counts@0.1.0, and linear-infer@0.1.0 shipped alongside mlp-infer@1.0.0 with abstention gates and examples/byow-linear-export/',
+      'Biological Null-Control Gauntlet (4/4), automated 0.5×/2.0× constant-sensitivity ledger, extended Phase E BamFanoutKernel fusion, and OPFS workbench live progress',
     ],
     exitCriterion:
       'End-to-end local methylation projection, cfDNA binning, and multi-model BYOW inference run offline in browser WASM and native CLI under one ADR-0008 receipt.',
@@ -199,6 +199,13 @@ export const USABLE_TODAY_WEDGES: readonly UsableTodayWedge[] = [
 ] as const;
 
 export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMeta> = {
+  'moonwater.bam-bin-counts': {
+    tier: 'Tier A',
+    adrId: 'ADR-0037',
+    adrSlug: '0037-goal-6-edge-oncology-workbench-and-additive-byow',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Shallow-WGS/cfDNA cohort burn-in vs bedtools intersect + maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
   'moonwater.bam-longread-qc': {
     tier: 'Tier A',
     adrId: 'ADR-0036',
@@ -226,6 +233,20 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
     targetRelease: 'v1.9.0',
     remainingGate: 'Large reference FASTA .fai burn-in vs samtools faidx & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.linear-infer': {
+    tier: 'Tier B',
+    adrId: 'ADR-0037',
+    adrSlug: '0037-goal-6-edge-oncology-workbench-and-additive-byow',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'BYOW masked linear/NNLS soak verification, null-control & sensitivity burn-in, and maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.mod-pileup-to-features': {
+    tier: 'Tier A',
+    adrId: 'ADR-0037',
+    adrSlug: '0037-goal-6-edge-oncology-workbench-and-additive-byow',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Probe-array projection burn-in with bam-mod-pileup & mod-pileup-merge + maintainer 1.0.0 graduation ADR (Gates 5–6)',
   },
   'moonwater.tabix-index': {
     tier: 'Tier A',

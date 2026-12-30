@@ -627,6 +627,9 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
     'moonwater.bam-time-slice',
     'moonwater.bam-longread-qc',
     'moonwater.vcf-phase-stats',
+    'moonwater.mod-pileup-to-features',
+    'moonwater.bam-bin-counts',
+    'moonwater.linear-infer',
   ],
   theorems: [
     {
@@ -719,6 +722,36 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
       summary: 'Extending a phase block [minPos, maxPos] with a new variant at p never shrinks its span.',
       axioms: ['propext', 'Quot.sound'],
     },
+    {
+      name: 'modPileupToFeatures_weighted_assoc',
+      summary: 'Coverage-weighted (n_mod, n_valid) integer summation across mod-pileup-merge batches is strictly associative.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'modPileupToFeatures_observed_mono',
+      summary: 'Tightening minValidCoverage (m1 ≤ m2) monotonically shrinks or preserves the observed probe mask.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'bamBinCounts_midpoint_in_bounds',
+      summary: 'Clamping any proper-pair fragment midpoint rawMid to [0, contigLen - 1] keeps the coordinate strictly inside [0, contigLen).',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'bamBinCounts_short_long_disjoint_bound',
+      summary: 'When shortHi < longLo, short and long cfDNA fragment intervals are disjoint so shortCount + longCount ≤ totalCount.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'linearInfer_masked_dot_zero_unobserved',
+      summary: 'When every feature has observed = false, maskedDot evaluates to 0 identically regardless of weights or placeholder values.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'linearInfer_abstention_mono',
+      summary: 'Raising minObservedFeatures (m1 ≤ m2) never turns an abstaining sample into a non-abstaining call.',
+      axioms: ['propext', 'Quot.sound'],
+    },
   ],
 };
 
@@ -727,7 +760,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 97 headline theorems across all 52 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 103 headline theorems across all 55 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -783,6 +816,9 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bam-time-slice',
     'moonwater.bam-longread-qc',
     'moonwater.vcf-phase-stats',
+    'moonwater.mod-pileup-to-features',
+    'moonwater.bam-bin-counts',
+    'moonwater.linear-infer',
   ],
   theorems: [],
 };
@@ -1222,6 +1258,30 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
     theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
       'vcfPhaseStats_ng50_le_n50',
       'vcfPhaseStats_blockSpan_nonneg_and_mono',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.mod-pileup-to-features': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'modPileupToFeatures_weighted_assoc',
+      'modPileupToFeatures_observed_mono',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-bin-counts': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'bamBinCounts_midpoint_in_bounds',
+      'bamBinCounts_short_long_disjoint_bound',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.linear-infer': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'linearInfer_masked_dot_zero_unobserved',
+      'linearInfer_abstention_mono',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },

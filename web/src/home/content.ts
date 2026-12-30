@@ -27,7 +27,7 @@ export const ADR = {
 export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'tabix', 'bgzip'] as const;
 
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
-export const FORMAL_THEOREM_COUNT = 97;
+export const FORMAL_THEOREM_COUNT = 103;
 
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 
@@ -124,6 +124,7 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.fastq-pair-check': 'Check that R1 and R2 files stay in step',
   'moonwater.bam-stats': 'Flag counts, mapping, MAPQ and per-contig totals',
   'moonwater.bam-depth': 'Coverage depth over a BED target panel',
+  'moonwater.bam-bin-counts': 'Fixed-window read counts and cfDNA fragment lengths',
   'moonwater.bam-filter': 'Keep records by flag, MAPQ, length or region',
   'moonwater.bam-time-slice': 'Slice real-time BAMs by read start timestamp',
   'moonwater.bam-longread-qc': 'Long-read N50/N90, HP/PS phasing and adaptive-sampling enrichment',
@@ -132,6 +133,7 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.bam-chimeric': 'Split reads and fusion breakpoints',
   'moonwater.bam-mod-pileup': 'Base modification pileup (5mC, 5hmC, 6mA)',
   'moonwater.mod-pileup-merge': 'Merge two modification pileups',
+  'moonwater.mod-pileup-to-features': 'Project modification pileups onto probe features with missing masks',
   'moonwater.bam-umi-stats': 'UMI family sizes and duplication',
   'moonwater.bam-cat': 'Concatenate BAMs without recompressing',
   'moonwater.bam-index': 'Build .bai and .csi indexes',
@@ -165,6 +167,7 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.redact': 'Anonymize FASTA, FASTQ, BED or VCF so it can be shared',
   'moonwater.bam-redact': 'Strip identifying headers and read names from a BAM',
   'moonwater.mlp-infer': 'Run a small frozen neural network from .safetensors',
+  'moonwater.linear-infer': 'Run a frozen masked linear, logistic or NNLS model from .safetensors',
 };
 
 /** Order of domains in the home page's index: the order a sequencing run meets them. */

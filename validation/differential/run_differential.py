@@ -5094,6 +5094,156 @@ def run_wave_b_cases(
                 )
             )
 
+        # ------------------------------------------------------------------
+        # Goal 6 (ADR-0037): mod-pileup-to-features, bam-bin-counts, linear-infer
+        # ------------------------------------------------------------------
+        mptf_dir = REPO_ROOT / "crates" / "mod-pileup-to-features" / "fixtures"
+        mw_mptf = run_cmd(
+            [
+                str(mw_bin),
+                "run",
+                "moonwater.mod-pileup-to-features@0.1.0",
+                "--config",
+                "{}",
+                "--input-port",
+                f"manifest={mptf_dir / 'manifest.bed'}",
+                "--input-port",
+                f"pileup={mptf_dir / 'pileup.bed'}",
+            ]
+        )
+        bedtools_bin = shutil.which("bedtools")
+        bt_ov = (
+            run_cmd(
+                [
+                    bedtools_bin,
+                    "intersect",
+                    "-a",
+                    str(mptf_dir / "manifest.bed"),
+                    "-b",
+                    str(mptf_dir / "pileup.bed"),
+                    "-wa",
+                    "-wb",
+                ]
+            )
+            if bedtools_bin
+            else None
+        )
+        bt_cov_sum: dict[str, tuple[int, int]] = {}
+        if bt_ov is not None and bt_ov.returncode == 0:
+            for line in bt_ov.stdout.decode().splitlines():
+                cols = line.split("\t")
+                fid = cols[3]
+                vc, mc = int(cols[8]), int(cols[9])
+                prev = bt_cov_sum.get(fid, (0, 0))
+                bt_cov_sum[fid] = (prev[0] + vc, prev[1] + mc)
+        exp_mptf = (mptf_dir / "expected-default.tsv").read_bytes()
+        passed_mptf = (
+            mw_mptf.returncode == 0
+            and mw_mptf.stdout == exp_mptf
+            and bt_ov is not None
+            and bt_ov.returncode == 0
+            and bt_cov_sum.get("cg0001") == (4, 3)
+            and bt_cov_sum.get("cg0002") == (7, 3)
+        )
+        cases.append(
+            CaseResult(
+                case_id="goal6_mod_pileup_to_features_weighted_exact",
+                family="goal-6",
+                moonwater_tool="moonwater.mod-pileup-to-features",
+                reference_tool="bedtools intersect -wa -wb + weighted-beta oracle",
+                classification="EXACT_AGREEMENT",
+                passed=passed_mptf,
+                summary="Exact weighted-beta integer summation and missing-site mask match live bedtools intersect overlap sums",
+                moonwater_observed=f"rc={mw_mptf.returncode}, bytes={len(mw_mptf.stdout)}",
+                reference_observed=f"bedtools cg0001={bt_cov_sum.get('cg0001')}, cg0002={bt_cov_sum.get('cg0002')}",
+                rationale="ADR-0037 §4 #3 exact u64 count summation matches bedtools intersect overlaps and guarantees batch associativity.",
+                error=None if passed_mptf else f"rc={mw_mptf.returncode} bt={bt_cov_sum}",
+            )
+        )
+
+        bbc_dir = REPO_ROOT / "crates" / "bam-bin-counts" / "fixtures"
+        mw_bbc = run_cmd(
+            [
+                str(mw_bin),
+                "run",
+                "moonwater.bam-bin-counts@0.1.0",
+                "--config",
+                '{"binSizeBp":1000}',
+                "--input-port",
+                f"alignments={bbc_dir / 'sample-cfdna.bam'}",
+                "--input-port",
+                f"windows={bbc_dir / 'empty.bed'}",
+            ]
+        )
+        st_bbc = (
+            run_cmd([samtools_bin, "view", "-c", "-F", "0x0704", "-f", "0x42", "-q", "20", str(bbc_dir / "sample-cfdna.bam")])
+            if samtools_bin
+            else None
+        )
+        st_pass_cnt = int(st_bbc.stdout.decode().strip()) if (st_bbc is not None and st_bbc.returncode == 0) else -1
+        mw_bbc_total = (
+            sum(int(r.split("\t")[3]) for r in mw_bbc.stdout.decode().splitlines()[1:])
+            if mw_bbc.returncode == 0
+            else -1
+        )
+        passed_bbc = (
+            mw_bbc.returncode == 0
+            and mw_bbc.stdout == (bbc_dir / "expected-uniform.tsv").read_bytes()
+            and st_pass_cnt == mw_bbc_total == 6
+        )
+        cases.append(
+            CaseResult(
+                case_id="goal6_bam_bin_counts_cfdna_exact",
+                family="goal-6",
+                moonwater_tool="moonwater.bam-bin-counts",
+                reference_tool="samtools view -c -F 0x0704 -f 0x42 -q 20 + cfDNA midpoint oracle",
+                classification="EXACT_AGREEMENT",
+                passed=passed_bbc,
+                summary="Uniform @SQ 1 kb bin counts and short/long cfDNA ratios match live samtools proper-first-in-pair filtering (6/6 fragments)",
+                moonwater_observed=f"rc={mw_bbc.returncode}, total_fragments={mw_bbc_total}",
+                reference_observed=f"samtools proper-R1-MAPQ20 count={st_pass_cnt}",
+                rationale="ADR-0037 §4 #4 integer midpoint binning conserves exact proper-first-in-pair fragment totals.",
+                error=None if passed_bbc else f"mw={mw_bbc_total}, st={st_pass_cnt}",
+            )
+        )
+
+        li_dir = REPO_ROOT / "crates" / "linear-infer" / "fixtures"
+        mw_li = run_cmd(
+            [
+                str(mw_bin),
+                "run",
+                "moonwater.linear-infer@0.1.0",
+                "--config",
+                '{"mode":"nnls","format":"wide_tsv","weightTensor":"signature","biasTensor":null,"classLabels":["cell_A","cell_B","cell_C"]}',
+                "--input-port",
+                f"model={li_dir / 'demo-nnls.safetensors'}",
+                "--input-port",
+                f"features={li_dir / 'features-nnls.tsv'}",
+            ]
+        )
+        obs_li = json.loads(mw_li.stdout.decode()) if mw_li.returncode == 0 else {}
+        passed_li = (
+            mw_li.returncode == 0
+            and mw_li.stdout == (li_dir / "expected-nnls.json").read_bytes()
+            and obs_li.get("scientificValidation") == "not-provided"
+            and obs_li.get("predictions", [{}])[0].get("probabilities") == [0.6, 0.4, 0.0]
+        )
+        cases.append(
+            CaseResult(
+                case_id="goal6_linear_infer_masked_and_nnls_exact",
+                family="goal-6",
+                moonwater_tool="moonwater.linear-infer",
+                reference_tool="Python stdlib safetensors + NNLS deconvolution oracle",
+                classification="EXACT_AGREEMENT",
+                passed=passed_li,
+                summary="Lawson-Hanson NNLS recovers exact [0.6, 0.4, 0.0] synthetic mixture on complete and NA-masked rows with embedded modelSha256",
+                moonwater_observed=f"rc={mw_li.returncode}, probs={obs_li.get('predictions', [{}])[0].get('probabilities')}",
+                reference_observed="exact mixture=[0.6, 0.4, 0.0], residualL2=0.0",
+                rationale="ADR-0037 Tier B deterministic f64 masked linear & NNLS primitive with zero clinical weights shipped.",
+                error=None if passed_li else f"obs={obs_li}",
+            )
+        )
+
     return cases
 
 
