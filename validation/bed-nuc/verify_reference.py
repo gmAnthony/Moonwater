@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import os
 import shutil
 import subprocess
 import sys
@@ -369,11 +370,20 @@ def main() -> int:
         help="Fail if `bedtools` is not found on PATH.",
     )
     parser.add_argument(
+        "--require-refs",
+        action="store_true",
+        help="Fail if required reference tools are not found on PATH (also via MOONWATER_REQUIRE_REFS=1).",
+    )
+    parser.add_argument(
         "--skip-build",
         action="store_true",
         help="Skip invoking cargo build before running verification.",
     )
     args = parser.parse_args()
+    require_bedtools = args.require_bedtools or args.require_refs or os.environ.get("MOONWATER_REQUIRE_REFS") == "1"
+    if require_bedtools and shutil.which("bedtools") is None:
+        print("ERROR: bedtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs / --require-bedtools)", file=sys.stderr)
+        return 1
 
     repo_root = Path(__file__).resolve().parents[2]
     fx_dir = repo_root / "crates" / "bed-nuc" / "fixtures"

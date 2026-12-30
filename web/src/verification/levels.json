@@ -12,7 +12,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -53,7 +53,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -81,7 +81,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -110,7 +110,7 @@
         "samtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -137,7 +137,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -166,7 +166,7 @@
         "samtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -179,7 +179,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -193,7 +193,7 @@
       "crossCheck": [
         "bcftools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -292,7 +292,7 @@
         "bedtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -334,7 +334,7 @@
         "bedtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -377,7 +377,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -391,7 +391,7 @@
         "samtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -405,7 +405,7 @@
         "seqkit"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -419,7 +419,7 @@
         "gffread"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -447,7 +447,7 @@
         "bgzip",
         "gzip"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -506,7 +506,7 @@
         "seqkit"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -534,7 +534,7 @@
         "jellyfish"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -591,7 +591,7 @@
         "fastp"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -606,7 +606,7 @@
         "tabix"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -634,7 +634,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -648,7 +648,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -690,7 +690,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -704,7 +704,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -731,7 +731,7 @@
       "crossCheck": [
         "bcftools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     }

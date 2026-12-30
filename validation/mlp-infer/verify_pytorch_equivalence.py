@@ -683,19 +683,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Path to sealed `moonwater_mlp_infer_wasm.wasm`.",
     )
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON report path.")
+    parser.add_argument(
+        "--require-torch",
+        action="store_true",
+        help="Exit non-zero if PyTorch (torch) is not installed.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv if argv is not None else sys.argv[1:])
-    cli_bin = discover_cli(args.cli_bin)
-    wasm_path = Path(args.wasm_path).resolve()
-    if not wasm_path.is_file():
-        print(f"ERROR: WASM artifact not found at {wasm_path}", file=sys.stderr)
-        return 1
-    if not WASM_SDK_ENTRY.is_file():
-        print(f"ERROR: @moonwater/wasm dist not found at {WASM_SDK_ENTRY}", file=sys.stderr)
-        return 1
 
     try:
         import torch  # type: ignore[import-not-found]
@@ -705,6 +702,23 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         torch_available = False
         torch_version = None
+
+    require_torch = args.require_torch or os.environ.get("MOONWATER_REQUIRE_TORCH") == "1"
+    if require_torch and not torch_available:
+        print(
+            "ERROR: PyTorch (`torch`) is not installed (required by --require-torch / MOONWATER_REQUIRE_TORCH=1)",
+            file=sys.stderr,
+        )
+        return 1
+
+    cli_bin = discover_cli(args.cli_bin)
+    wasm_path = Path(args.wasm_path).resolve()
+    if not wasm_path.is_file():
+        print(f"ERROR: WASM artifact not found at {wasm_path}", file=sys.stderr)
+        return 1
+    if not WASM_SDK_ENTRY.is_file():
+        print(f"ERROR: @moonwater/wasm dist not found at {WASM_SDK_ENTRY}", file=sys.stderr)
+        return 1
 
     print("=== Project Moonwater `moonwater.mlp-infer` Numerical Equivalence Harness ===")
     print(f"  Seed             : {args.seed}")
@@ -864,6 +878,9 @@ def main(argv: list[str] | None = None) -> int:
                     "float64MaxAbsProbDiff": t64_prob_diff,
                     "float64ArgmaxFlips": t64_flips,
                 }
+                assert t64_flips == 0, f"{c['caseId']}: torch float64 had {t64_flips} argmax flips!"
+                assert t64_logit_diff <= 1e-5, f"{c['caseId']}: torch float64 max|dLogit|={t64_logit_diff:.3e} > 1e-5"
+                assert t64_prob_diff <= 1e-5, f"{c['caseId']}: torch float64 max|dProb|={t64_prob_diff:.3e} > 1e-5"
                 if "float32" in torch_eval:
                     t32_logit_diff = 0.0
                     t32_prob_diff = 0.0
@@ -881,6 +898,8 @@ def main(argv: list[str] | None = None) -> int:
                     torch_summary["float32MaxAbsLogitDiff"] = t32_logit_diff
                     torch_summary["float32MaxAbsProbDiff"] = t32_prob_diff
                     torch_summary["float32ArgmaxFlips"] = t32_flips
+                    assert t32_logit_diff <= 1e-3, f"{c['caseId']}: torch float32 max|dLogit|={t32_logit_diff:.3e} > 1e-3"
+                    assert t32_prob_diff <= 1e-3, f"{c['caseId']}: torch float32 max|dProb|={t32_prob_diff:.3e} > 1e-3"
 
             case_summary = {
                 "caseId": c["caseId"],

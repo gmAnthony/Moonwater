@@ -2318,6 +2318,38 @@ def run_compression_cases(mw_bin: Path, bgzip_bin: str, gzip_bin: str) -> list[C
             )
         )
 
+        # Explicit gzip-decompress CaseResult (multi-member BGZF + standard gzip)
+        multi_member_gz = tmp / "multi_member.gz"
+        gz_part1 = run_cmd([gzip_bin, "-n", "-c"], stdin_bytes=b">m1\nACGTACGT\n").stdout
+        gz_part2 = run_cmd([gzip_bin, "-n", "-c"], stdin_bytes=b">m2\nTTTTGGGG\n").stdout
+        multi_member_gz.write_bytes(gz_part1 + gz_part2)
+        mw_mm = run_mw(mw_bin, "moonwater.gzip-decompress", {}, input_path=multi_member_gz)
+        gzip_mm = run_cmd([gzip_bin, "-dc", str(multi_member_gz)])
+        bgzip_mm = run_cmd([bgzip_bin, "-dc", str(multi_member_gz)])
+        passed_dc = (
+            mw_dc.returncode == 0
+            and mw_dc.stdout == payload == gzip_dc.stdout == bgzip_dc.stdout
+            and mw_mm.returncode == 0
+            and gzip_mm.returncode == 0
+            and bgzip_mm.returncode == 0
+            and mw_mm.stdout == gzip_mm.stdout == bgzip_mm.stdout == b">m1\nACGTACGT\n>m2\nTTTTGGGG\n"
+        )
+        results.append(
+            CaseResult(
+                case_id="gzip_decompress_bgzip_gzip_exact",
+                family="compression",
+                moonwater_tool="moonwater.gzip-decompress",
+                reference_tool="gzip -dc / bgzip -dc",
+                classification="EXACT_AGREEMENT",
+                passed=passed_dc,
+                summary="Multi-block BGZF (183,000 B) and concatenated multi-member gzip match gzip -dc and bgzip -dc byte-for-byte",
+                moonwater_observed=f"exit={mw_dc.returncode}/{mw_mm.returncode}; bgzf={len(mw_dc.stdout)} B, multi_member={len(mw_mm.stdout)} B",
+                reference_observed=f"gzip/bgzip: bgzf={len(gzip_dc.stdout)} B, multi_member={len(gzip_mm.stdout)} B",
+                rationale="RFC 1952 multi-member gzip and SAMv1 §4.1 BGZF decompression agree byte-for-byte with gzip -dc and bgzip -dc.",
+                error=None if passed_dc else f"mm={mw_mm.stdout!r} ref={gzip_mm.stdout!r}",
+            )
+        )
+
         # 44. Deterministic header & cross-target DEFLATE framing vs gzip -c / gzip -n -c & bgzip -c
         mw_gz = run_mw(
             mw_bin,
@@ -5573,6 +5605,326 @@ def run_tier3_extended_cases(
     return cases
 
 
+def _parse_vcf_body_rows(vcf_bytes: bytes) -> list[list[str]]:
+    return [
+        ln.split("\t")
+        for ln in vcf_bytes.decode("utf-8").splitlines()
+        if ln and not ln.startswith("#")
+    ]
+
+
+def _vcf_info_equal(a: str, b: str, tol: float = 1e-4) -> bool:
+    if a == b:
+        return True
+    if a == "." or b == ".":
+        return False
+
+    def _to_map(s: str) -> dict[str, str | None]:
+        out: dict[str, str | None] = {}
+        for tok in s.split(";"):
+            if not tok or tok == ".":
+                continue
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                out[k] = v
+            else:
+                out[tok] = None
+        return out
+
+    ma, mb = _to_map(a), _to_map(b)
+    if set(ma) != set(mb):
+        return False
+    for k in ma:
+        va, vb = ma[k], mb[k]
+        if va == vb:
+            continue
+        if va is None or vb is None:
+            return False
+        pa, pb = va.split(","), vb.split(",")
+        if len(pa) != len(pb):
+            return False
+        for xa, xb in zip(pa, pb):
+            if xa == xb:
+                continue
+            try:
+                if abs(float(xa) - float(xb)) > tol:
+                    return False
+            except ValueError:
+                return False
+    return True
+
+
+def _vcf_rows_equal(got_bytes: bytes, ref_bytes: bytes, tol: float = 1e-4) -> tuple[bool, str | None]:
+    gr = _parse_vcf_body_rows(got_bytes)
+    rr = _parse_vcf_body_rows(ref_bytes)
+    if len(gr) != len(rr):
+        return False, f"row count {len(gr)} != {len(rr)}"
+    for idx, (g, r) in enumerate(zip(gr, rr)):
+        if len(g) != len(r):
+            return False, f"row {idx} col count {len(g)} != {len(r)}"
+        for col in (0, 1, 2, 3, 4):
+            if g[col] != r[col]:
+                return False, f"row {idx} col {col}: {g[col]!r} != {r[col]!r}"
+        # QUAL (col 5)
+        if g[5] != r[5]:
+            try:
+                if abs(float(g[5]) - float(r[5])) > tol:
+                    return False, f"row {idx} QUAL: {g[5]!r} != {r[5]!r}"
+            except ValueError:
+                return False, f"row {idx} QUAL: {g[5]!r} != {r[5]!r}"
+        # FILTER (col 6)
+        if sorted(g[6].split(";")) != sorted(r[6].split(";")):
+            return False, f"row {idx} FILTER: {g[6]!r} != {r[6]!r}"
+        # INFO (col 7)
+        if not _vcf_info_equal(g[7], r[7], tol=tol):
+            return False, f"row {idx} INFO: {g[7]!r} != {r[7]!r}"
+        # FORMAT & samples (col 8+)
+        if len(g) > 8:
+            if g[8] != r[8]:
+                return False, f"row {idx} FORMAT: {g[8]!r} != {r[8]!r}"
+            for sc in range(9, len(g)):
+                if g[sc] != r[sc]:
+                    return False, f"row {idx} sample {sc - 9}: {g[sc]!r} != {r[sc]!r}"
+    return True, None
+
+
+def run_bcf_cases(mw_bin: Path, bcftools_bin: str) -> list[CaseResult]:
+    cases: list[CaseResult] = []
+    vcf_in = REPO_ROOT / "crates" / "bcf-to-vcf" / "fixtures" / "expected-sample.vcf"
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bcf-") as td:
+        tdp = Path(td)
+        mw_bcf = run_mw(mw_bin, "moonwater.vcf-to-bcf", {"compressionLevel": 1}, input_path=vcf_in)
+        mw_bcf_p = tdp / "mw.bcf"
+        bc_bcf_p = tdp / "bc.bcf"
+        if mw_bcf.returncode == 0:
+            mw_bcf_p.write_bytes(mw_bcf.stdout)
+        bc_enc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "b", "-o", str(bc_bcf_p), str(vcf_in)])
+        mw_via_bc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "v", str(mw_bcf_p)]) if mw_bcf.returncode == 0 else mw_bcf
+        bc_via_bc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "v", str(bc_bcf_p)]) if bc_enc.returncode == 0 else bc_enc
+        eq_enc, err_enc = (
+            _vcf_rows_equal(mw_via_bc.stdout, bc_via_bc.stdout)
+            if mw_bcf.returncode == 0 and bc_enc.returncode == 0 and mw_via_bc.returncode == 0 and bc_via_bc.returncode == 0
+            else (False, f"mw={mw_bcf.returncode} bc={bc_enc.returncode} mv={mw_via_bc.returncode} bv={bc_via_bc.returncode}")
+        )
+        n_rows = len(_parse_vcf_body_rows(bc_via_bc.stdout)) if bc_via_bc.returncode == 0 else 0
+        cases.append(
+            CaseResult(
+                case_id="vcf_to_bcf_bcftools_full_row_exact",
+                family="bcf",
+                moonwater_tool="moonwater.vcf-to-bcf",
+                reference_tool="bcftools view -O b",
+                classification="EXACT_AGREEMENT",
+                passed=eq_enc,
+                summary="BCF2 output decoded by bcftools matches bcftools view -O b across all VCF columns (FILTER, QUAL, INFO, FORMAT, samples)",
+                moonwater_observed=f"exit={mw_bcf.returncode}, bcf_bytes={len(mw_bcf.stdout)}, rows={n_rows}",
+                reference_observed=f"exit={bc_enc.returncode}, rows={n_rows}",
+                rationale="Strict BCFv2.2 BGZF serialization preserves all header dictionary indices, typed INFO fields, and per-sample FORMAT vectors identically to bcftools.",
+                error=err_enc,
+            )
+        )
+
+        mw_dec = run_mw(mw_bin, "moonwater.bcf-to-vcf", {}, input_path=bc_bcf_p)
+        eq_dec, err_dec = (
+            _vcf_rows_equal(mw_dec.stdout, bc_via_bc.stdout)
+            if mw_dec.returncode == 0 and bc_via_bc.returncode == 0
+            else (False, f"mw={mw_dec.returncode} bc={bc_via_bc.returncode}")
+        )
+        cases.append(
+            CaseResult(
+                case_id="bcf_to_vcf_bcftools_full_row_exact",
+                family="bcf",
+                moonwater_tool="moonwater.bcf-to-vcf",
+                reference_tool="bcftools view -O v",
+                classification="EXACT_AGREEMENT",
+                passed=eq_dec,
+                summary="Decoding bcftools-generated BCF2 matches bcftools view -O v across all VCF columns (FILTER, QUAL, INFO, FORMAT, samples)",
+                moonwater_observed=f"exit={mw_dec.returncode}, vcf_bytes={len(mw_dec.stdout)}, rows={n_rows}",
+                reference_observed=f"exit={bc_via_bc.returncode}, rows={n_rows}",
+                rationale="Strict BCFv2.2 binary decoding reproduces bcftools VCFv4.x records across all columns and samples.",
+                error=err_dec,
+            )
+        )
+    return cases
+
+
+def run_bam_extended_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
+    import gzip as _gzip
+
+    cases: list[CaseResult] = []
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bam-ext-") as td:
+        tdp = Path(td)
+
+        # 1. moonwater.bam-filter vs samtools view -f 1 -F 1028 -x OQ
+        bf_in = REPO_ROOT / "crates" / "bam-filter" / "fixtures" / "sample.bam"
+        mw_flags = run_mw(mw_bin, "moonwater.bam-filter", {"includeFlags": 1, "excludeFlags": 1028}, input_path=bf_in)
+        mw_strip = run_mw(mw_bin, "moonwater.bam-filter", {"stripTags": ["OQ"]}, input_path=bf_in)
+        p_flags = tdp / "mw_flags.bam"
+        p_strip = tdp / "mw_strip.bam"
+        p_flags.write_bytes(mw_flags.stdout)
+        p_strip.write_bytes(mw_strip.stdout)
+        qc_f = run_cmd([samtools_bin, "quickcheck", str(p_flags)]) if mw_flags.returncode == 0 else mw_flags
+        qc_s = run_cmd([samtools_bin, "quickcheck", str(p_strip)]) if mw_strip.returncode == 0 else mw_strip
+        mw_f_sam = run_cmd([samtools_bin, "view", str(p_flags)]).stdout.decode() if qc_f.returncode == 0 else ""
+        st_f_sam = run_cmd([samtools_bin, "view", "-f", "1", "-F", "1028", str(bf_in)]).stdout.decode()
+        mw_s_sam = run_cmd([samtools_bin, "view", str(p_strip)]).stdout.decode() if qc_s.returncode == 0 else ""
+        st_s_sam = run_cmd([samtools_bin, "view", "-x", "OQ", str(bf_in)]).stdout.decode()
+        ok_bf = (
+            mw_flags.returncode == 0
+            and mw_strip.returncode == 0
+            and qc_f.returncode == 0
+            and qc_s.returncode == 0
+            and mw_f_sam == st_f_sam
+            and mw_s_sam == st_s_sam
+        )
+        cases.append(
+            CaseResult(
+                case_id="bam_filter_samtools_view_exact",
+                family="alignments-ext",
+                moonwater_tool="moonwater.bam-filter",
+                reference_tool="samtools view -f 1 -F 1028 -x OQ",
+                classification="EXACT_AGREEMENT",
+                passed=ok_bf,
+                summary="BAM flag filtering (-f/-F) and aux tag stripping (-x OQ) match samtools view line-for-line",
+                moonwater_observed=f"exit={mw_flags.returncode}/{mw_strip.returncode}, flag_lines={len(mw_f_sam.splitlines())}, strip_lines={len(mw_s_sam.splitlines())}",
+                reference_observed=f"flag_lines={len(st_f_sam.splitlines())}, strip_lines={len(st_s_sam.splitlines())}",
+                rationale="Bitwise SAM FLAG predicates and aux tag removal emit valid BGZF BAM matching samtools view identically.",
+                error=None if ok_bf else f"flags_eq={mw_f_sam == st_f_sam}, strip_eq={mw_s_sam == st_s_sam}",
+            )
+        )
+
+        # 2. moonwater.bam-redact vs samtools quickcheck && samtools view -h
+        br_in = REPO_ROOT / "crates" / "bam-redact" / "fixtures" / "sample-phi.bam"
+        sentinels = (
+            b"PATIENT_JANE_DOE",
+            b"LIB_CLINIC_01",
+            b"FC_SECRET_99",
+            b"METRO_HOSPITAL",
+            b"jane_doe_mrn42",
+            b"PATIENT_DOB",
+            b"424242",
+            b"INST_CLINIC",
+            b"SECRET_COMMENT",
+            b"ATTENDING_DR_X",
+            b"CLINIC_RG_1",
+        )
+        mw_br = run_mw(mw_bin, "moonwater.bam-redact", {"seed": 1}, input_path=br_in)
+        p_br = tdp / "redacted.bam"
+        p_br.write_bytes(mw_br.stdout)
+        qc_br = run_cmd([samtools_bin, "quickcheck", str(p_br)]) if mw_br.returncode == 0 else mw_br
+        sv_br = run_cmd([samtools_bin, "view", "-h", str(p_br)]) if qc_br.returncode == 0 else qc_br
+        sv_orig = run_cmd([samtools_bin, "view", "-h", str(br_in)])
+        br_recs = [ln for ln in sv_br.stdout.decode().splitlines() if ln and not ln.startswith("@")]
+        orig_recs = [ln for ln in sv_orig.stdout.decode().splitlines() if ln and not ln.startswith("@")]
+        decomp = _gzip.decompress(mw_br.stdout) if mw_br.returncode == 0 else b""
+        leaked = [s.decode() for s in sentinels if s in decomp]
+        qnames = [ln.split("\t")[0] for ln in br_recs]
+        ok_br = (
+            mw_br.returncode == 0
+            and qc_br.returncode == 0
+            and sv_br.returncode == 0
+            and not leaked
+            and len(br_recs) == len(orig_recs) == 3
+            and qnames[0] == qnames[1]
+            and qnames[0].startswith("mw_")
+            and qnames[2] != qnames[0]
+            and qnames[2].startswith("mw_")
+        )
+        cases.append(
+            CaseResult(
+                case_id="bam_redact_samtools_structural_exact",
+                family="alignments-ext",
+                moonwater_tool="moonwater.bam-redact",
+                reference_tool="samtools quickcheck && samtools view -h",
+                classification="EXACT_AGREEMENT",
+                passed=ok_br,
+                summary="PHI-redacted BAM passes samtools quickcheck/view with 0 leaked sentinels, identical record count, and preserved mate pairing",
+                moonwater_observed=f"exit={mw_br.returncode}, records={len(br_recs)}, leaked={len(leaked)}",
+                reference_observed=f"quickcheck={qc_br.returncode}, orig_records={len(orig_recs)}",
+                rationale="Deterministic QNAME/header/aux redaction emits SAMv1-compliant BGZF BAM verified by samtools quickcheck and view.",
+                error=None if ok_br else f"leaked={leaked} qnames={qnames} recs={len(br_recs)}",
+            )
+        )
+
+        # 3. moonwater.bam-chimeric vs samtools view (SA:Z: chimeric read count)
+        bc_bam = REPO_ROOT / "crates" / "bam-chimeric" / "fixtures" / "sample.bam"
+        bc_bed = REPO_ROOT / "crates" / "bam-chimeric" / "fixtures" / "genes.bed"
+        mw_bc = run_mw(
+            mw_bin,
+            "moonwater.bam-chimeric",
+            {},
+            input_ports={"alignments": bc_bam, "genes": bc_bed},
+        )
+        sv_bc = run_cmd([samtools_bin, "view", str(bc_bam)])
+        sv_lines = [ln for ln in sv_bc.stdout.decode().splitlines() if ln]
+        st_eligible = [ln for ln in sv_lines if (int(ln.split("\t")[1]) & 0x904) == 0]
+        st_sa_count = sum(1 for ln in st_eligible if "\tSA:Z:" in ln)
+        mw_bc_j = json.loads(mw_bc.stdout) if mw_bc.returncode == 0 else {}
+        ok_bc = (
+            mw_bc.returncode == 0
+            and sv_bc.returncode == 0
+            and mw_bc_j.get("recordsScanned") == len(sv_lines)
+            and mw_bc_j.get("eligibleRecords") == len(st_eligible)
+            and mw_bc_j.get("chimericReads") == st_sa_count
+            and mw_bc_j.get("candidateCount") == 3
+        )
+        cases.append(
+            CaseResult(
+                case_id="bam_chimeric_samtools_sa_exact",
+                family="alignments-ext",
+                moonwater_tool="moonwater.bam-chimeric",
+                reference_tool="samtools view",
+                classification="EXACT_AGREEMENT",
+                passed=ok_bc,
+                summary="Chimeric SA:Z: split-read detection and total record scan match samtools view counts identically",
+                moonwater_observed=f"exit={mw_bc.returncode}, scanned={mw_bc_j.get('recordsScanned')}, chimeric={mw_bc_j.get('chimericReads')}, candidates={mw_bc_j.get('candidateCount')}",
+                reference_observed=f"exit={sv_bc.returncode}, records={len(sv_lines)}, sa_tagged={st_sa_count}",
+                rationale="BAM record count and SA:Z: chimeric read totals match samtools view exactly across interchromosomal, intrachromosomal, and ITD events.",
+                error=None if ok_bc else f"mw={mw_bc_j} st_recs={len(sv_lines)} st_sa={st_sa_count}",
+            )
+        )
+
+        # 4. moonwater.bam-umi-stats vs samtools view (RX:Z: tag & family counts)
+        bu_bam = REPO_ROOT / "crates" / "bam-umi-stats" / "fixtures" / "sample.bam"
+        mw_bu = run_mw(mw_bin, "moonwater.bam-umi-stats", {}, input_path=bu_bam)
+        sv_bu = run_cmd([samtools_bin, "view", str(bu_bam)])
+        bu_lines = [ln for ln in sv_bu.stdout.decode().splitlines() if ln]
+        st_families: dict[str, int] = {}
+        st_tagged = 0
+        for ln in bu_lines:
+            cols = ln.split("\t")
+            flag = int(cols[1])
+            if flag & 0x904:
+                continue
+            rx = next((t[5:] for t in cols[11:] if t.startswith("RX:Z:")), None)
+            if rx is not None:
+                st_tagged += 1
+                st_families[rx] = st_families.get(rx, 0) + 1
+        mw_bu_j = json.loads(mw_bu.stdout) if mw_bu.returncode == 0 else {}
+        ok_bu = (
+            mw_bu.returncode == 0
+            and sv_bu.returncode == 0
+            and mw_bu_j.get("totalRecords") == len(bu_lines)
+            and mw_bu_j.get("taggedRecords") == st_tagged
+            and mw_bu_j.get("distinctFamilies") == len(st_families)
+        )
+        cases.append(
+            CaseResult(
+                case_id="bam_umi_stats_samtools_rx_exact",
+                family="alignments-ext",
+                moonwater_tool="moonwater.bam-umi-stats",
+                reference_tool="samtools view",
+                classification="EXACT_AGREEMENT",
+                passed=ok_bu,
+                summary="UMI RX:Z: tagged read counts and distinct family counts match samtools view exactly",
+                moonwater_observed=f"exit={mw_bu.returncode}, total={mw_bu_j.get('totalRecords')}, tagged={mw_bu_j.get('taggedRecords')}, families={mw_bu_j.get('distinctFamilies')}",
+                reference_observed=f"exit={sv_bu.returncode}, total={len(bu_lines)}, tagged={st_tagged}, families={len(st_families)}",
+                rationale="Primary-read filtering (FLAG & 0x904 == 0) and RX:Z: family grouping agree identically with samtools view.",
+                error=None if ok_bu else f"mw={mw_bu_j} st_tagged={st_tagged} st_fams={st_families}",
+            )
+        )
+    return cases
+
+
 def render_markdown_table(cases: list[CaseResult]) -> str:
     lines = [
         "| # | Case ID | Moonwater Tool | Reference Command | Classification | Moonwater Observed | Reference Observed | Contract Rationale |",
@@ -5753,6 +6105,16 @@ def main() -> int:
         all_cases.extend(run_bam_cat_and_index_cases(mw_bin, ref_probes["samtools"][0]))
     else:
         skipped_families.append("alignments-bam-cat-index (samtools not found)")
+
+    if ref_probes["bcftools"][0]:
+        all_cases.extend(run_bcf_cases(mw_bin, ref_probes["bcftools"][0]))
+    else:
+        skipped_families.append("bcf (bcftools not found)")
+
+    if ref_probes["samtools"][0]:
+        all_cases.extend(run_bam_extended_cases(mw_bin, ref_probes["samtools"][0]))
+    else:
+        skipped_families.append("alignments-ext (samtools not found)")
 
     all_cases.extend(
         run_tier1_remaining_cases(

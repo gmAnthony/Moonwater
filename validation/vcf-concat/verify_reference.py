@@ -39,6 +39,10 @@ def python_oracle(shards: list[str]) -> str:
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs and shutil.which("bcftools") is None:
+        print("ERROR: bcftools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)", file=sys.stderr)
+        return 1
     env = os.environ.copy()
     subprocess.run(
         ["cargo", "build", "-p", "moonwater-vcf-concat", "--quiet"],

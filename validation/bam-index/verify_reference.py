@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import gzip
+import os
 import shutil
+import sys
 import struct
 import subprocess
 import tempfile
@@ -303,6 +305,10 @@ def build_multiblock_bam(sorted_order: bool = True) -> bytes:
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs and shutil.which("samtools") is None:
+        print("ERROR: samtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)", file=sys.stderr)
+        return 1
     subprocess.run(
         ["cargo", "build", "--locked", "-p", "moonwater-bam-index", "-p", "moonwater-cli"],
         cwd=ROOT,

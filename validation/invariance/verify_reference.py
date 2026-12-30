@@ -8,13 +8,16 @@ compression framing, representation ordering, or strand orientation:
      - bam-index (.bai region slice equivalence via samtools view -X)
      - vcf-stats, seq-stats (via moonwater.bgzf-compress levels 1, 6, 9)
   2. Read-order & QNAME permutation invariance (5 deterministic seeds):
-     - bam-stats, bam-depth, bam-mod-pileup produce byte-identical output when
-       aligned BAM records are shuffled and QNAMEs are deterministically relabeled.
+     - bam-stats, bam-depth, bam-allele-counts, bam-mod-pileup produce
+       byte-identical output when aligned BAM records are shuffled and QNAMEs
+       are deterministically relabeled.
   3. Reverse-complement involution & strand-symmetry equivariance:
      - seq-revcomp(seq-revcomp(x)) == x across FASTA & FASTQ (IUPAC + Phred)
      - seq-stats(seq-revcomp(x)) == seq-stats(x)
+     - seq-kmer(seq-revcomp(x)) == seq-kmer(x) (canonical k=5, FASTA & FASTQ)
   4. Input-order permutation invariance for set/interval tools:
-     - bed-merge, bed-stats, bed-intersect (A/B shuffled across 5 seeds)
+     - bed-merge, bed-stats, bed-intersect (B shuffled / A+B shuffled),
+       bed-subtract (B shuffled), bed-complement (genome order) across 5 seeds.
 """
 
 from __future__ import annotations
@@ -217,6 +220,20 @@ def check_bam_permutation_invariance(mw: Path, samtools: str, tmp: Path) -> int:
         "--input-port", f"alignments={src_bam}",
         "--input-port", f"targets={bed_path}",
     ])
+    sites_vcf = tmp / "perm_sites.vcf"
+    sites_vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t105\t.\tA\tG\t50\tPASS\t.\n"
+        "chr2\t55\t.\tC\tT\t50\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    base_ac = run_cmd([
+        str(mw), "run", "moonwater.bam-allele-counts",
+        "--config", "{}",
+        "--input-port", f"alignments={src_bam}",
+        "--input-port", f"sites={sites_vcf}",
+    ])
 
     for seed in range(5):
         rng = random.Random(202600 + seed)
@@ -242,7 +259,15 @@ def check_bam_permutation_invariance(mw: Path, samtools: str, tmp: Path) -> int:
             "--input-port", f"targets={bed_path}",
         ])
         assert p_depth == base_depth, f"bam-depth not permutation/QNAME invariant (seed={seed})"
-        checks += 2
+
+        p_ac = run_cmd([
+            str(mw), "run", "moonwater.bam-allele-counts",
+            "--config", "{}",
+            "--input-port", f"alignments={perm_bam}",
+            "--input-port", f"sites={sites_vcf}",
+        ])
+        assert p_ac == base_ac, f"bam-allele-counts not permutation/QNAME invariant (seed={seed})"
+        checks += 3
 
     # Also test bam-mod-pileup on shuffled & QNAME-relabeled methylation reads
     mod_bam = ROOT / "crates/bam-mod-pileup/fixtures/sample-mods.bam"
@@ -347,6 +372,17 @@ def check_revcomp_symmetry(mw: Path, tmp: Path) -> int:
     assert_revcomp_stats_equivariant(fs_orig, fs_rc, "FASTQ")
     checks += 1
 
+    # 3c. Canonical seq-kmer (k=5) invariance under reverse-complement (FASTA & FASTQ)
+    kmer_fa_cfg = '{"k":5,"canonical":true,"alphabet":"dna","format":"fasta","minCount":1,"ambiguousBasePolicy":"skip"}'
+    km_fa_orig = run_cmd([str(mw), "run", "moonwater.seq-kmer", "--config", kmer_fa_cfg, "--input", str(fa_path)])
+    km_fa_rc = run_cmd([str(mw), "run", "moonwater.seq-kmer", "--config", kmer_fa_cfg, "--input", str(rc1_path)])
+    assert km_fa_rc == km_fa_orig, "seq-kmer (canonical, FASTA) not revcomp invariant"
+    kmer_fq_cfg = '{"k":5,"canonical":true,"alphabet":"dna","format":"fastq","minCount":1,"ambiguousBasePolicy":"skip"}'
+    km_fq_orig = run_cmd([str(mw), "run", "moonwater.seq-kmer", "--config", kmer_fq_cfg, "--input", str(fq_path)])
+    km_fq_rc = run_cmd([str(mw), "run", "moonwater.seq-kmer", "--config", kmer_fq_cfg, "--input", str(fq_rc1_path)])
+    assert km_fq_rc == km_fq_orig, "seq-kmer (canonical, FASTQ) not revcomp invariant"
+    checks += 2
+
     return checks
 
 
@@ -362,11 +398,41 @@ def check_bed_permutation_invariance(mw: Path, tmp: Path) -> int:
         "chr3\t100\t500",
         "chr3\t250\t350",
     ]
+    b_intervals = [
+        "chr1\t20\t60",
+        "chr1\t150\t180",
+        "chr2\t0\t40",
+        "chr3\t200\t300",
+        "chr3\t400\t450",
+    ]
     base_bed = tmp / "base.bed"
     base_bed.write_text("\n".join(intervals) + "\n", encoding="utf-8")
+    base_b = tmp / "base_b.bed"
+    base_b.write_text("\n".join(b_intervals) + "\n", encoding="utf-8")
+    genome_sizes = tmp / "genome.sizes"
+    genome_sizes.write_text("chr1\t1000\nchr2\t1000\nchr3\t1000\n", encoding="utf-8")
 
     base_merge = run_cmd([str(mw), "run", "moonwater.bed-merge", "--config", '{"distance":0}', "--input", str(base_bed)])
     base_stats = run_cmd([str(mw), "run", "moonwater.bed-stats", "--config", "{}", "--input", str(base_bed)])
+    base_isec = run_cmd([
+        str(mw), "run", "moonwater.bed-intersect",
+        "--config", '{"mode":"intersect"}',
+        "--input-port", f"a={base_bed}",
+        "--input-port", f"b={base_b}",
+    ])
+    base_isec_sorted = sorted(base_isec.decode("utf-8").splitlines())
+    base_sub = run_cmd([
+        str(mw), "run", "moonwater.bed-subtract",
+        "--config", '{"mode":"trim"}',
+        "--input-port", f"a={base_bed}",
+        "--input-port", f"b={base_b}",
+    ])
+    base_comp = run_cmd([
+        str(mw), "run", "moonwater.bed-complement",
+        "--config", '{"chromOrder":"genome"}',
+        "--input-port", f"intervals={base_bed}",
+        "--input-port", f"genome={genome_sizes}",
+    ])
 
     for seed in range(5):
         rng = random.Random(5052026 + seed)
@@ -375,11 +441,52 @@ def check_bed_permutation_invariance(mw: Path, tmp: Path) -> int:
         shuf_bed = tmp / f"shuf_{seed}.bed"
         shuf_bed.write_text("\n".join(shuffled) + "\n", encoding="utf-8")
 
+        shuffled_b = list(b_intervals)
+        rng.shuffle(shuffled_b)
+        shuf_b = tmp / f"shuf_b_{seed}.bed"
+        shuf_b.write_text("\n".join(shuffled_b) + "\n", encoding="utf-8")
+
         m_out = run_cmd([str(mw), "run", "moonwater.bed-merge", "--config", '{"distance":0}', "--input", str(shuf_bed)])
         s_out = run_cmd([str(mw), "run", "moonwater.bed-stats", "--config", "{}", "--input", str(shuf_bed)])
         assert m_out == base_merge, f"bed-merge not input-order invariant (seed={seed})"
         assert s_out == base_stats, f"bed-stats not input-order invariant (seed={seed})"
-        checks += 2
+
+        # bed-intersect: shuffling B alone is byte-identical; shuffling both A and B preserves sorted multiset.
+        isec_b = run_cmd([
+            str(mw), "run", "moonwater.bed-intersect",
+            "--config", '{"mode":"intersect"}',
+            "--input-port", f"a={base_bed}",
+            "--input-port", f"b={shuf_b}",
+        ])
+        assert isec_b == base_isec, f"bed-intersect not B-order invariant (seed={seed})"
+        isec_ab = run_cmd([
+            str(mw), "run", "moonwater.bed-intersect",
+            "--config", '{"mode":"intersect"}',
+            "--input-port", f"a={shuf_bed}",
+            "--input-port", f"b={shuf_b}",
+        ])
+        assert sorted(isec_ab.decode("utf-8").splitlines()) == base_isec_sorted, (
+            f"bed-intersect not A+B multiset invariant (seed={seed})"
+        )
+
+        # bed-subtract: shuffling B alone is byte-identical.
+        sub_b = run_cmd([
+            str(mw), "run", "moonwater.bed-subtract",
+            "--config", '{"mode":"trim"}',
+            "--input-port", f"a={base_bed}",
+            "--input-port", f"b={shuf_b}",
+        ])
+        assert sub_b == base_sub, f"bed-subtract not B-order invariant (seed={seed})"
+
+        # bed-complement: genome-ordered output is byte-identical when intervals are shuffled.
+        comp_out = run_cmd([
+            str(mw), "run", "moonwater.bed-complement",
+            "--config", '{"chromOrder":"genome"}',
+            "--input-port", f"intervals={shuf_bed}",
+            "--input-port", f"genome={genome_sizes}",
+        ])
+        assert comp_out == base_comp, f"bed-complement not input-order invariant (seed={seed})"
+        checks += 6
 
     return checks
 

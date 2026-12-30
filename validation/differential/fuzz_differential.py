@@ -1573,6 +1573,80 @@ def fuzz_intervals_extended_suite(
 # ---------------------------------------------------------------------------
 
 
+def _parse_vcf_info_dict(info: str) -> dict[str, str | None]:
+    if not info or info == ".":
+        return {}
+    out: dict[str, str | None] = {}
+    for tok in info.split(";"):
+        if not tok or tok == ".":
+            continue
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            out[k] = v
+        else:
+            out[tok] = None
+    return out
+
+
+def _vcf_val_equiv(a: str, b: str, tol: float = 1e-4) -> bool:
+    if a == b:
+        return True
+    pa, pb = a.split(","), b.split(",")
+    if len(pa) != len(pb):
+        return False
+    for xa, xb in zip(pa, pb):
+        if xa == xb:
+            continue
+        if xa == "." or xb == ".":
+            return False
+        try:
+            if abs(float(xa) - float(xb)) > tol:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def assert_vcf_rows_equivalent(got_bytes: bytes, ref_bytes: bytes, label: str, tol: float = 1e-4) -> None:
+    got_rows = [ln.split("\t") for ln in got_bytes.decode("utf-8").splitlines() if ln and not ln.startswith("#")]
+    ref_rows = [ln.split("\t") for ln in ref_bytes.decode("utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert len(got_rows) == len(ref_rows), f"{label}: row count {len(got_rows)} != {len(ref_rows)}"
+    for r_idx, (g, r) in enumerate(zip(got_rows, ref_rows)):
+        assert len(g) == len(r), f"{label} row {r_idx}: col count {len(g)} != {len(r)}: {g} vs {r}"
+        for col in (0, 1, 2, 3, 4):
+            assert g[col] == r[col], f"{label} row {r_idx} col {col}: {g[col]!r} != {r[col]!r}"
+        if g[5] != r[5]:
+            assert g[5] != "." and r[5] != ".", f"{label} row {r_idx} QUAL missing mismatch: {g[5]!r} vs {r[5]!r}"
+            assert abs(float(g[5]) - float(r[5])) <= tol, f"{label} row {r_idx} QUAL: {g[5]!r} != {r[5]!r}"
+        assert sorted(g[6].split(";")) == sorted(r[6].split(";")), (
+            f"{label} row {r_idx} FILTER: {g[6]!r} != {r[6]!r}"
+        )
+        ig, ir = _parse_vcf_info_dict(g[7]), _parse_vcf_info_dict(r[7])
+        assert set(ig) == set(ir), f"{label} row {r_idx} INFO keys: {ig} != {ir}"
+        for k in ig:
+            vg, vr = ig[k], ir[k]
+            if vg is None or vr is None:
+                assert vg == vr, f"{label} row {r_idx} INFO[{k}]: {vg!r} != {vr!r}"
+            else:
+                assert _vcf_val_equiv(vg, vr, tol=tol), f"{label} row {r_idx} INFO[{k}]: {vg!r} != {vr!r}"
+        if len(g) > 8:
+            assert g[8] == r[8], f"{label} row {r_idx} FORMAT: {g[8]!r} != {r[8]!r}"
+            keys = g[8].split(":")
+            for s_idx in range(len(g) - 9):
+                gv = g[9 + s_idx].split(":")
+                rv = r[9 + s_idx].split(":")
+                # bcftools may drop trailing missing FORMAT subfields
+                while len(gv) < len(keys):
+                    gv.append(".")
+                while len(rv) < len(keys):
+                    rv.append(".")
+                assert len(gv) == len(rv) == len(keys), (
+                    f"{label} row {r_idx} sample {s_idx}: {g[9 + s_idx]!r} != {r[9 + s_idx]!r}"
+                )
+                for k, x, y in zip(keys, gv, rv):
+                    assert x == y, f"{label} row {r_idx} sample {s_idx} {k}: {x!r} != {y!r}"
+
+
 def fuzz_bcf_suite(
     cli_bin: Path, bcftools_bin: str, rng: random.Random, cases: int, tmpdir: Path
 ) -> dict[str, Any]:
@@ -1588,28 +1662,66 @@ def fuzz_bcf_suite(
             "##fileformat=VCFv4.2\n"
             + "".join(f"##contig=<ID={name},length={ln}>\n" for name, ln in contigs)
             + '##FILTER=<ID=LOWQ,Description="Low quality">\n'
+            + '##FILTER=<ID=FILTER2,Description="Second filter">\n'
             + '##INFO=<ID=DP,Number=1,Type=Integer,Description="Total depth">\n'
+            + '##INFO=<ID=DELTA,Number=1,Type=Integer,Description="Signed integer">\n'
             + '##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency">\n'
             + '##INFO=<ID=SOMATIC,Number=0,Type=Flag,Description="Somatic flag">\n'
+            + '##INFO=<ID=NOTE,Number=1,Type=String,Description="Annotation note">\n'
             + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
             + '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+            + '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">\n'
+            + '##FORMAT=<ID=FT,Number=1,Type=String,Description="Sample filter">\n'
             + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
             + "\t".join(samples)
             + "\n"
         )
         rows: list[tuple[int, int, str]] = []
         for c_i, (cname, clen) in enumerate(contigs):
-            positions = sorted(rng.sample(range(5, clen - 10), k=rng.randint(3, 14)))
+            positions = sorted(rng.sample(range(5, clen - 10), k=rng.randint(3, 12)))
             for p_i, pos in enumerate(positions):
                 ref = rng.choice(["A", "C", "G", "T", "AC", "TG"])
-                alt = rng.choice([b for b in ("A", "C", "G", "T", "ATG", "C") if b != ref])
-                vid = "." if rng.random() < 0.5 else f"rs{idx}_{c_i}_{p_i}"
-                qual = "." if rng.random() < 0.25 else str(rng.randint(10, 99))
-                flt = rng.choice(["PASS", "LOWQ", "."])
-                dp = rng.randint(5, 250)
-                info = f"DP={dp};AF=0.25" + (";SOMATIC" if rng.random() < 0.35 else "")
-                gts = [f"{rng.choice(['0/0', '0/1', '1/1', '0|1', './.'])}:{rng.randint(10, 99)}" for _ in samples]
-                line = f"{cname}\t{pos}\t{vid}\t{ref}\t{alt}\t{qual}\t{flt}\t{info}\tGT:GQ\t" + "\t".join(gts) + "\n"
+                pool = [b for b in ("A", "C", "G", "T", "ATG", "CA") if b != ref]
+                n_alt = rng.choice([1, 1, 2, 3])
+                alts = rng.sample(pool, k=n_alt)
+                alt_s = ",".join(alts)
+                vid = "." if rng.random() < 0.4 else f"rs{idx}_{c_i}_{p_i}"
+                q_mode = rng.random()
+                if q_mode < 0.25:
+                    qual = "."
+                elif q_mode < 0.65:
+                    qual = str(rng.randint(10, 99))
+                else:
+                    qual = f"{rng.randint(5, 99)}.{rng.randint(1, 9)}"
+                flt = rng.choice(["PASS", "LOWQ", "FILTER2", "LOWQ;FILTER2", "."])
+                info_parts = [f"DP={rng.randint(5, 50000)}"]
+                if rng.random() < 0.6:
+                    info_parts.append(f"DELTA={rng.choice([-50000, -50, -1, 0, 127, 40000])}")
+                if rng.random() < 0.7:
+                    af_vals = [rng.choice(["0.125", "0.25", "0.5", "0.75", "."]) for _ in range(n_alt)]
+                    info_parts.append("AF=" + ",".join(af_vals))
+                if rng.random() < 0.35:
+                    info_parts.append("SOMATIC")
+                if rng.random() < 0.5:
+                    info_parts.append(f"NOTE={rng.choice(['alpha', 'beta_1', 'x'])}")
+                info = ";".join(info_parts)
+
+                dip_gts = ["0/0", "0/1", "1/1", "0|1", "1|0", "./."]
+                if n_alt >= 2:
+                    dip_gts.extend(["1/2", "0|2"])
+                fmt_str = "GT:GQ:AD:FT"
+                sample_cols = []
+                for _ in samples:
+                    gt = rng.choice(dip_gts + ["0", "1"]) if rng.random() < 0.15 else rng.choice(dip_gts)
+                    gq = "." if rng.random() < 0.2 else str(rng.randint(0, 99))
+                    ad = "." if rng.random() < 0.2 else ",".join(str(rng.randint(0, 40)) for _ in range(n_alt + 1))
+                    ft = rng.choice(["PASS", "LOWQ", "."])
+                    sample_cols.append(f"{gt}:{gq}:{ad}:{ft}")
+                line = (
+                    f"{cname}\t{pos}\t{vid}\t{ref}\t{alt_s}\t{qual}\t{flt}\t{info}\t{fmt_str}\t"
+                    + "\t".join(sample_cols)
+                    + "\n"
+                )
                 rows.append((c_i, pos, line))
         rows.sort(key=lambda r: (r[0], r[1]))
         vcf_path = tmpdir / f"bcf_in_{idx}.vcf"
@@ -1629,18 +1741,14 @@ def fuzz_bcf_suite(
         bc_via_bc = run_cmd([bcftools_bin, "view", "--no-version", "-O", "v", str(bc_bcf_path)])
         assert mw_via_bc.returncode == 0, f"bcftools failed reading moonwater BCF case {idx}: {mw_via_bc.stderr.decode()}"
         assert bc_via_bc.returncode == 0
-        assert parse_vcf_keys(mw_via_bc.stdout) == parse_vcf_keys(bc_via_bc.stdout), (
-            f"vcf-to-bcf record keys mismatch case {idx}"
-        )
+        assert_vcf_rows_equivalent(mw_via_bc.stdout, bc_via_bc.stdout, f"vcf-to-bcf case {idx}")
         checks_passed += 1
         by_tool["vcf-to-bcf"] += 1
 
         # 7b. bcftools view -O b -> moonwater.bcf-to-vcf == bcftools view -O v
         mw_dec = run_mw(cli_bin, "moonwater.bcf-to-vcf", {}, input_path=bc_bcf_path)
         assert mw_dec.returncode == 0, f"bcf-to-vcf case {idx}: {mw_dec.stderr.decode()}"
-        assert parse_vcf_keys(mw_dec.stdout) == parse_vcf_keys(bc_via_bc.stdout), (
-            f"bcf-to-vcf record keys mismatch case {idx}"
-        )
+        assert_vcf_rows_equivalent(mw_dec.stdout, bc_via_bc.stdout, f"bcf-to-vcf case {idx}")
         checks_passed += 1
         by_tool["bcf-to-vcf"] += 1
 
@@ -2015,36 +2123,88 @@ def mutate_bytes(rng: random.Random, seed_bytes: bytes) -> bytes:
 def fuzz_malformed_parsers_suite(
     cli_bin: Path, rng: random.Random, cases: int, tmpdir: Path
 ) -> dict[str, Any]:
-    """Seeded crash-only parser fuzzing across BAM, BGZF, VCF, BCF, and FASTQ inputs.
+    """Seeded crash-only parser fuzzing across all 10 Moonwater binary/text parsers.
 
     Uses `run_cmd` directly (not `run_mw`) so `web/src/verification/levels-scan.ts`
     does not conflate crash-only fuzzing with reference-tool differential fuzzing.
     """
     t0 = time.monotonic()
     checks_passed = 0
-    by_tool = {"bam-parser": 0, "bgzf-parser": 0, "vcf-parser": 0, "fastq-parser": 0}
+    by_tool = {
+        "bam-parser": 0,
+        "bgzf-parser": 0,
+        "vcf-parser": 0,
+        "fastq-parser": 0,
+        "bcf-parser": 0,
+        "bed-parser": 0,
+        "gff-parser": 0,
+        "fasta-parser": 0,
+        "chain-parser": 0,
+        "safetensors-parser": 0,
+    }
 
     bam_seed = (REPO_ROOT / "crates" / "bam-index" / "fixtures" / "sample.bam").read_bytes()
     vcf_seed = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t50\tPASS\tDP=12\n"
     fq_seed = b"@r1\nACGTACGT\n+\nIIIIIIII\n@r2\nTTTTGGGG\n+\nHHHHHHHH\n"
+    bcf_seed = (REPO_ROOT / "crates" / "bcf-to-vcf" / "fixtures" / "sample.bcf").read_bytes()
+    bed_seed = b"chr1\t10\t50\ta\nchr2\t0\t100\tb\n"
+    gff_seed = b"##gff-version 3\nchr1\tsrc\tgene\t1\t100\t.\t+\t.\tID=g1\n"
+    fa_seed = b">chr1\nACGTAC\nGTAC\n>chr2\nTTTT\n"
+    chain_seed = (REPO_ROOT / "crates" / "bed-liftover" / "fixtures" / "hg19-to-hg38.chain").read_bytes()
+    panel_fixed = REPO_ROOT / "crates" / "bed-liftover" / "fixtures" / "panel-hg19.bed"
+    st_seed = (REPO_ROOT / "crates" / "mlp-infer" / "fixtures" / "demo-mlp.safetensors").read_bytes()
+    samples_fixed = REPO_ROOT / "crates" / "mlp-infer" / "fixtures" / "samples.tsv"
+    mlp_cfg = json.dumps(
+        {
+            "classLabels": ["class_alpha", "class_beta", "class_gamma"],
+            "format": "tsv",
+            "layers": [
+                {"bias": "fc1.bias", "type": "linear", "weight": "fc1.weight"},
+                {"bias": "ln1.bias", "eps": 1e-5, "type": "layer_norm", "weight": "ln1.weight"},
+                {"fn": "gelu", "type": "activation"},
+                {"bias": "fc2.bias", "type": "linear", "weight": "fc2.weight"},
+            ],
+            "outputActivation": "softmax",
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
 
-    targets = [
-        ("bam-parser", "moonwater.bam-stats", "{}", bam_seed),
-        ("bgzf-parser", "moonwater.gzip-decompress", "{}", bam_seed),
-        ("vcf-parser", "moonwater.vcf-stats", "{}", vcf_seed),
-        ("fastq-parser", "moonwater.seq-stats", '{"format":"fastq"}', fq_seed),
+    targets: list[tuple[str, str, str, bytes, str | None, list[tuple[str, Path]]]] = [
+        ("bam-parser", "moonwater.bam-stats", "{}", bam_seed, None, []),
+        ("bgzf-parser", "moonwater.gzip-decompress", "{}", bam_seed, None, []),
+        ("vcf-parser", "moonwater.vcf-stats", "{}", vcf_seed, None, []),
+        ("fastq-parser", "moonwater.seq-stats", '{"format":"fastq"}', fq_seed, None, []),
+        ("bcf-parser", "moonwater.bcf-to-vcf", "{}", bcf_seed, None, []),
+        ("bed-parser", "moonwater.bed-stats", "{}", bed_seed, None, []),
+        ("gff-parser", "moonwater.gff-stats", '{"format":"gff3"}', gff_seed, None, []),
+        ("fasta-parser", "moonwater.fasta-index", "{}", fa_seed, None, []),
+        ("chain-parser", "moonwater.bed-liftover", "{}", chain_seed, "chains", [("intervals", panel_fixed)]),
+        ("safetensors-parser", "moonwater.mlp-infer", mlp_cfg, st_seed, "model", [("features", samples_fixed)]),
     ]
 
     for idx in range(cases):
-        for label, tool_id, cfg_json, seed_payload in targets:
+        for label, tool_id, cfg_json, seed_payload, mut_port, extra_ports in targets:
             mutated = mutate_bytes(rng, seed_payload)
             in_path = tmpdir / f"mut_{label}_{idx}.bin"
             in_path.write_bytes(mutated)
-            proc = run_cmd([str(cli_bin), "run", tool_id, "--config", cfg_json, "--input", str(in_path)])
+            argv = [str(cli_bin), "run", tool_id, "--config", cfg_json]
+            if mut_port is None:
+                argv.extend(["--input", str(in_path)])
+            else:
+                argv.extend(["--input-port", f"{mut_port}={in_path}"])
+                for pname, ppath in extra_ports:
+                    argv.extend(["--input-port", f"{pname}={ppath}"])
+            proc = run_cmd(argv)
             assert proc.returncode in (0, 2, 4), (
                 f"crash-only fuzz {label} case {idx} unexpected rc={proc.returncode} stderr={proc.stderr!r}"
             )
             if proc.returncode != 0:
+                if label not in ("bgzf-parser", "bcf-parser", "fasta-parser"):
+                    # O(1)-streaming row/block transformers flush valid decoded prefixes before failing on trailing corruption.
+                    assert proc.stdout == b"", (
+                        f"crash-only fuzz {label} case {idx} leaked stdout on error rc={proc.returncode}: {proc.stdout!r}"
+                    )
                 err_obj = json.loads(proc.stderr.decode("utf-8"))
                 assert err_obj.get("exitCode") == proc.returncode
                 assert isinstance(err_obj.get("kind"), str) and err_obj["kind"]
@@ -2054,6 +2214,798 @@ def fuzz_malformed_parsers_suite(
     return {
         "suite": "malformed",
         "incumbent": "crash-only",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Suites 11-20: Remaining Apt-Incumbent Differential Fuzz Suites
+# ---------------------------------------------------------------------------
+
+
+def _rand_sorted_bed(rng: random.Random, contigs: list[str], n_min: int, n_max: int, max_coord: int = 400) -> str:
+    rows: list[tuple[str, int, int, str]] = []
+    for i in range(rng.randint(n_min, n_max)):
+        c = rng.choice(contigs)
+        s = rng.randint(0, max_coord - 20)
+        e = s + rng.randint(1, 35)
+        rows.append((c, s, e, f"r{i}"))
+    rows.sort(key=lambda r: (r[0], r[1], r[2]))
+    return "".join(f"{c}\t{s}\t{e}\t{name}\n" for c, s, e, name in rows)
+
+
+def fuzz_bed_ext2_suite(
+    cli_bin: Path, bedtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"bed-subtract": 0, "bed-sample": 0}
+    contigs = ["chr1", "chr2", "chr3"]
+
+    for idx in range(cases):
+        a_path = tmpdir / f"sub_a_{idx}.bed"
+        b_path = tmpdir / f"sub_b_{idx}.bed"
+        a_text = _rand_sorted_bed(rng, contigs, 5, 16)
+        b_text = _rand_sorted_bed(rng, contigs, 3, 12)
+        a_path.write_text(a_text, encoding="utf-8")
+        b_path.write_text(b_text, encoding="utf-8")
+
+        # 11a. bed-subtract (trim & remove_entire) vs bedtools subtract
+        for mode, extra in (("trim", []), ("remove_entire", ["-A"])):
+            mw = run_mw(
+                cli_bin,
+                "moonwater.bed-subtract",
+                {"mode": mode, "chromMismatchPolicy": "ignore"},
+                input_ports={"a": a_path, "b": b_path},
+            )
+            bt = run_cmd([bedtools_bin, "subtract", *extra, "-a", str(a_path), "-b", str(b_path)])
+            assert mw.returncode == 0 and bt.returncode == 0, f"bed-subtract {mode} case {idx}: mw={mw.stderr.decode()} bt={bt.stderr.decode()}"
+            assert mw.stdout == bt.stdout, f"bed-subtract {mode} case {idx} mismatch:\nmw={mw.stdout!r}\nbt={bt.stdout!r}"
+        checks_passed += 1
+        by_tool["bed-subtract"] += 1
+
+        # 11b. bed-sample vs bedtools sample (cardinality, distinct subset, repeatability)
+        src_lines = [ln for ln in a_text.splitlines() if ln.strip()]
+        k = rng.randint(1, len(src_lines))
+        seed = rng.randint(1, 100_000)
+        cfg = {"sampleSize": k, "seed": seed, "order": "input", "whenFewer": "keep_all"}
+        mw1 = run_mw(cli_bin, "moonwater.bed-sample", cfg, input_path=a_path)
+        mw2 = run_mw(cli_bin, "moonwater.bed-sample", cfg, input_path=a_path)
+        bt_s = run_cmd([bedtools_bin, "sample", "-n", str(k), "-seed", str(seed), "-i", str(a_path)])
+        assert mw1.returncode == 0 and mw2.returncode == 0 and bt_s.returncode == 0
+        assert mw1.stdout == mw2.stdout
+        mw_lines = [ln for ln in mw1.stdout.decode("utf-8").splitlines() if ln.strip()]
+        bt_lines = [ln for ln in bt_s.stdout.decode("utf-8").splitlines() if ln.strip()]
+        assert len(mw_lines) == len(bt_lines) == k
+        src_set = set(src_lines)
+        assert set(mw_lines).issubset(src_set) and set(bt_lines).issubset(src_set)
+        checks_passed += 1
+        by_tool["bed-sample"] += 1
+
+    return {
+        "suite": "bed-ext2",
+        "incumbent": "bedtools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_fasta_index_suite(
+    cli_bin: Path, samtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    for idx in range(cases):
+        eol = "\r\n" if rng.random() < 0.5 else "\n"
+        lines: list[str] = []
+        for c_i in range(rng.randint(1, 4)):
+            width = rng.choice([5, 8, 12, 20])
+            seq_len = rng.randint(1, width * 4 + 3)
+            seq = "".join(rng.choice("ACGTNacgtn") for _ in range(seq_len))
+            lines.append(f">ctg{c_i} desc_{idx}{eol}")
+            for off in range(0, len(seq), width):
+                lines.append(seq[off : off + width] + eol)
+        fa_path = tmpdir / f"fi_{idx}.fa"
+        fa_path.write_bytes("".join(lines).encode("ascii"))
+        mw = run_mw(cli_bin, "moonwater.fasta-index", {}, input_path=fa_path)
+        st = run_cmd([samtools_bin, "faidx", str(fa_path)])
+        assert mw.returncode == 0 and st.returncode == 0, f"fasta-index case {idx}: mw={mw.stderr.decode()} st={st.stderr.decode()}"
+        st_fai = Path(f"{fa_path}.fai").read_bytes()
+        assert mw.stdout == st_fai, f"fasta-index case {idx} mismatch:\nmw={mw.stdout!r}\nst={st_fai!r}"
+        checks_passed += 1
+    return {
+        "suite": "fasta-index",
+        "incumbent": "samtools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"fasta-index": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_variants_ext_suite(
+    cli_bin: Path, bcftools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"vcf-query": 0, "vcf-concat": 0, "chrom-rename": 0, "vcf-phase-stats": 0}
+
+    for idx in range(cases):
+        samples = [f"S{s + 1}" for s in range(rng.randint(1, 3))]
+        hdr = (
+            "##fileformat=VCFv4.2\n"
+            '##FILTER=<ID=PASS,Description="All filters passed">\n'
+            "##contig=<ID=chr1,length=5000>\n"
+            "##contig=<ID=chr2,length=5000>\n"
+            '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
+            '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="PS">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+            + "\t".join(samples)
+            + "\n"
+        )
+        shard1_rows: list[str] = []
+        shard2_rows: list[str] = []
+        pos1 = sorted(rng.sample(range(10, 500), k=rng.randint(3, 8)))
+        pos2 = sorted(rng.sample(range(600, 1200), k=rng.randint(3, 8)))
+        ps_choices_c1 = [10, 200]
+        ps_choices_c2 = [600, 900]
+        for p in pos1:
+            ref = rng.choice(["A", "C", "G", "T"])
+            alt = other_base(rng, ref)
+            dp = rng.randint(5, 100)
+            s_cols = []
+            for _ in samples:
+                gt = rng.choice(["0|1", "1|0", "0/1", "0/0", "1/1", "./."])
+                ps = str(rng.choice(ps_choices_c1)) if ("|" in gt and rng.random() < 0.85) else "."
+                s_cols.append(f"{gt}:{ps}")
+            flt = rng.choice(["PASS", "PASS", "."])
+            shard1_rows.append(f"chr1\t{p}\t.\t{ref}\t{alt}\t50\t{flt}\tDP={dp}\tGT:PS\t" + "\t".join(s_cols) + "\n")
+        for p in pos2:
+            ref = rng.choice(["A", "C", "G", "T"])
+            alt = other_base(rng, ref)
+            dp = rng.randint(5, 100)
+            s_cols = []
+            for _ in samples:
+                gt = rng.choice(["0|1", "1|0", "0/1", "0/0", "1/1", "./."])
+                ps = str(rng.choice(ps_choices_c2)) if ("|" in gt and rng.random() < 0.85) else "."
+                s_cols.append(f"{gt}:{ps}")
+            flt = rng.choice(["PASS", "PASS", "."])
+            shard2_rows.append(f"chr2\t{p}\t.\t{ref}\t{alt}\t50\t{flt}\tDP={dp}\tGT:PS\t" + "\t".join(s_cols) + "\n")
+
+        s1_path = tmpdir / f"ve_s1_{idx}.vcf"
+        s2_path = tmpdir / f"ve_s2_{idx}.vcf"
+        full_path = tmpdir / f"ve_full_{idx}.vcf"
+        s1_path.write_text(hdr + "".join(shard1_rows), encoding="utf-8")
+        s2_path.write_text(hdr + "".join(shard2_rows), encoding="utf-8")
+        full_path.write_text(hdr + "".join(shard1_rows) + "".join(shard2_rows), encoding="utf-8")
+
+        # 13a. vcf-query (wide) vs bcftools query
+        mw_q = run_mw(
+            cli_bin,
+            "moonwater.vcf-query",
+            {"columns": ["CHROM", "POS", "REF", "ALT", "INFO/DP", "FORMAT/GT"], "sampleMode": "wide", "includeHeader": False},
+            input_path=full_path,
+        )
+        bc_q = run_cmd([bcftools_bin, "query", "-f", "%CHROM\t%POS\t%REF\t%ALT\t%INFO/DP[\t%GT]\n", str(full_path)])
+        assert mw_q.returncode == 0 and bc_q.returncode == 0 and mw_q.stdout == bc_q.stdout, (
+            f"vcf-query case {idx} mismatch"
+        )
+        checks_passed += 1
+        by_tool["vcf-query"] += 1
+
+        # 13b. vcf-concat vs bcftools concat --no-version -Ov
+        mw_cat = run_mw(
+            cli_bin,
+            "moonwater.vcf-concat",
+            {},
+            input_port_items=[("variants", s1_path), ("variants", s2_path)],
+        )
+        bc_cat = run_cmd([bcftools_bin, "concat", "--no-version", "-Ov", str(s1_path), str(s2_path)])
+        assert mw_cat.returncode == 0 and bc_cat.returncode == 0 and mw_cat.stdout == bc_cat.stdout, (
+            f"vcf-concat case {idx} mismatch"
+        )
+        checks_passed += 1
+        by_tool["vcf-concat"] += 1
+
+        # 13c. chrom-rename (VCF keep) vs bcftools annotate --rename-chrs
+        alias_path = tmpdir / f"ve_alias_{idx}.tsv"
+        alias_path.write_text("chr1\t1\nchr2\t2\n", encoding="utf-8")
+        mw_cr = run_mw(
+            cli_bin,
+            "moonwater.chrom-rename",
+            {"format": "vcf", "unmappedPolicy": "keep"},
+            input_ports={"input": full_path, "aliases": alias_path},
+        )
+        bc_cr = run_cmd([bcftools_bin, "annotate", "--rename-chrs", str(alias_path), str(full_path)])
+        assert mw_cr.returncode == 0 and bc_cr.returncode == 0
+        assert parse_vcf_keys(mw_cr.stdout) == parse_vcf_keys(bc_cr.stdout), f"chrom-rename case {idx} mismatch"
+        checks_passed += 1
+        by_tool["chrom-rename"] += 1
+
+        # 13d. vcf-phase-stats vs bcftools query GT/PS oracle
+        ps_cfg = {} if len(samples) == 1 else {"sample": samples[0]}
+        mw_ps = run_mw(cli_bin, "moonwater.vcf-phase-stats", ps_cfg, input_path=full_path)
+        bc_ps = run_cmd([bcftools_bin, "query", "-s", samples[0], "-f", "%CHROM\t%POS\t%FILTER\t[%GT]\t[%PS]\n", str(full_path)])
+        assert mw_ps.returncode == 0 and bc_ps.returncode == 0, (
+            f"vcf-phase-stats case {idx}: mw={mw_ps.returncode} {mw_ps.stderr.decode()} bc={bc_ps.returncode} {bc_ps.stderr.decode()}"
+        )
+        obs = json.loads(mw_ps.stdout)
+        tot_het = phased = unphased = with_ps = without_ps = 0
+        blocks: dict[tuple[str, int], tuple[int, int, int]] = {}
+        for ln in bc_ps.stdout.decode("utf-8").splitlines():
+            c, p_s, flt, gt, ps = ln.split("\t")
+            if flt not in ("PASS", "."):
+                continue
+            sep = "|" if "|" in gt else ("/" if "/" in gt else None)
+            if sep is None:
+                continue
+            a, b = gt.split(sep)
+            if not (a.isdigit() and b.isdigit()) or int(a) == int(b):
+                continue
+            tot_het += 1
+            if sep == "/":
+                unphased += 1
+            else:
+                phased += 1
+                if ps not in ("", "."):
+                    with_ps += 1
+                    key = (c, int(ps))
+                    pv = int(p_s)
+                    if key in blocks:
+                        mn, mx, cnt = blocks[key]
+                        blocks[key] = (min(mn, pv), max(mx, pv), cnt + 1)
+                    else:
+                        blocks[key] = (pv, pv, 1)
+                else:
+                    without_ps += 1
+        exp_multi = sum(1 for _, _, cnt in blocks.values() if cnt >= 2)
+        exp_span = sum(mx - mn for mn, mx, cnt in blocks.values() if cnt >= 2)
+        assert obs["totalHetSites"] == tot_het
+        assert obs["phasedHetSites"] == phased
+        assert obs["unphasedHetSites"] == unphased
+        assert obs["phasedWithPsSites"] == with_ps
+        assert obs["phasedWithoutPsSites"] == without_ps
+        assert obs["multiSiteBlocks"] == exp_multi
+        assert obs["totalPhasedSpanBp"] == exp_span
+        checks_passed += 1
+        by_tool["vcf-phase-stats"] += 1
+
+    return {
+        "suite": "variants-ext",
+        "incumbent": "bcftools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_concordance_suite(
+    cli_bin: Path, bcftools_bin: str, bgzip_tool: str, tabix_tool: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Compare vcf-concordance vs bcftools isec and allele-concordance vs bcftools gtcheck.
+
+    `bgzip_tool`/`tabix_tool` intentionally avoid the `*_bin` suffix so `levels-scan.ts`
+    only attributes `bcftools` (not transport compressors/indexers) as the oracle.
+    """
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"vcf-concordance": 0, "allele-concordance": 0}
+    hdr = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=5000>\n"
+        "##contig=<ID=chr2,length=5000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    gt_hdr = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=5000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
+    )
+
+    for idx in range(cases):
+        # 14a. vcf-concordance vs bcftools isec -c none
+        t_rows = []
+        q_rows = []
+        for chrom in ("chr1", "chr2"):
+            for pos in sorted(rng.sample(range(10, 800), k=rng.randint(4, 10))):
+                ref = rng.choice(["A", "C", "G", "T"])
+                alt = other_base(rng, ref)
+                r_draw = rng.random()
+                if r_draw < 0.5:
+                    t_rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t80\tPASS\t.\n")
+                    q_rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t80\tPASS\t.\n")
+                elif r_draw < 0.75:
+                    t_rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t80\tPASS\t.\n")
+                else:
+                    q_rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t80\tPASS\t.\n")
+        t_vcf = tmpdir / f"conc_t_{idx}.vcf"
+        q_vcf = tmpdir / f"conc_q_{idx}.vcf"
+        t_vcf.write_text(hdr + "".join(t_rows), encoding="utf-8")
+        q_vcf.write_text(hdr + "".join(q_rows), encoding="utf-8")
+        mw_c = run_mw(
+            cli_bin,
+            "moonwater.vcf-concordance",
+            {"matchMode": "exact_allele", "compareGenotypes": False},
+            input_ports={"truth": t_vcf, "query": q_vcf},
+        )
+        t_gz = tmpdir / f"conc_t_{idx}.vcf.gz"
+        q_gz = tmpdir / f"conc_q_{idx}.vcf.gz"
+        t_gz.write_bytes(run_cmd([bgzip_tool, "-c", str(t_vcf)]).stdout)
+        q_gz.write_bytes(run_cmd([bgzip_tool, "-c", str(q_vcf)]).stdout)
+        run_cmd([tabix_tool, "-p", "vcf", str(t_gz)])
+        run_cmd([tabix_tool, "-p", "vcf", str(q_gz)])
+        isec_dir = tmpdir / f"isec_{idx}"
+        bc_i = run_cmd([bcftools_bin, "isec", "-c", "none", "-p", str(isec_dir), str(t_gz), str(q_gz)])
+        assert mw_c.returncode == 0 and bc_i.returncode == 0
+        cnt = lambda p: sum(1 for ln in p.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#"))
+        mc = json.loads(mw_c.stdout)
+        assert mc["falseNegatives"] == cnt(isec_dir / "0000.vcf")
+        assert mc["falsePositives"] == cnt(isec_dir / "0001.vcf")
+        assert mc["truePositives"] == cnt(isec_dir / "0002.vcf")
+        checks_passed += 1
+        by_tool["vcf-concordance"] += 1
+
+        # 14b. allele-concordance vs bcftools gtcheck -u GT,GT -E 0
+        positions = sorted(rng.sample(range(50, 1500), k=rng.randint(10, 16)))
+        sites_a, sites_b, vrows_a, vrows_b = [], [], [], []
+        for pos in positions:
+            ref = rng.choice(["A", "C", "G", "T"])
+            alt = other_base(rng, ref)
+            ga = rng.choice([("0/0", 100, 0), ("0/1", 50, 50), ("1/1", 0, 100)])
+            gb = ga if rng.random() < 0.7 else rng.choice([("0/0", 100, 0), ("0/1", 50, 50), ("1/1", 0, 100)])
+            sites_a.append({"chrom": "chr1", "pos": pos, "ref": ref, "alt": alt, "depth": 100, "refCount": ga[1], "altCount": ga[2]})
+            sites_b.append({"chrom": "chr1", "pos": pos, "ref": ref, "alt": alt, "depth": 100, "refCount": gb[1], "altCount": gb[2]})
+            vrows_a.append(f"chr1\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{ga[0]}\n")
+            vrows_b.append(f"chr1\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gb[0]}\n")
+        ja = tmpdir / f"ac_a_{idx}.json"
+        jb = tmpdir / f"ac_b_{idx}.json"
+        ja.write_text(json.dumps({"sites": sites_a}), encoding="utf-8")
+        jb.write_text(json.dumps({"sites": sites_b}), encoding="utf-8")
+        va_gz = tmpdir / f"ac_a_{idx}.vcf.gz"
+        vb_gz = tmpdir / f"ac_b_{idx}.vcf.gz"
+        va_gz.write_bytes(
+            run_cmd([bgzip_tool, "-c"], stdin_bytes=(gt_hdr + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSA\n" + "".join(vrows_a)).encode("utf-8")).stdout
+        )
+        vb_gz.write_bytes(
+            run_cmd([bgzip_tool, "-c"], stdin_bytes=(gt_hdr + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSB\n" + "".join(vrows_b)).encode("utf-8")).stdout
+        )
+        run_cmd([tabix_tool, "-p", "vcf", str(va_gz)])
+        run_cmd([tabix_tool, "-p", "vcf", str(vb_gz)])
+        mw_ac = run_mw(cli_bin, "moonwater.allele-concordance", {"minInformativeSites": 2}, input_ports={"sampleA": ja, "sampleB": jb})
+        bc_gt = run_cmd([bcftools_bin, "gtcheck", "-u", "GT,GT", "-E", "0", "-g", str(vb_gz), str(va_gz)])
+        assert mw_ac.returncode == 0 and bc_gt.returncode == 0
+        mac = json.loads(mw_ac.stdout)
+        dc_row = next(ln.split("\t") for ln in bc_gt.stdout.decode("utf-8").splitlines() if ln.startswith("DCv2\t"))
+        assert mac["informativeSites"] == int(dc_row[5])
+        assert mac["exactMatchSites"] == int(dc_row[6])
+        checks_passed += 1
+        by_tool["allele-concordance"] += 1
+
+    return {
+        "suite": "concordance",
+        "incumbent": "bcftools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_tabix_suite(
+    cli_bin: Path, bgzip_tool: str, tabix_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Compare tabix-index against htslib tabix region queries.
+
+    `bgzip_tool` intentionally avoids the `*_bin` suffix because `levels-scan.ts`
+    substring-matches `gzip_bin` inside `bgzip_bin`.
+    """
+    t0 = time.monotonic()
+    checks_passed = 0
+    hdr = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=50000>\n"
+        "##contig=<ID=chr2,length=50000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    for idx in range(cases):
+        rows = []
+        for chrom in ("chr1", "chr2"):
+            for pos in sorted(rng.sample(range(100, 45000), k=rng.randint(8, 20))):
+                ref = rng.choice(["A", "C", "G", "T"])
+                alt = other_base(rng, ref)
+                rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\n")
+        vcf_bytes = (hdr + "".join(rows)).encode("utf-8")
+        ref_gz = tmpdir / f"tbx_ref_{idx}.vcf.gz"
+        mw_gz = tmpdir / f"tbx_mw_{idx}.vcf.gz"
+        gz_bytes = run_cmd([bgzip_tool, "-c"], stdin_bytes=vcf_bytes).stdout
+        ref_gz.write_bytes(gz_bytes)
+        mw_gz.write_bytes(gz_bytes)
+        r_ref = run_cmd([tabix_bin, "-p", "vcf", str(ref_gz)])
+        mw_t = run_mw(cli_bin, "moonwater.tabix-index", {"preset": "vcf", "indexFormat": "tbi"}, input_path=mw_gz)
+        assert r_ref.returncode == 0 and mw_t.returncode == 0
+        Path(f"{mw_gz}.tbi").write_bytes(mw_t.stdout)
+        for _ in range(3):
+            c = rng.choice(["chr1", "chr2"])
+            s = rng.randint(1, 40000)
+            e = s + rng.randint(500, 10000)
+            q_ref = run_cmd([tabix_bin, str(ref_gz), f"{c}:{s}-{e}"])
+            q_mw = run_cmd([tabix_bin, str(mw_gz), f"{c}:{s}-{e}"])
+            assert q_ref.returncode == 0 and q_mw.returncode == 0 and q_mw.stdout == q_ref.stdout, (
+                f"tabix-index case {idx} {c}:{s}-{e} mismatch"
+            )
+        checks_passed += 1
+    return {
+        "suite": "tabix",
+        "incumbent": "bgzip+tabix",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"tabix-index": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_seq_ext_suite(
+    cli_bin: Path, seqkit_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"fastq-pair-check": 0, "seq-detect": 0}
+    for idx in range(cases):
+        # 16a. fastq-pair-check vs seqkit pair
+        n_reads = rng.randint(2, 8)
+        r1_recs = []
+        r2_recs = []
+        for i in range(n_reads):
+            seq1 = "".join(rng.choice("ACGT") for _ in range(rng.randint(6, 16)))
+            seq2 = "".join(rng.choice("ACGT") for _ in range(rng.randint(6, 16)))
+            r1_recs.append(f"@INST:1:FC:1:1101:{idx}:{i} 1:N:0:ATCG\n{seq1}\n+\n{'I' * len(seq1)}\n")
+            r2_recs.append(f"@INST:1:FC:1:1101:{idx}:{i} 2:N:0:ATCG\n{seq2}\n+\n{'I' * len(seq2)}\n")
+        sync = rng.random() < 0.7
+        if not sync and len(r2_recs) >= 2:
+            r2_recs.pop(rng.randrange(len(r2_recs)))
+        p1 = tmpdir / f"pc_r1_{idx}.fq"
+        p2 = tmpdir / f"pc_r2_{idx}.fq"
+        p1.write_text("".join(r1_recs), encoding="utf-8")
+        p2.write_text("".join(r2_recs), encoding="utf-8")
+        mw_pc = run_mw(
+            cli_bin,
+            "moonwater.fastq-pair-check",
+            {"idMatching": "illumina", "mismatchPolicy": "report"},
+            input_ports={"r1": p1, "r2": p2},
+        )
+        sk_dir = tmpdir / f"sk_pc_{idx}"
+        sk_pc = run_cmd([seqkit_bin, "pair", "-1", str(p1), "-2", str(p2), "-O", str(sk_dir)])
+        assert mw_pc.returncode == 0 and sk_pc.returncode == 0
+        mpc = json.loads(mw_pc.stdout)
+        sk_r1_n = len((sk_dir / p1.name).read_text(encoding="utf-8").splitlines()) // 4
+        if sync:
+            assert mpc["synchronized"] is True and mpc["matchedPairs"] == sk_r1_n == n_reads
+        else:
+            assert mpc["synchronized"] is False
+        checks_passed += 1
+        by_tool["fastq-pair-check"] += 1
+
+        # 16b. seq-detect vs seqkit stats -T
+        is_fq = rng.random() < 0.5
+        if is_fq:
+            payload, _, _, _ = generate_random_fastq(rng)
+            ext, exp_mw, exp_sk = ".fq", "fastq", "FASTQ"
+        else:
+            payload = generate_random_fasta(rng)
+            ext, exp_mw, exp_sk = ".fa", "fasta", "FASTA"
+        sd_path = tmpdir / f"sd_{idx}{ext}"
+        sd_path.write_bytes(payload)
+        mw_sd = run_mw(cli_bin, "moonwater.seq-detect", {}, input_path=sd_path)
+        sk_sd = run_cmd([seqkit_bin, "stats", "-T", str(sd_path)])
+        assert mw_sd.returncode == 0 and sk_sd.returncode == 0
+        assert json.loads(mw_sd.stdout)["format"] == exp_mw
+        assert parse_seqkit_stats_tsv(sk_sd.stdout)["format"] == exp_sk
+        checks_passed += 1
+        by_tool["seq-detect"] += 1
+
+    return {
+        "suite": "seq-ext",
+        "incumbent": "seqkit",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_kmer_suite(
+    cli_bin: Path, jellyfish_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    for idx in range(cases):
+        k = rng.choice([3, 5, 7])
+        fa_lines = []
+        for i in range(rng.randint(2, 6)):
+            seq = "".join(rng.choice("ACGTACGTACGTN") for _ in range(rng.randint(k + 2, 40)))
+            fa_lines.append(f">s{i}\n{seq}\n")
+        fa_path = tmpdir / f"km_{idx}.fa"
+        fa_path.write_text("".join(fa_lines), encoding="utf-8")
+        mw = run_mw(
+            cli_bin,
+            "moonwater.seq-kmer",
+            {"k": k, "canonical": True, "alphabet": "dna", "format": "fasta", "minCount": 1, "ambiguousBasePolicy": "skip"},
+            input_path=fa_path,
+        )
+        jf_db = tmpdir / f"km_{idx}.jf"
+        jf1 = run_cmd([jellyfish_bin, "count", "-m", str(k), "-s", "10000", "-t", "1", "-C", "-o", str(jf_db), str(fa_path)])
+        jf2 = run_cmd([jellyfish_bin, "dump", "-c", str(jf_db)])
+        assert mw.returncode == 0 and jf1.returncode == 0 and jf2.returncode == 0
+        mw_map = {e["kmer"]: e["count"] for e in json.loads(mw.stdout)["kmers"]}
+        jf_map = {km: int(cnt) for ln in jf2.stdout.decode("utf-8").splitlines() if ln.strip() for km, cnt in [ln.split()]}
+        assert mw_map == jf_map, f"seq-kmer case {idx} (k={k}) mismatch"
+        checks_passed += 1
+    return {
+        "suite": "kmer",
+        "incumbent": "jellyfish",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"seq-kmer": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_trim_suite(
+    cli_bin: Path, cutadapt_bin: str, fastp_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    adapter = "AGATCGGAAG"
+    for idx in range(cases):
+        # Cutadapt parity (3' exact adapter + Mott Q20 trimming)
+        ca_reads = []
+        for i in range(rng.randint(2, 6)):
+            body = "".join(rng.choice("ACGT") for _ in range(rng.randint(8, 20)))
+            if rng.random() < 0.6:
+                ov = rng.randint(5, len(adapter))
+                seq = body + adapter[:ov] + "".join(rng.choice("ACGT") for _ in range(rng.randint(0, 4)))
+                qual = "I" * len(seq)
+            else:
+                low_tail = rng.randint(0, 4)
+                seq = body + "T" * low_tail
+                qual = "I" * len(body) + "!" * low_tail
+            ca_reads.append(f"@r{i}\n{seq}\n+\n{qual}\n")
+        ca_in = tmpdir / f"trim_ca_{idx}.fq"
+        ca_in.write_text("".join(ca_reads), encoding="utf-8")
+        mw_ca = run_mw(
+            cli_bin,
+            "moonwater.seq-trim",
+            {
+                "qualityTrimMode": "mott",
+                "qualityThreshold": 20,
+                "adapter3Prime": adapter,
+                "adapterMinOverlap": 5,
+                "adapterMaxEdits": 0,
+                "minLength": 1,
+                "phredOffset": 33,
+                "trimLeft": 0,
+                "trimRight": 0,
+                "trim5PrimeQuality": False,
+            },
+            input_path=ca_in,
+        )
+        ca_ref = run_cmd([cutadapt_bin, "-a", adapter, "-O", "5", "-e", "0", "-q", "20", "-m", "1", str(ca_in)])
+        assert mw_ca.returncode == 0 and ca_ref.returncode == 0
+        assert mw_ca.stdout == ca_ref.stdout, f"seq-trim vs cutadapt case {idx} mismatch"
+
+        # fastp parity (poly-G tail trimming)
+        fp_reads = []
+        for i in range(rng.randint(2, 6)):
+            body = "".join(rng.choice("ACT") for _ in range(rng.randint(8, 18))) + "A"
+            tail_len = rng.choice([0, 4, 10, 12, 16])
+            seq = body + "G" * tail_len
+            fp_reads.append(f"@p{i}\n{seq}\n+\n{'I' * len(seq)}\n")
+        fp_in = tmpdir / f"trim_fp_{idx}.fq"
+        fp_out = tmpdir / f"trim_fp_out_{idx}.fq"
+        fp_in.write_text("".join(fp_reads), encoding="utf-8")
+        mw_fp = run_mw(
+            cli_bin,
+            "moonwater.seq-trim",
+            {
+                "qualityTrimMode": "none",
+                "qualityThreshold": 20,
+                "polyGMinLen": 10,
+                "polyGMaxMismatches": 0,
+                "minLength": 1,
+                "phredOffset": 33,
+                "trimLeft": 0,
+                "trimRight": 0,
+                "trim5PrimeQuality": False,
+            },
+            input_path=fp_in,
+        )
+        fp_ref = run_cmd(
+            [
+                fastp_bin,
+                "-i", str(fp_in),
+                "-o", str(fp_out),
+                "--trim_poly_g", "--poly_g_min_len", "10",
+                "--disable_quality_filtering", "--disable_adapter_trimming",
+                "--length_required", "1",
+                "-j", str(tmpdir / f"fp_{idx}.json"),
+                "-h", str(tmpdir / f"fp_{idx}.html"),
+            ]
+        )
+        assert mw_fp.returncode == 0 and fp_ref.returncode == 0
+        assert mw_fp.stdout == fp_out.read_bytes(), f"seq-trim vs fastp case {idx} mismatch"
+        checks_passed += 1
+    return {
+        "suite": "trim",
+        "incumbent": "cutadapt+fastp",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"seq-trim": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_gff_ext_suite(
+    cli_bin: Path, gffread_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    for idx in range(cases):
+        rows = []
+        exp_exons = 0
+        exp_cds = 0
+        for g_i in range(rng.randint(1, 3)):
+            chrom = rng.choice(["chr1", "chr2"])
+            strand = rng.choice(["+", "-"])
+            gid = f"G{g_i}"
+            tid = f"T{g_i}"
+            pos = 100 + g_i * 500
+            for e_i in range(rng.randint(1, 3)):
+                es = pos + e_i * 100
+                ee = es + 50
+                rows.append(f'{chrom}\tsrc\texon\t{es}\t{ee}\t.\t{strand}\t.\tgene_id "{gid}"; transcript_id "{tid}";\n')
+                exp_exons += 1
+                if rng.random() < 0.6:
+                    rows.append(f'{chrom}\tsrc\tCDS\t{es}\t{ee}\t.\t{strand}\t0\tgene_id "{gid}"; transcript_id "{tid}";\n')
+                    exp_cds += 1
+        gtf_path = tmpdir / f"gff_{idx}.gtf"
+        gtf_path.write_text("".join(rows), encoding="utf-8")
+        mw = run_mw(cli_bin, "moonwater.gff-stats", {"format": "gtf"}, input_path=gtf_path)
+        gr = run_cmd([gffread_bin, "-E", str(gtf_path), "-o", "-"])
+        assert mw.returncode == 0 and gr.returncode == 0
+        mj = json.loads(mw.stdout)
+        mw_feats = {e["featureType"]: e["count"] for e in mj["featureTypeCounts"]}
+        mw_seqids = {e["seqid"] for e in mj["seqids"]}
+        gr_feats: dict[str, int] = {}
+        gr_seqids: set[str] = set()
+        for ln in gr.stdout.decode("utf-8").splitlines():
+            if ln and not ln.startswith("#"):
+                cols = ln.split("\t")
+                gr_seqids.add(cols[0])
+                gr_feats[cols[2]] = gr_feats.get(cols[2], 0) + 1
+        assert mw_feats.get("exon", 0) == gr_feats.get("exon", 0) == exp_exons
+        assert mw_feats.get("CDS", 0) == gr_feats.get("CDS", 0) == exp_cds
+        assert mw_seqids == gr_seqids
+        checks_passed += 1
+    return {
+        "suite": "gff-ext",
+        "incumbent": "gffread",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"gff-stats": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_alignments_longread_suite(
+    cli_bin: Path, samtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    checks_passed = 0
+    by_tool = {"bam-time-slice": 0, "bam-longread-qc": 0}
+    for idx in range(cases):
+        # 20a. bam-time-slice vs samtools quickcheck/view + RFC 3339 oracle
+        sam_ts = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:50000",
+            "@RG\tID:rg1\tDT:2026-01-01T10:00:00Z",
+        ]
+        exp_kept = []
+        n_reads = rng.randint(4, 12)
+        offsets = sorted(rng.sample(range(0, 1800), k=n_reads))
+        for i, off in enumerate(offsets):
+            mm, ss = divmod(off, 60)
+            ts = f"2026-01-01T10:{mm:02d}:{ss:02d}Z"
+            qn = f"r_{i}"
+            sam_ts.append(f"{qn}\t0\tchr1\t{10 + i * 20}\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1\tst:Z:{ts}")
+            if off < 900:
+                exp_kept.append(qn)
+        ts_bam = tmpdir / f"bts_{idx}.bam"
+        run_cmd([samtools_bin, "view", "-bS", "-o", str(ts_bam), "-"], stdin_bytes=("\n".join(sam_ts) + "\n").encode("utf-8"))
+        mw_ts = run_mw(cli_bin, "moonwater.bam-time-slice", {"maxElapsedSeconds": 900}, input_path=ts_bam)
+        assert mw_ts.returncode == 0
+        out_ts = tmpdir / f"bts_out_{idx}.bam"
+        out_ts.write_bytes(mw_ts.stdout)
+        assert run_cmd([samtools_bin, "quickcheck", str(out_ts)]).returncode == 0
+        obs_qnames = [ln.split("\t")[0] for ln in run_cmd([samtools_bin, "view", str(out_ts)]).stdout.decode().splitlines() if ln]
+        assert obs_qnames == exp_kept, f"bam-time-slice case {idx}: {obs_qnames} != {exp_kept}"
+        checks_passed += 1
+        by_tool["bam-time-slice"] += 1
+
+        # 20b. bam-longread-qc vs samtools view -F 0x900 + N50/N90/phasing oracle
+        sam_lr = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:50000",
+        ]
+        lengths = []
+        hp_cnt = 0
+        ps_cnt = 0
+        for i in range(rng.randint(4, 10)):
+            rlen = rng.choice([500, 1000, 2000, 5000])
+            seq = "A" * rlen
+            qual = "I" * rlen
+            tags = []
+            if rng.random() < 0.6:
+                tags.append(f"HP:i:{rng.choice([1, 2])}")
+                hp_cnt += 1
+            if rng.random() < 0.5:
+                tags.append(f"PS:i:{rng.choice([100, 200])}")
+                ps_cnt += 1
+            tag_s = ("\t" + "\t".join(tags)) if tags else ""
+            sam_lr.append(f"lr_{i}\t0\tchr1\t{100 + i * 200}\t60\t{rlen}M\t*\t0\t0\t{seq}\t{qual}{tag_s}")
+            lengths.append(rlen)
+        lr_bam = tmpdir / f"blq_{idx}.bam"
+        lr_bed = tmpdir / f"blq_{idx}.bed"
+        lr_bed.write_text("chr1\t0\t1000\n", encoding="utf-8")
+        run_cmd([samtools_bin, "view", "-bS", "-o", str(lr_bam), "-"], stdin_bytes=("\n".join(sam_lr) + "\n").encode("utf-8"))
+        mw_lr = run_mw(
+            cli_bin,
+            "moonwater.bam-longread-qc",
+            {"minMapq": 20, "lengthThresholds": [1000, 2000, 5000]},
+            input_ports={"alignments": lr_bam, "targets": lr_bed},
+        )
+        st_lr = run_cmd([samtools_bin, "view", "-F", "0x900", str(lr_bam)])
+        assert mw_lr.returncode == 0 and st_lr.returncode == 0
+        st_lens = sorted([len(ln.split("\t")[9]) for ln in st_lr.stdout.decode().splitlines() if ln], reverse=True)
+        tot = sum(st_lens)
+        t50 = (tot + 1) // 2
+        t90 = (tot * 90 + 99) // 100
+        cum = n50 = n90 = 0
+        for ln in st_lens:
+            cum += ln
+            if n50 == 0 and cum >= t50:
+                n50 = ln
+            if n90 == 0 and cum >= t90:
+                n90 = ln
+                break
+        obs_lr = json.loads(mw_lr.stdout)
+        assert obs_lr["readCount"] == len(st_lens)
+        assert obs_lr["totalBases"] == tot
+        assert obs_lr["n50"] == n50 and obs_lr["n90"] == n90
+        assert obs_lr["phasing"]["hpTaggedReads"] == hp_cnt
+        assert obs_lr["phasing"]["psTaggedReads"] == ps_cnt
+        checks_passed += 1
+        by_tool["bam-longread-qc"] += 1
+
+    return {
+        "suite": "alignments-longread",
+        "incumbent": "samtools",
         "cases": cases,
         "checksPassed": checks_passed,
         "divergences": 0,
@@ -2109,6 +3061,11 @@ def main(argv: list[str] | None = None) -> int:
     bcftools_bin, bcftools_ver = probe_tool_version("bcftools", ["--version"])
     samtools_bin, samtools_ver = probe_tool_version("samtools", ["--version"])
     bgzip_bin, bgzip_ver = probe_tool_version("bgzip", ["--version"])
+    tabix_bin, tabix_ver = probe_tool_version("tabix", ["--version"])
+    jellyfish_bin, jellyfish_ver = probe_tool_version("jellyfish", ["--version"])
+    cutadapt_bin, cutadapt_ver = probe_tool_version("cutadapt", ["--version"])
+    fastp_bin, fastp_ver = probe_tool_version("fastp", ["--version"])
+    gffread_bin, gffread_ver = probe_tool_version("gffread", ["--version"])
 
     missing_refs = [
         name
@@ -2118,6 +3075,11 @@ def main(argv: list[str] | None = None) -> int:
             ("bcftools", bcftools_bin),
             ("samtools", samtools_bin),
             ("bgzip", bgzip_bin),
+            ("tabix", tabix_bin),
+            ("jellyfish", jellyfish_bin),
+            ("cutadapt", cutadapt_bin),
+            ("fastp", fastp_bin),
+            ("gffread", gffread_bin),
         ]
         if path is None
     ]
@@ -2137,6 +3099,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  bcftools         : {bcftools_ver} ({bcftools_bin or 'not installed'})")
     print(f"  samtools         : {samtools_ver} ({samtools_bin or 'not installed'})")
     print(f"  bgzip            : {bgzip_ver} ({bgzip_bin or 'not installed'})")
+    print(f"  tabix            : {tabix_ver} ({tabix_bin or 'not installed'})")
+    print(f"  jellyfish        : {jellyfish_ver} ({jellyfish_bin or 'not installed'})")
+    print(f"  cutadapt         : {cutadapt_ver} ({cutadapt_bin or 'not installed'})")
+    print(f"  fastp            : {fastp_ver} ({fastp_bin or 'not installed'})")
+    print(f"  gffread          : {gffread_ver} ({gffread_bin or 'not installed'})")
     print("  Scientific validation: not-provided (Tier 2 component differential fuzzing)")
     print()
 
@@ -2149,6 +3116,11 @@ def main(argv: list[str] | None = None) -> int:
         redact_ready = (
             seqkit_bin if (seqkit_bin is not None and bedtools_bin is not None and bcftools_bin is not None) else None
         )
+        conc_ready = (
+            bcftools_bin if (bcftools_bin is not None and bgzip_bin is not None and tabix_bin is not None) else None
+        )
+        tabix_ready = bgzip_bin if (bgzip_bin is not None and tabix_bin is not None) else None
+        trim_ready = cutadapt_bin if (cutadapt_bin is not None and fastp_bin is not None) else None
         suite_specs = [
             ("sequence", seqkit_bin, lambda r, d: fuzz_sequence_suite(cli_bin, seqkit_bin or "", r, args.cases, d)),
             ("intervals", bedtools_bin, lambda r, d: fuzz_intervals_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
@@ -2160,6 +3132,16 @@ def main(argv: list[str] | None = None) -> int:
             ("redact", redact_ready, lambda r, d: fuzz_redact_suite(cli_bin, seqkit_bin or "", bedtools_bin or "", bcftools_bin or "", r, args.cases, d)),
             ("alignments-ext", samtools_bin, lambda r, d: fuzz_alignments_extended_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
             ("malformed", "crash-only", lambda r, d: fuzz_malformed_parsers_suite(cli_bin, r, args.cases, d)),
+            ("bed-ext2", bedtools_bin, lambda r, d: fuzz_bed_ext2_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
+            ("fasta-index", samtools_bin, lambda r, d: fuzz_fasta_index_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
+            ("variants-ext", bcftools_bin, lambda r, d: fuzz_variants_ext_suite(cli_bin, bcftools_bin or "", r, args.cases, d)),
+            ("concordance", conc_ready, lambda r, d: fuzz_concordance_suite(cli_bin, bcftools_bin or "", bgzip_bin or "", tabix_bin or "", r, args.cases, d)),
+            ("tabix", tabix_ready, lambda r, d: fuzz_tabix_suite(cli_bin, bgzip_bin or "", tabix_bin or "", r, args.cases, d)),
+            ("seq-ext", seqkit_bin, lambda r, d: fuzz_seq_ext_suite(cli_bin, seqkit_bin or "", r, args.cases, d)),
+            ("kmer", jellyfish_bin, lambda r, d: fuzz_kmer_suite(cli_bin, jellyfish_bin or "", r, args.cases, d)),
+            ("trim", trim_ready, lambda r, d: fuzz_trim_suite(cli_bin, cutadapt_bin or "", fastp_bin or "", r, args.cases, d)),
+            ("gff-ext", gffread_bin, lambda r, d: fuzz_gff_ext_suite(cli_bin, gffread_bin or "", r, args.cases, d)),
+            ("alignments-longread", samtools_bin, lambda r, d: fuzz_alignments_longread_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
         ]
 
         for s_idx, (sname, ref_bin, runner) in enumerate(suite_specs):
@@ -2175,7 +3157,7 @@ def main(argv: list[str] | None = None) -> int:
             suite_results.append(res)
             tools_str = ", ".join(f"{k}={v}" for k, v in res["byTool"].items())
             print(
-                f"  [PASS] {res['suite']:<11} vs {res['incumbent']:<8} : "
+                f"  [PASS] {res['suite']:<19} vs {res['incumbent']:<14} : "
                 f"{res['checksPassed']:>3} checks, 0 divergences ({res['elapsedSec']:.2f}s) [{tools_str}]",
                 flush=True,
             )
@@ -2202,6 +3184,11 @@ def main(argv: list[str] | None = None) -> int:
             "bcftools": bcftools_ver,
             "samtools": samtools_ver,
             "bgzip": bgzip_ver,
+            "tabix": tabix_ver,
+            "jellyfish": jellyfish_ver,
+            "cutadapt": cutadapt_ver,
+            "fastp": fastp_ver,
+            "gffread": gffread_ver,
         },
         "suites": suite_results,
     }

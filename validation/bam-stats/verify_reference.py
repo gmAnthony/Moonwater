@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -396,6 +397,10 @@ const configBytes = Buffer.from(process.argv[3], 'utf8');
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs and shutil.which("samtools") is None:
+        print("ERROR: samtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)", file=sys.stderr)
+        return 1
     subprocess.run(
         ["cargo", "build", "--quiet", "--locked", "-p", "moonwater-cli", "-p", "moonwater-bam-stats"],
         cwd=REPO_ROOT,
