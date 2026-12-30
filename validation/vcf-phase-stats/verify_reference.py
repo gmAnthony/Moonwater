@@ -19,7 +19,7 @@ def find_moonwater_bin() -> Path:
     env_bin = os.environ.get("MOONWATER_BIN")
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
-    for rel in ("target/release/moonwater", "target/debug/moonwater"):
+    for rel in ("target/debug/moonwater", "target/release/moonwater"):
         cand = REPO_ROOT / rel
         if cand.is_file():
             return cand
