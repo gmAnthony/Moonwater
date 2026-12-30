@@ -1,0 +1,4 @@
+chrom	start	end	count	short_count	long_count	short_long_ratio	gc	mappability
+chr1	0	1000	3	2	1	2.000000	0.42	0.98
+chr1	1000	2000	2	1	1	1.000000	0.51	0.95
+chr2	0	1000	1	0	1	0.000000	0.47	0.99

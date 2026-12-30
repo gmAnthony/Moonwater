@@ -1,0 +1,21 @@
+[package]
+name = "moonwater-bam-bin-counts"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic streaming fixed-window BAM read/fragment binner and cfDNA fragment-length QC microtool (ADR-0037)."
+
+[lib]
+name = "moonwater_bam_bin_counts"
+
+[[bin]]
+name = "moonwater-bam-bin-counts"
+path = "src/main.rs"
+
+# Optional adapter dependencies recorded under Constitution Article 10 (ADR-0004, ADR-0012, ADR-0037).
+# Reuses `moonwater-bamio` (pure-Rust flate2 / miniz_oxide + crc32fast) + zero-dependency `moonwater-bedio`:
+# 0 new external crates in Cargo.lock.
+[dependencies]
+moonwater-bamio = { path = "../bamio" }
+moonwater-bedio = { path = "../bedio" }

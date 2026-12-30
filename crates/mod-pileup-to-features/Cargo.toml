@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-mod-pileup-to-features"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-dependency deterministic bedMethyl pileup-to-probe feature projection with explicit missing-site masks (ADR-0037)."
+
+[lib]
+name = "moonwater_mod_pileup_to_features"
+
+[[bin]]
+name = "moonwater-mod-pileup-to-features"
+path = "src/main.rs"
+
+# Strictly zero external dependencies (internal moonwater-bedio only).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }

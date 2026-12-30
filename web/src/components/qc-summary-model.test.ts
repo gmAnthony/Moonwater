@@ -6,6 +6,7 @@ import {
   SUPPORTED_QC_TOOL_IDS,
   extractQcSummary,
   tryParseJsonObject,
+  tryParseStructuredOutput,
 } from './qc-summary-model.ts';
 
 type SnapshotExample = {
@@ -28,9 +29,13 @@ function loadRealExpected(toolId: string): { version: string; json: unknown; exa
     throw new Error(`No expected fixture found for ${toolId}`);
   }
   const text = fs.readFileSync(path.join(CATALOG_DIR, example.expected.path), 'utf8');
+  const parsed = tryParseStructuredOutput(toolId, text);
+  if (!parsed) {
+    throw new Error(`Failed to parse expected fixture for ${toolId}`);
+  }
   return {
     version: example.subject.version,
-    json: JSON.parse(text),
+    json: parsed,
     exampleId: example.id,
   };
 }
@@ -38,7 +43,7 @@ function loadRealExpected(toolId: string): { version: string; json: unknown; exa
 const FAKE_SHA = 'a'.repeat(64);
 
 describe('extractQcSummary', () => {
-  it('supports all 12 contract QC reducers using real published expected outputs', () => {
+  it('supports all 16 contract QC and BYOW summary reducers using real published expected outputs', () => {
     for (const toolId of SUPPORTED_QC_TOOL_IDS) {
       const { version, json } = loadRealExpected(toolId);
       const summary = extractQcSummary({
@@ -67,6 +72,47 @@ describe('extractQcSummary', () => {
       expect(serialized).not.toContain('recommended range');
       expect(serialized).not.toContain('acceptable quality');
     }
+  });
+
+  it('surfaces linear-infer abstention gates and observed feature coverage verbatim', () => {
+    const summary = extractQcSummary({
+      toolId: 'moonwater.linear-infer',
+      toolVersion: '0.1.0',
+      outputJson: {
+        mode: 'linear',
+        activation: 'softmax',
+        inputDim: 4,
+        outputDim: 2,
+        sampleCount: 1,
+        modelSha256: 'b'.repeat(64),
+        scientificValidation: 'not-provided',
+        predictions: [
+          {
+            sampleId: 'low_cov_sample',
+            observedFeatures: 1,
+            totalFeatures: 4,
+            observedFraction: 0.25,
+            abstain: true,
+            abstainReasons: ['min_observed_features', 'min_observed_fraction'],
+            predictedClass: null,
+            predictedIndex: null,
+            topProbability: 0.62,
+            topMargin: 0.24,
+          },
+        ],
+      },
+      outputSha256: FAKE_SHA,
+    });
+    expect(summary).not.toBeNull();
+    expect(summary?.scientificValidation).toBe('not-provided');
+    expect(summary?.sections[0].verdict).toEqual({
+      label: 'abstention gate',
+      value: 'ABSTAIN (1/1: min_observed_features, min_observed_fraction)',
+    });
+    expect(summary?.sections[0].metrics).toContainEqual({
+      label: 'Observed features',
+      value: '1 / 4',
+    });
   });
 
   it('preserves contract-reported verdict and synchronization booleans verbatim', () => {

@@ -1,10 +1,10 @@
 # ADR-0037: Goal 6 — Deterministic Methylation Projection, cfDNA/sWGS Binning, Additive BYOW Inference, and Biological Null-Control Verification
 
 - **Date:** 2026-12-30
-- **Status:** Proposed (Awaiting maintainer review and approval of §4 open contract decisions before implementation)
+- **Status:** Accepted (2026-12-30; all four §4 recommended defaults approved by maintainer)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Milestone:** [Goal 6: Zero-upload edge oncology workbench & additive BYOW inference](https://github.com/gmAnthony/Moonwater/milestone/6)
-- **Scope:** Three new microtools (`moonwater.mod-pileup-to-features` Tier A, `moonwater.bam-bin-counts` Tier A, and additive frozen-model BYOW primitive `moonwater.linear-infer` / `moonwater.tree-infer` Tier B alongside `moonwater.mlp-infer@1.0.0`), browser OPFS live-progress workbench upgrades, the biological/statistical Null-Control Gauntlet, a published `0.5×/2.0×` Constant-Sensitivity Ledger, and extended Phase E long-read BAM recipe fusion.
+- **Scope:** Three new microtools (`moonwater.mod-pileup-to-features@0.1.0` Tier A, `moonwater.bam-bin-counts@0.1.0` Tier A, and additive frozen-model BYOW primitive `moonwater.linear-infer@0.1.0` Tier B alongside `moonwater.mlp-infer@1.0.0`), `examples/byow-linear-export/`, browser OPFS live-progress workbench upgrades, the biological/statistical Null-Control Gauntlet, a published `0.5×/2.0×` Constant-Sensitivity Ledger, and extended Phase E long-read BAM recipe fusion (`bam-longread-qc`, `bam-bin-counts`, `bam-mod-pileup`).
 - **Constitutional basis:** [CONSTITUTION.md](../../CONSTITUTION.md) Articles 1, 2, 3, 4, 5, 6, 7 (Scientific Configuration and Models), 9, 10, 11, 12, and 13; [ADR-0014](0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md); [ADR-0018](0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md); [ADR-0025](0025-phase-e-bioinformatics-fusion-compiler.md).
 
 ---
@@ -103,15 +103,15 @@ Complementing the syntax-level Ugly-Data Gauntlet (`validation/differential/ugly
 
 ---
 
-## 4. Open Contract Decisions Requiring Maintainer Approval
+## 4. Resolved Contract Decisions (Approved 2026-12-30)
 
-Please confirm or override these four scope/semantic decisions before Goal 6 implementation begins:
+All four semantic choices were approved by the maintainer with the recommended defaults:
 
-1. **Additive BYOW scope (`linear-infer` vs. `linear-infer` + `tree-infer`):**
-   - **Recommended:** Ship **`moonwater.linear-infer@0.1.0`** (masked linear/logistic/softmax + optional NNLS deconvolution, `.safetensors` format matching `mlp-infer`) first alongside `mod-pileup-to-features@0.1.0` and `bam-bin-counts@0.1.0`, and evaluate **`moonwater.tree-infer@0.1.0`** as Phase 6.2 once `linear-infer` + `examples/byow-linear-export/` burn in.
-2. **Abstention behavior on BYOW inference tools:**
-   - **Recommended:** Abstention (`minObservedFeatures`, `minTopProbability`, `minTopMargin`) exits with code **`0`** and emits `"abstain": true`, `"predictedClass": null`, and explicit `"abstainReasons": [...]` in canonical JSON (preserving raw probabilities/scores for auditability), rather than failing with exit code `2` (which is reserved for malformed inputs).
-3. **`mod-pileup-to-features` multi-CpG probe aggregation:**
-   - **Recommended:** Default to `"weighted_beta"` (`sum(n_mod) / sum(n_valid)` across all bedMethyl sites overlapping a probe interval) rather than unweighted mean of per-CpG percentages, because weighted aggregation is strictly associative across incremental `mod-pileup-merge` batches.
-4. **`bam-bin-counts` paired-end fragment midpoint coordinate:**
-   - **Recommended:** For proper pairs (`(flag & 0x2) != 0`, `flag & 0x40 != 0`, `tlen != 0`), assign the fragment to the bin containing `pos + abs(tlen) / 2` (for `tlen > 0`) or `(pos + ref_len) - abs(tlen) / 2` (for `tlen < 0`), clamped to `[0, contig_len - 1]`, matching standard cfDNA midpoint binning while remaining strictly integer and streaming-safe.
+1. **Additive BYOW scope (`linear-infer` first, `tree-infer` deferred to Phase 6.2 — Approved):**
+   - Ship **`moonwater.linear-infer@0.1.0`** (masked linear/logistic/softmax + optional bounded active-set NNLS deconvolution, HuggingFace `.safetensors` format matching `mlp-infer`) alongside `moonwater.mod-pileup-to-features@0.1.0` and `moonwater.bam-bin-counts@0.1.0` plus `examples/byow-linear-export/`. Defer `moonwater.tree-infer@0.1.0` to Phase 6.2 after burn-in.
+2. **Abstention behavior on BYOW inference tools (Approved):**
+   - Abstention (`minObservedFeatures`, `minTopProbability`, `minTopMargin`) exits with code **`0`** and emits `"abstain": true`, `"predictedClass": null`, and explicit `"abstainReasons": [...]` in canonical JSON (preserving raw probabilities/scores for auditability), rather than failing with exit code `2` (which is reserved for malformed inputs).
+3. **`mod-pileup-to-features` multi-CpG probe aggregation (Approved):**
+   - Default to `"weighted_beta"` (`sum(n_mod) / sum(n_valid)` across all bedMethyl sites overlapping a probe interval) rather than unweighted mean of per-CpG percentages, because weighted aggregation is strictly associative across incremental `mod-pileup-merge` batches.
+4. **`bam-bin-counts` paired-end fragment midpoint coordinate (Approved):**
+   - For proper pairs (`(flag & 0x2) != 0`, `(flag & 0x40) != 0`, `tlen != 0`), assign the fragment to the bin containing `pos + abs(tlen) / 2` (for `tlen > 0`) or `(pos + ref_len) - abs(tlen) / 2` (for `tlen < 0`), clamped to `[0, contig_len - 1]`, matching standard cfDNA midpoint binning while remaining strictly integer and streaming-safe.
