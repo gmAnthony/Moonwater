@@ -11,4 +11,5 @@ import Moonwater.ModPileupMonoid
 import Moonwater.GenomicIndex
 import Moonwater.ParallelBgzf
 import Moonwater.SequenceTransforms
+import Moonwater.CodecAndMetrics
 

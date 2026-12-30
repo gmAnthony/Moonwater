@@ -36,12 +36,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install community reference incumbents (apt)
+      - name: Install community reference incumbents (apt, ADR-0032 / ADR-0034)
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            samtools bcftools bedtools seqkit tabix gzip
+            samtools bcftools bedtools seqkit tabix gzip \
+            jellyfish cutadapt fastp gffread
           samtools --version | head -n 2
           bcftools --version | head -n 2
           bedtools --version
@@ -49,6 +50,28 @@ jobs:
           bgzip --version | head -n 1
           tabix --version | head -n 1
           gzip --version | head -n 1
+          jellyfish --version
+          cutadapt --version
+          fastp --version
+          gffread --version
+
+      - name: Install Tier 2/3 extended test oracles (CrossMap, CPU torch, SHA-256-pinned modkit, ADR-0034)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages CrossMap==0.7.4
+          python3 -m pip install --user --break-system-packages --index-url https://download.pytorch.org/whl/cpu torch
+          mkdir -p "$HOME/.local/bin" /tmp/modkit-dl
+          curl -fsSL -o /tmp/modkit-dl/modkit.tar.gz \
+            "https://github.com/nanoporetech/modkit/releases/download/v0.6.4/modkit_v0.6.4_u16_x86_64.tar.gz"
+          echo "fb332c691431bd336eb0a81cbca17d2a35caf442ac48277ed3e296c2fe061d80  /tmp/modkit-dl/modkit.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/modkit-dl/modkit.tar.gz -C /tmp/modkit-dl
+          find /tmp/modkit-dl -name modkit -type f -exec cp {} "$HOME/.local/bin/modkit" \;
+          chmod +x "$HOME/.local/bin/modkit"
+          rm -rf /tmp/modkit-dl
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/modkit" --version
+          "$HOME/.local/bin/CrossMap" --version
+          python3 -c "import torch; print('torch', torch.__version__)"
 
       - name: Install pinned Rust toolchain
         run: |
@@ -72,11 +95,12 @@ jobs:
       - name: Build moonwater workspace binaries
         run: cargo build --locked --workspace
 
-      - name: Run live differential characterization suite (--require-all-refs)
+      - name: Run live differential characterization suite (--require-all-refs --require-extended-refs)
         run: |
           python3 validation/differential/run_differential.py \
             --moonwater-bin "$PWD/target/debug/moonwater" \
-            --require-all-refs
+            --require-all-refs \
+            --require-extended-refs
 
       - name: Run property-based differential fuzzer (baseline + fresh nightly seed)
         env:

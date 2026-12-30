@@ -17,7 +17,22 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const INCUMBENTS = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'bgzip', 'tabix', 'gzip'] as const;
+export const INCUMBENTS = [
+  'samtools',
+  'bcftools',
+  'bedtools',
+  'seqkit',
+  'bgzip',
+  'tabix',
+  'gzip',
+  'jellyfish',
+  'cutadapt',
+  'fastp',
+  'gffread',
+  'torch',
+  'CrossMap',
+  'modkit',
+] as const;
 
 export type ToolLevels = {
   id: string;

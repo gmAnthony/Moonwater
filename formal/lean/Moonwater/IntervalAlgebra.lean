@@ -689,4 +689,91 @@ theorem gff_bed_bijection (g : GffInterval) (b : Interval) :
     have := g.ordered
     omega
 
+/-! ### Interval Score Aggregation (`bed-map`) -/
+
+/-- Exact integer sum of per-record scores across overlapping B intervals (`bed-map`). -/
+def sumScores : List Nat → Nat
+  | [] => 0
+  | s :: rest => s + sumScores rest
+
+/-- Additive score aggregation commutes with concatenation (`moonwater.bed-map`):
+    splitting overlapping B records into two partitions yields the exact same
+    summed score, counting each overlapping record exactly once. -/
+theorem bedMap_sum_append (xs ys : List Nat) :
+    sumScores (xs ++ ys) = sumScores xs + sumScores ys := by
+  induction xs with
+  | nil => simp [sumScores]
+  | cons x rest ih =>
+    simp [sumScores, ih, Nat.add_assoc]
+
+/-! ### Interval Nucleotide Base-Count Conservation (`bed-nuc`) -/
+
+/-- DNA nucleotide class for `moonwater.bed-nuc` base composition counting. -/
+inductive NucClass where
+  | A | C | G | T | N | Other
+deriving DecidableEq, Repr
+
+/-- Count occurrences of a specific nucleotide class in a slice. -/
+def countNuc (c : NucClass) (xs : List NucClass) : Nat :=
+  (xs.filter (fun b => b == c)).length
+
+/-- Exact base-count conservation (`moonwater.bed-nuc`): across every genomic
+    interval slice, `A + C + G + T + N + Other = length` and `G + C ≤ length`. -/
+theorem bedNuc_base_conservation (xs : List NucClass) :
+    countNuc .A xs + countNuc .C xs + countNuc .G xs +
+      countNuc .T xs + countNuc .N xs + countNuc .Other xs = xs.length ∧
+    countNuc .G xs + countNuc .C xs ≤ xs.length := by
+  induction xs with
+  | nil => simp [countNuc]
+  | cons b rest ih =>
+    rcases ih with ⟨hsum, hgc⟩
+    cases b <;> simp [countNuc] at hsum hgc ⊢ <;> omega
+
+/-! ### Chain Liftover Reverse-Strand Involution & MinMatch Monotonicity (`bed-liftover`) -/
+
+/-- Reverse-strand UCSC chain coordinate inversion `[s, e) ↦ [qSize - e, qSize - s)`
+    matching `crates/bed-liftover/src/lib.rs`. -/
+def revCoordInterval (qSize : Nat) (iv : Interval) (hbound : iv.end_ ≤ qSize) : Interval where
+  start := qSize - iv.end_
+  end_ := qSize - iv.start
+  valid := by have := iv.valid; omega
+
+/-- Reverse-strand liftover coordinate projection is an exact length-preserving
+    involution (`moonwater.bed-liftover`). -/
+theorem liftover_revCoord_involutive (qSize : Nat) (iv : Interval) (hbound : iv.end_ ≤ qSize) :
+    let rev := revCoordInterval qSize iv hbound
+    have hrev : rev.end_ ≤ qSize := by simp [rev, revCoordInterval]
+    revCoordInterval qSize rev hrev = iv ∧ rev.len = iv.len := by
+  intro rev hrev
+  constructor
+  · cases iv with
+    | mk s e hv =>
+      simp only at hbound
+      simp only [rev, revCoordInterval, Interval.mk.injEq]
+      exact ⟨by omega, by omega⟩
+  · simp only [rev, revCoordInterval, Interval.len]
+    have := iv.valid
+    omega
+
+/-- Exact integer `minMatch` acceptance predicate (`matched * den ≥ len * num`). -/
+def minMatchPasses (matched len num den : Nat) : Prop :=
+  0 < matched ∧ 0 < len ∧ len * num ≤ matched * den
+
+/-- Monotonicity of `minMatch` (`moonwater.bed-liftover`): increasing matched
+    bases never turns a passing liftover alignment into an unmapped interval. -/
+theorem liftover_minMatch_mono {m1 m2 len num den : Nat}
+    (hle : m1 ≤ m2) (hpass : minMatchPasses m1 len num den) :
+    minMatchPasses m2 len num den := by
+  rcases hpass with ⟨hm1, hlen, hmul⟩
+  refine ⟨by omega, hlen, Nat.le_trans hmul (Nat.mul_le_mul_right den hle)⟩
+
+/-! ### Bounded Reservoir Subsampling (`bed-sample`) -/
+
+/-- Exact subset and cardinality bound (`moonwater.bed-sample`): taking at most
+    `k` records from a source interval list preserves membership in the source
+    set and bounds output count by `min k xs.length`. -/
+theorem bedSample_take_subset_and_bound (k : Nat) (xs : List Interval) :
+    (xs.take k).length = min k xs.length ∧ ∀ iv ∈ xs.take k, iv ∈ xs := by
+  exact ⟨List.length_take, fun _ h => List.mem_of_mem_take h⟩
+
 end Moonwater.IntervalAlgebra
