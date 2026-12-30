@@ -51,7 +51,7 @@ jobs:
           if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|examples/mcp/|examples/byow-mlp-export/|action\.yml$|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
             rust=true
           fi
-          if echo "$changed" | grep -Eq '^(web/|packages/|examples/|recipes/|docs/|formal/lean/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -Eq '^(web/|packages/|examples/|recipes/|docs/|formal/lean/|validation/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/.+\.rs$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
             web=true
           fi
 
