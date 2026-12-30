@@ -1,7 +1,7 @@
 # ADR-0036: Goal 5 Wave B — Real-Time Long-Read and Phasing QC Glue (`bam-time-slice`, `bam-longread-qc`, `vcf-phase-stats`)
 
 - **Date:** 2026-12-30
-- **Status:** Proposed (Awaiting maintainer review and approval of §4 open contract decisions before implementation)
+- **Status:** Accepted (2026-12-30; all four §4 recommended defaults approved by maintainer)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Milestone:** [Goal 5: Long-read & oncology pipeline plumbing completeness](https://github.com/gmAnthony/Moonwater/milestone/5) (Wave B)
 - **Scope:** Three new Tier A `0.1.0` (`experimental`) microtools (`moonwater.bam-time-slice`, `moonwater.bam-longread-qc`, `moonwater.vcf-phase-stats`), their `-wasm` streaming targets (`moonwater-stream-v1`, 0 host imports), CLI wiring, independent Python oracles, live differential checks, and Lean 4 specification proofs.
@@ -109,15 +109,15 @@ Long-read sequencing workflows—especially real-time Oxford Nanopore adaptive s
 
 ---
 
-## 4. Open Contract Decisions Requiring Maintainer Approval
+## 4. Resolved Contract Decisions (Approved 2026-12-30)
 
-Please confirm or override these four semantic choices before Wave B implementation begins:
+All four semantic choices were approved by the maintainer with the recommended defaults:
 
-1. **`bam-time-slice` — `@RG DT:` fallback when `runStartUtc` is omitted:**
-   - **Recommended:** If `runStartUtc` is `null` in `elapsed_seconds` mode, parse `@RG DT:` across all `@RG` header lines; if all `@RG` lines agree on one unique `DT:` timestamp, use it; if `@RG DT:` is missing or multiple distinct `DT:` timestamps exist, fail closed (`missing_run_start` / `ambiguous_run_start`, exit code `2`). Never infer run start from the minimum `st:Z:` of the stream (which would break single-pass streaming).
-2. **`bam-time-slice` — default `missingTagPolicy` when `st:Z:` is absent:**
-   - **Recommended:** Default to `"reject"` (exit code `2`, `missing_st_tag`) to prevent silent read loss on BAMs that lack start timestamps, with explicit opt-in `"drop"` or `"keep"`.
-3. **`vcf-phase-stats` — multi-sample VCF when `sample` is omitted:**
-   - **Recommended:** Default to failing closed (`ambiguous_sample`, exit code `3`) when a VCF has `>= 2` sample columns and `sample` is `null`, requiring explicit sample selection (consistent with Constitution Article 4). Single-sample VCFs select the sole sample automatically when `sample` is `null`.
-4. **`vcf-phase-stats` — phased `GT` (`0|1`) lacking `FORMAT/PS` (e.g., whole-chromosome statistical phasing):**
-   - **Recommended:** Treat `|`-phased heterozygous sites without `FORMAT/PS` as belonging to a single implicit chromosome-wide phase set `(chrom, IMPLICIT_CHR_PS)` only when `allowImplicitChromBlock: true` (default `false`, where missing `PS` on a `|` het site is counted under `phasedWithoutPsSites` and excluded from `PS`-keyed block N50).
+1. **`bam-time-slice` — `@RG DT:` fallback when `runStartUtc` is omitted (Approved):**
+   - If `runStartUtc` is `null` in `elapsed_seconds` mode, parse `@RG DT:` across all `@RG` header lines; if all `@RG` lines agree on one unique `DT:` timestamp, use it; if `@RG DT:` is missing or multiple distinct `DT:` timestamps exist, fail closed (`missing_run_start` / `ambiguous_run_start`, exit code `2`). Never infer run start from the minimum `st:Z:` of the stream.
+2. **`bam-time-slice` — default `missingTagPolicy` when `st:Z:` is absent (Approved):**
+   - Default to `"reject"` (exit code `2`, `missing_st_tag`) to prevent silent read loss on BAMs that lack start timestamps, with explicit opt-in `"drop"` or `"keep"`.
+3. **`vcf-phase-stats` — multi-sample VCF when `sample` is omitted (Approved):**
+   - Fail closed (`ambiguous_sample`, exit code `3`) when a VCF has `>= 2` sample columns and `sample` is `null`, requiring explicit sample selection (Constitution Article 4). Single-sample VCFs select the sole sample automatically when `sample` is `null`.
+4. **`vcf-phase-stats` — phased `GT` (`0|1`) lacking `FORMAT/PS` (Approved):**
+   - Treat `|`-phased heterozygous sites without `FORMAT/PS` as belonging to a single implicit chromosome-wide phase set `(chrom, IMPLICIT_CHR_PS)` only when `allowImplicitChromBlock: true` (default `false`, where missing `PS` on a `|` het site is counted under `phasedWithoutPsSites` and excluded from `PS`-keyed block N50).

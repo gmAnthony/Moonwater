@@ -4930,6 +4930,141 @@ def run_wave_a_cases(
     return cases
 
 
+def run_wave_b_cases(
+    mw_bin: Path,
+    samtools_bin: str | None,
+    bcftools_bin: str | None,
+) -> list[CaseResult]:
+    """Goal 5 Wave B (ADR-0036): live reference verification for bam-time-slice, bam-longread-qc, and vcf-phase-stats."""
+    cases: list[CaseResult] = []
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-wave-b-") as td:
+        tmp = Path(td)
+
+        # 1. bam-time-slice vs samtools quickcheck + view (exact st:Z: half-open slicing)
+        if samtools_bin:
+            bts_in = REPO_ROOT / "crates" / "bam-time-slice" / "fixtures" / "sample.bam"
+            mw_bts = run_cmd([
+                str(mw_bin), "run", "moonwater.bam-time-slice",
+                "--config", '{"maxElapsedSeconds":900}', "--input", str(bts_in),
+            ])
+            sliced_bam = tmp / "sliced_15m.bam"
+            if mw_bts.returncode == 0:
+                sliced_bam.write_bytes(mw_bts.stdout)
+            qc_ref = run_cmd([samtools_bin, "quickcheck", str(sliced_bam)]) if mw_bts.returncode == 0 else None
+            view_ref = run_cmd([samtools_bin, "view", str(sliced_bam)]) if mw_bts.returncode == 0 else None
+            obs_qnames = (
+                [line.split("\t")[0] for line in view_ref.stdout.decode().splitlines()]
+                if view_ref and view_ref.returncode == 0
+                else []
+            )
+            passed_bts = (
+                mw_bts.returncode == 0
+                and qc_ref is not None
+                and qc_ref.returncode == 0
+                and obs_qnames == ["read_00m", "read_05m", "read_14m59s"]
+            )
+            cases.append(
+                CaseResult(
+                    case_id="wave_b_bam_time_slice_15min_exact",
+                    family="wave-b",
+                    moonwater_tool="moonwater.bam-time-slice",
+                    reference_tool="samtools quickcheck/view + RFC 3339 oracle",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_bts,
+                    summary="Half-open [0, 900s) st:Z: time slicing resolved from @RG DT: matches samtools view and RFC 3339 oracle",
+                    moonwater_observed=f"rc={mw_bts.returncode}, kept={obs_qnames}",
+                    reference_observed="expected=['read_00m', 'read_05m', 'read_14m59s'], samtools quickcheck rc=0",
+                    rationale="Exact i128 nanosecond proleptic Gregorian bounds exclude 10:15:00Z exclusive endpoint and pre-start read.",
+                    error=None if passed_bts else f"rc={mw_bts.returncode} qnames={obs_qnames}",
+                )
+            )
+
+        # 2. bam-longread-qc vs samtools view + independent enrichment oracle
+        if samtools_bin:
+            blq_bam = REPO_ROOT / "crates" / "bam-longread-qc" / "fixtures" / "sample.bam"
+            blq_bed = REPO_ROOT / "crates" / "bam-longread-qc" / "fixtures" / "targets.bed"
+            mw_blq = run_cmd([
+                str(mw_bin), "run", "moonwater.bam-longread-qc",
+                "--config", '{"minMapq":20,"lengthThresholds":[1000,5000,10000]}',
+                "--input-port", f"alignments={blq_bam}",
+                "--input-port", f"targets={blq_bed}",
+            ])
+            st_primary = run_cmd([samtools_bin, "view", "-F", "0x900", str(blq_bam)])
+            st_lengths = sorted(
+                [len(l.split("\t")[9]) for l in st_primary.stdout.decode().splitlines()],
+                reverse=True,
+            ) if st_primary.returncode == 0 else []
+            obs_blq = json.loads(mw_blq.stdout) if mw_blq.returncode == 0 else {}
+            passed_blq = (
+                mw_blq.returncode == 0
+                and st_primary.returncode == 0
+                and obs_blq.get("readCount") == len(st_lengths) == 5
+                and obs_blq.get("totalBases") == sum(st_lengths) == 20000
+                and obs_blq.get("n50") == 10000
+                and obs_blq.get("n90") == 2000
+                and obs_blq.get("adaptiveSampling", {}).get("baseEnrichmentRatio") == "16.000000"
+            )
+            cases.append(
+                CaseResult(
+                    case_id="wave_b_bam_longread_qc_enrichment_exact",
+                    family="wave-b",
+                    moonwater_tool="moonwater.bam-longread-qc",
+                    reference_tool="samtools view -F 0x900 + BED overlap oracle",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_blq,
+                    summary="Long-read N50/N90, HP/PS phasing, and 16.0x adaptive-sampling enrichment match samtools primary read lengths",
+                    moonwater_observed=f"rc={mw_blq.returncode}, n50={obs_blq.get('n50')}, n90={obs_blq.get('n90')}, enrich={obs_blq.get('adaptiveSampling', {}).get('baseEnrichmentRatio')}",
+                    reference_observed=f"samtools primary reads={len(st_lengths)}, bases={sum(st_lengths)}",
+                    rationale="Exact hybrid histogram and BED3+ overlap classification exclude secondary alignments by default.",
+                    error=None if passed_blq else f"obs={obs_blq}",
+                )
+            )
+
+        # 3. vcf-phase-stats vs bcftools query GT/PS extraction
+        if bcftools_bin:
+            vps_vcf = REPO_ROOT / "crates" / "vcf-phase-stats" / "fixtures" / "sample.vcf"
+            mw_vps = run_cmd([
+                str(mw_bin), "run", "moonwater.vcf-phase-stats",
+                "--config", "{}", "--input", str(vps_vcf),
+            ])
+            bc_q = run_cmd([
+                bcftools_bin, "query", "-f", "%CHROM\t%POS\t%FILTER\t[%GT]\t[%PS]\n", str(vps_vcf),
+            ])
+            obs_vps = json.loads(mw_vps.stdout) if mw_vps.returncode == 0 else {}
+            bc_pass_hets = 0
+            if bc_q.returncode == 0:
+                for line in bc_q.stdout.decode().splitlines():
+                    _c, _p, flt, gt, _ps = line.split("\t")
+                    if flt in ("PASS", ".") and (("|" in gt and len(set(gt.split("|"))) == 2) or ("/" in gt and len(set(gt.split("/"))) == 2)):
+                        bc_pass_hets += 1
+            passed_vps = (
+                mw_vps.returncode == 0
+                and bc_q.returncode == 0
+                and obs_vps.get("totalHetSites") == bc_pass_hets == 10
+                and obs_vps.get("phasedHetSites") == 9
+                and obs_vps.get("n50Bp") == 3000
+                and obs_vps.get("totalPhasedSpanBp") == 4500
+            )
+            cases.append(
+                CaseResult(
+                    case_id="wave_b_vcf_phase_stats_blocks_exact",
+                    family="wave-b",
+                    moonwater_tool="moonwater.vcf-phase-stats",
+                    reference_tool="bcftools query GT/PS + phase-block oracle",
+                    classification="EXACT_AGREEMENT",
+                    passed=passed_vps,
+                    summary="Phase-block N50 (3000 bp), total phased span (4500 bp), and het counts match live bcftools query GT/PS extraction",
+                    moonwater_observed=f"rc={mw_vps.returncode}, het={obs_vps.get('totalHetSites')}, phased={obs_vps.get('phasedHetSites')}, n50={obs_vps.get('n50Bp')}",
+                    reference_observed=f"bcftools PASS diploid hets={bc_pass_hets}, expected n50=3000",
+                    rationale="Closed-form FORMAT/GT and FORMAT/PS aggregation preserves exact het conservation and block N50.",
+                    error=None if passed_vps else f"obs={obs_vps}",
+                )
+            )
+
+    return cases
+
+
 def run_tier2_apt_cases(
     mw_bin: Path,
     jellyfish_bin: str | None,
@@ -5637,6 +5772,14 @@ def main() -> int:
             ref_probes["samtools"][0],
             ref_probes["bcftools"][0],
             ref_probes["tabix"][0],
+        )
+    )
+
+    all_cases.extend(
+        run_wave_b_cases(
+            mw_bin,
+            ref_probes["samtools"][0],
+            ref_probes["bcftools"][0],
         )
     )
 

@@ -26,14 +26,14 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 49,
+  totalTools: 52,
   releasedTools: 44,
-  experimentalTools: 5,
-  streamingTools: 39,
+  experimentalTools: 8,
+  streamingTools: 42,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 31,
-  leanTheorems: 88,
+  leanTheorems: 94,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -577,6 +577,39 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-time-slice': {
+    standards: ['GA4GH SAMv1 §4.2', 'RFC 3339 / ISO-8601 UTC (ADR-0036)'],
+    differential: {
+      reference: 'samtools 1.19.2 view + Python RFC 3339 oracle',
+      summary: 'Exact half-open st:Z: timestamp slicing & @RG DT: run-start resolution verified via samtools quickcheck/view',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python RFC 3339 oracle (validation/bam-time-slice/verify_reference.py) + moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-longread-qc': {
+    standards: ['GA4GH SAMv1 §4.2', 'UCSC BED3+ (ADR-0036)'],
+    differential: {
+      reference: 'samtools 1.19.2 view -F 0x900 + BED overlap oracle',
+      summary: 'Exact hybrid-histogram N50/N90, HP/PS phasing counts, and adaptive-sampling BED enrichment parity vs samtools',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python long-read QC oracle (validation/bam-longread-qc/verify_reference.py) + moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-phase-stats': {
+    standards: ['GA4GH VCF 4.2/4.3 FORMAT/GT & FORMAT/PS (ADR-0036)'],
+    differential: {
+      reference: 'bcftools query 1.19 + Python phase-block oracle',
+      summary: 'Exact diploid het classification, FORMAT/PS phase-block spans, and N50/NG50 parity vs bcftools query 1.19',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python phase-block oracle (validation/vcf-phase-stats/verify_reference.py) + moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

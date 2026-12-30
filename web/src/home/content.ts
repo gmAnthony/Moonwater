@@ -27,7 +27,7 @@ export const ADR = {
 export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'tabix', 'bgzip'] as const;
 
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
-export const FORMAL_THEOREM_COUNT = 88;
+export const FORMAL_THEOREM_COUNT = 94;
 
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 
@@ -125,6 +125,8 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.bam-stats': 'Flag counts, mapping, MAPQ and per-contig totals',
   'moonwater.bam-depth': 'Coverage depth over a BED target panel',
   'moonwater.bam-filter': 'Keep records by flag, MAPQ, length or region',
+  'moonwater.bam-time-slice': 'Slice real-time BAMs by read start timestamp',
+  'moonwater.bam-longread-qc': 'Long-read N50/N90, HP/PS phasing and adaptive-sampling enrichment',
   'moonwater.bam-allele-counts': 'Allele counts at VCF sites',
   'moonwater.allele-concordance': 'Check that tumor and normal come from one person',
   'moonwater.bam-chimeric': 'Split reads and fusion breakpoints',
@@ -138,6 +140,7 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.vcf-normalize': 'Left-align and trim variants against a reference',
   'moonwater.vcf-bed-intersect': 'Keep or drop variants inside BED regions',
   'moonwater.vcf-concordance': 'Compare calls with a truth set: precision, recall, F1',
+  'moonwater.vcf-phase-stats': 'Phase-block N50/NG50 and phased het fraction from GT/PS',
   'moonwater.vcf-to-bcf': 'Convert VCF to BCF',
   'moonwater.bcf-to-vcf': 'Convert BCF to VCF',
   'moonwater.vcf-query': 'Extract VCF fields into flat long or wide TSV tables',

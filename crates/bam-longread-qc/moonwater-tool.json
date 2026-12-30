@@ -1,0 +1,345 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-longread-qc",
+      "version": "0.1.0"
+    },
+    "name": "Long-read & adaptive-sampling BAM QC",
+    "summary": "Single-pass streaming long-read BAM QC reducer computing exact hybrid-histogram N50/N90, yield-by-length thresholds, HP/PS haplotype phasing fractions, and optional BED3+ adaptive-sampling on-target vs. off-target enrichment (ADR-0036).",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bed",
+      "bgzf",
+      "long-read",
+      "adaptive-sampling",
+      "n50",
+      "phasing",
+      "multi-input",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      },
+      {
+        "name": "targets",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "summary",
+        "type": {
+          "id": "moonwater.bam-longread-qc.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.longread-qc-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-longread-qc.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-longread-qc.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "includeSecondary": false,
+      "includeSupplementary": false,
+      "lengthThresholds": [
+        1000,
+        5000,
+        10000,
+        20000,
+        50000,
+        100000
+      ],
+      "minMapq": 0,
+      "minTargetOverlapBp": 1,
+      "requireBgzfEof": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-longread-qc.0.1.0",
+    "title": "Long-read & adaptive-sampling BAM QC 0.1.0",
+    "whenToUse": "Use it to measure long-read yield distributions (exact read-length N50/N90, yield at length thresholds), haplotype phasing fractions (HP:i: / PS:i:), and adaptive-sampling on-target vs. off-target enrichment against an optional BED3+ target panel in one streaming pass.",
+    "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or compressed BED files directly (rejected fail-closed with exit code 2). Pass an empty 0-byte targets file when running without an adaptive-sampling panel.",
+    "assumptions": [
+      "Port alignments is a BGZF (SAMv1 §4.1) or RFC 1952 gzip SAMv1 §4.2 binary BAM stream; port targets is plain-text BED3+ (may be empty 0 bytes when no adaptive-sampling panel is used).",
+      "Secondary (0x100) and supplementary (0x800) alignments are excluded by default so reads are not double-counted in read yield or N50/N90.",
+      "Reads below minMapq remain in readCount/totalBases/n50/n90 and are excluded from mappedQcPass and adaptiveSampling enrichment classification.",
+      "N50 and N90 use exact hybrid-histogram integer arithmetic ([u64; 65_536] + BTreeMap) matching moonwater.seq-stats ADR-0020; ratios use exact u128 6-decimal round-half-to-even formatting."
+    ],
+    "limitations": [
+      "Optional read-only format adapter reusing moonwater-bamio (ADR-0004 flate2) and zero-dependency moonwater-bedio (0 new external crates, #![forbid(unsafe_code)], 0 WASM host imports) under ADR-0036.",
+      "Component conformance is verified against an independent Python oracle and live samtools/bedtools cross-checks; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-longread-qc-v1.md",
+        "note": "Approved contract for moonwater.bam-longread-qc 0.1.0 (ADR-0036)."
+      },
+      {
+        "label": "docs/decisions/0036-goal-5-wave-b-longread-and-phasing-qc.md",
+        "note": "ADR-0036 recording accepted Goal 5 Wave B contracts."
+      },
+      {
+        "label": "validation/bam-longread-qc/verify_reference.py",
+        "note": "Independent pure-Python long-read QC oracle and live samtools/bedtools parity verifier."
+      }
+    ],
+    "complexity": {
+      "summary": "Merges optional BED3+ target intervals per contig and computes exact read-length N50/N90, HP/PS phasing counts, and on-target enrichment in one streaming pass over BAM records",
+      "time": "O(B_bam + M_bed log M_bed + R log M_bed)",
+      "space": "O(M_bed + H_len)",
+      "variables": [
+        "B_bam = decompressed BAM bytes",
+        "M_bed = merged BED target interval count",
+        "R = mapped QC-pass alignment record count",
+        "H_len = 65,536 fixed bins + distinct read lengths >= 65,536"
+      ],
+      "note": "Reuses one BamRecordBuf across the BAM stream; targets may be empty (0 bytes) for O(H_len) long-read QC without an adaptive-sampling panel."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "targets",
+          "role": "materialize-index"
+        },
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "heavy",
+      "hostGuidance": "Drain targets (BED3+ or empty) to EOF first, then stream alignments (BAM) in 256 KiB chunks."
+    },
+    "markdown": "Single-pass streaming long-read & adaptive-sampling enrichment QC (`moonwater-bam-longread-qc`, ADR-0036).\n\n- **Exact N50 / N90 & yield thresholds**: zero-approximation hybrid histogram matching `moonwater.seq-stats`.\n- **Phasing & enrichment**: counts `HP:i:` / `PS:i:` haplotype tags and computes exact BED3+ on-target vs. off-target read-length enrichment (`baseEnrichmentRatio`).\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: streams multi-GB BAMs in browser Web Workers with 0 host imports."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-longread-qc.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minMapq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0
+      },
+      {
+        "name": "includeSecondary",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "includeSupplementary",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "lengthThresholds",
+        "kind": "unsupported",
+        "construct": "sorted integer array",
+        "note": "Non-empty strictly ascending unique positive read-length yield thresholds.",
+        "default": [
+          1000,
+          5000,
+          10000,
+          20000,
+          50000,
+          100000
+        ]
+      },
+      {
+        "name": "minTargetOverlapBp",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 1
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.alignments.longread-qc-v1",
+      "summary": "Exact canonical JSON long-read N50/N90, phasing-tag, and adaptive-sampling enrichment QC summary emitted by moonwater.bam-longread-qc v0.1.0."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.bam-longread-qc.summary",
+      "version": "1",
+      "name": "moonwater.bam-longread-qc.summary",
+      "summary": "Exact canonical JSON long-read & adaptive-sampling QC summary emitted by moonwater.bam-longread-qc v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-longread-qc-v1",
+    "markdown": "Run locally with `moonwater run moonwater.bam-longread-qc --config '{\"minMapq\":20}' --input-port alignments=sample.bam --input-port targets=targets.bed`, or verify via `python3 validation/bam-longread-qc/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-longread-qc-v1",
+    "version": "1",
+    "name": "bam-longread-qc v1 independent oracle and samtools/bedtools parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python oracle and live samtools/bedtools overlap verification in validation/bam-longread-qc/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-longread-qc/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-longread-qc-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_longread_qc_wasm.wasm",
+    "assetName": "moonwater_bam_longread_qc_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-longread-qc-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-longread-qc-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0036). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-longread-qc-panel",
+      "label": "Long-read N50/N90, HP/PS phasing, and adaptive-sampling BED panel enrichment (minMapq=20)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "targets": "fixtures/targets.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-panel.bam",
+        "targets": "targets-panel.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "targets": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "includeSecondary": false,
+        "includeSupplementary": false,
+        "lengthThresholds": [
+          1000,
+          5000,
+          10000
+        ],
+        "minMapq": 20,
+        "minTargetOverlapBp": 1,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-panel.json",
+      "expectedAssetName": "expected-panel.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-longread-qc-panel",
+        "detailsAssetName": "evidence-panel.json",
+        "referenceName": "python-oracle-and-samtools-bedtools",
+        "referenceVersion": "samtools-1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact N50/N90, HP/PS phasing counts, and 16.0x adaptive-sampling enrichment against independent Python oracle and live samtools/bedtools. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-longread-qc-no-panel",
+      "label": "Whole-BAM long-read QC without adaptive-sampling targets (empty BED)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "targets": "fixtures/empty.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-all.bam",
+        "targets": "empty-all.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "targets": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "includeSecondary": false,
+        "includeSupplementary": false,
+        "lengthThresholds": [
+          1000,
+          5000,
+          10000,
+          20000,
+          50000,
+          100000
+        ],
+        "minMapq": 0,
+        "minTargetOverlapBp": 1,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-all.json",
+      "expectedAssetName": "expected-all.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-longread-qc-no-panel",
+        "detailsAssetName": "evidence-all.json",
+        "referenceName": "python-oracle-and-samtools-bedtools",
+        "referenceVersion": "samtools-1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified empty-targets mode emits adaptiveSampling: null with exact N50/N90 and HP/PS counts. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

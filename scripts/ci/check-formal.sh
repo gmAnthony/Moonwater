@@ -162,6 +162,12 @@ required_theorems = [
     "Moonwater.CodecAndMetrics.mlp_reluLayer_nonneg",
     "Moonwater.CodecAndMetrics.vcfQuery_long_row_count",
     "Moonwater.CodecAndMetrics.vcfQuery_wide_column_count",
+    "Moonwater.CodecAndMetrics.timeSlice_window_idempotent",
+    "Moonwater.CodecAndMetrics.timeSlice_elapsed_shift_equiv",
+    "Moonwater.CodecAndMetrics.longreadQc_read_partition",
+    "Moonwater.CodecAndMetrics.longreadQc_adaptive_partition",
+    "Moonwater.CodecAndMetrics.vcfPhaseStats_het_conservation",
+    "Moonwater.CodecAndMetrics.vcfPhaseStats_blockSpan_nonneg_and_mono",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

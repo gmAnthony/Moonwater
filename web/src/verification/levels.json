@@ -100,6 +100,20 @@
       "proved": true
     },
     {
+      "id": "moonwater.bam-longread-qc",
+      "name": "bam-longread-qc",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 3,
+      "oracle": "validation/bam-longread-qc/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
+      "proved": true
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "name": "bam-mod-pileup",
       "domain": "alignments",
@@ -139,6 +153,20 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bam-time-slice",
+      "name": "bam-time-slice",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 5,
+      "oracle": "validation/bam-time-slice/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
       "proved": true
     },
     {
@@ -649,6 +677,20 @@
       ],
       "inDifferentialSuite": true,
       "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.vcf-phase-stats",
+      "name": "vcf-phase-stats",
+      "domain": "variants",
+      "maturity": "experimental",
+      "unitTests": 3,
+      "oracle": "validation/vcf-phase-stats/verify_reference.py",
+      "crossCheck": [
+        "bcftools"
+      ],
+      "inDifferentialSuite": true,
+      "fuzzed": false,
       "proved": true
     },
     {

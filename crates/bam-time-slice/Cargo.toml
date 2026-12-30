@@ -1,0 +1,19 @@
+[package]
+name = "moonwater-bam-time-slice"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic streaming SAMv1 BAM start-time (st:Z:) window slicer microtool (ADR-0036)."
+
+[lib]
+name = "moonwater_bam_time_slice"
+
+[[bin]]
+name = "moonwater-bam-time-slice"
+path = "src/main.rs"
+
+# Optional adapter dependency recorded under Constitution Article 10 (ADR-0004, ADR-0012, ADR-0036).
+# Reuses `moonwater-bamio` (pure-Rust flate2 / miniz_oxide + crc32fast): 0 new external crates in Cargo.lock.
+[dependencies]
+moonwater-bamio = { path = "../bamio" }

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact NG50=3000 bp and implicit chromosome block handling against independent Python oracle and live bcftools query 1.19. Component conformance only."}

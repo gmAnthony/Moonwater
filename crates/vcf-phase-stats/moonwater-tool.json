@@ -1,0 +1,260 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.vcf-phase-stats",
+      "version": "0.1.0"
+    },
+    "name": "VCF phase-block statistics",
+    "summary": "Zero-dependency deterministic streaming VCF 4.2/4.3 phasing QC reducer computing genome-wide and per-chromosome phased heterozygous fractions, multi-site and singleton FORMAT/PS phase-block spans, and exact N50/NG50 (ADR-0036).",
+    "domain": "variants",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "variants",
+      "vcf",
+      "phasing",
+      "haplotypes",
+      "n50",
+      "ng50",
+      "streaming",
+      "zero-dependency",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "variants",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.plain-text-vcf"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "summary",
+        "type": {
+          "id": "moonwater.vcf-phase-stats.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.phase-stats-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.vcf-phase-stats.0.1.0",
+    "configSchemaRef": "schema.moonwater.vcf-phase-stats.v1",
+    "resolvedDefaults": {
+      "allowImplicitChromBlock": false,
+      "genomeLengthBp": null,
+      "passOnly": true,
+      "sample": null,
+      "snpOnly": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.vcf-phase-stats.0.1.0",
+    "title": "VCF phase-block statistics 0.1.0",
+    "whenToUse": "Use it to compute exact closed-form phasing QC metrics (phased heterozygous site fraction, multi-site vs. singleton phase blocks, total phased span, exact N50 and optional NG50 block span, and per-chromosome breakdowns) from phased VCF 4.2/4.3 files without installing external phasing suites.",
+    "whenNotToUse": "Do not feed gzip/BGZF-compressed VCF or binary BCF directly (decompress first via moonwater.gzip-decompress or moonwater.bcf-to-vcf). Do not expect haplotype switch-error benchmarking against a truth set (requires external truth comparison).",
+    "assumptions": [
+      "Input is a plain-text VCF 4.x stream with at least 1 sample column in the #CHROM header.",
+      "Under ADR-0036 §4 Decision #3, single-sample VCFs auto-select the sole sample when sample is null; multi-sample VCFs fail closed with ambiguous_sample (exit code 3) unless sample is specified explicitly.",
+      "Under ADR-0036 §4 Decision #4, |-phased heterozygous sites lacking FORMAT/PS are counted under phasedWithoutPsSites and excluded from PS-keyed block N50 unless allowImplicitChromBlock is set to true.",
+      "Each phase block (chrom, ps) spans max_pos - min_pos across blocks with >= 2 sites; N50 uses exact ceil(totalPhasedSpanBp / 2) descending span accumulation."
+    ],
+    "limitations": [
+      "Strictly zero external dependencies (moonwater-vcfio only, #![forbid(unsafe_code)], 0 WASM host imports).",
+      "Component conformance is verified against an independent Python oracle and live bcftools query 1.19 GT/PS extraction; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/vcf-phase-stats-v1.md",
+        "note": "Approved contract for moonwater.vcf-phase-stats 0.1.0 (ADR-0036)."
+      },
+      {
+        "label": "docs/decisions/0036-goal-5-wave-b-longread-and-phasing-qc.md",
+        "note": "ADR-0036 recording accepted Goal 5 Wave B contracts and maintainer decisions."
+      },
+      {
+        "label": "validation/vcf-phase-stats/verify_reference.py",
+        "note": "Independent pure-Python phase-block oracle and live bcftools query 1.19 parity verifier."
+      }
+    ],
+    "complexity": {
+      "summary": "Streams plain-text VCF records tracking min/max positions per (chrom, PS) block and sorts block spans once at finish for exact N50/NG50",
+      "time": "O(B_vcf + K log K)",
+      "space": "O(K + C)",
+      "variables": [
+        "B_vcf = input VCF bytes",
+        "K = distinct (chrom, PS) phase blocks",
+        "C = distinct chromosomes"
+      ],
+      "note": "Does not retain raw variant records in memory; stores only (min_pos, max_pos, variant_count) per distinct phase set."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "variants",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Stream plain-text VCF bytes in 64–256 KiB chunks; peak RAM is O(distinct phase blocks)."
+    },
+    "markdown": "Zero-dependency streaming VCF 4.2/4.3 phase-block QC (`moonwater-vcf-phase-stats`, ADR-0036).\n\n- **Zero external crates**: built solely on `moonwater-vcfio`, `#![forbid(unsafe_code)]`, 0 WASM host imports.\n- **Fail-closed sample & PS semantics (ADR-0036 §4)**: requires explicit `sample` on multi-sample VCFs and distinguishes explicit `FORMAT/PS` blocks from implicit chromosome phasing (`allowImplicitChromBlock`).\n- **Exact N50 / NG50**: integer block span sorting with exact `ceil(total / 2)` tie-breaking."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.vcf-phase-stats.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "sample",
+        "kind": "unsupported",
+        "construct": "nullable-string",
+        "note": "Target sample column name (null auto-selects sole sample in single-sample VCF; fails closed on multi-sample VCF).",
+        "default": null
+      },
+      {
+        "name": "passOnly",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "snpOnly",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "genomeLengthBp",
+        "kind": "unsupported",
+        "construct": "nullable-integer",
+        "note": "Optional positive reference genome length in bp for exact ng50Bp computation.",
+        "default": null
+      },
+      {
+        "name": "allowImplicitChromBlock",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.variants.plain-text-vcf",
+      "summary": "Plain-text VCF 4.x variant stream conforming to moonwater-vcfio (compressed inputs rejected fail-closed)."
+    },
+    {
+      "id": "semantic.variants.phase-stats-v1",
+      "summary": "Exact canonical JSON genome-wide and per-chromosome phase-block N50/NG50 summary emitted by moonwater.vcf-phase-stats v0.1.0."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.vcf-phase-stats.summary",
+      "version": "1",
+      "name": "moonwater.vcf-phase-stats.summary",
+      "summary": "Exact canonical JSON VCF phase-block QC summary emitted by moonwater.vcf-phase-stats v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.vcf-phase-stats-v1",
+    "markdown": "Run locally with `moonwater run moonwater.vcf-phase-stats --config '{}' --input sample.vcf`, or verify via `python3 validation/vcf-phase-stats/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.vcf-phase-stats-v1",
+    "version": "1",
+    "name": "vcf-phase-stats v1 independent oracle and bcftools query parity suite",
+    "note": "Cross-checked byte-for-byte against an independent Python phase-block oracle and live bcftools query 1.19 GT/PS extraction in validation/vcf-phase-stats/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/vcf-phase-stats/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-vcf-phase-stats-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_vcf_phase_stats_wasm.wasm",
+    "assetName": "moonwater_vcf_phase_stats_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.vcf-phase-stats-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-vcf-phase-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, zero external crates per ADR-0036). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-vcf-phase-stats-default",
+      "label": "Multi-chromosome phased VCF blocks with PASS filter and explicit FORMAT/PS (default)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample-default.vcf",
+      "inputMediaType": "text/plain",
+      "config": {
+        "allowImplicitChromBlock": false,
+        "genomeLengthBp": null,
+        "passOnly": true,
+        "sample": null,
+        "snpOnly": false
+      },
+      "expectedPath": "fixtures/expected-default.json",
+      "expectedAssetName": "expected-default.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-vcf-phase-stats-default",
+        "detailsAssetName": "evidence-default.json",
+        "referenceName": "python-oracle-and-bcftools-query",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact N50=3000 bp, 3 multi-site blocks, 1 singleton block, and phasedHetFraction=0.900000 against independent Python oracle and live bcftools query 1.19. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-vcf-phase-stats-ng50",
+      "label": "NG50 (genomeLengthBp=6000) with implicit chromosome phasing enabled",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample-ng50.vcf",
+      "inputMediaType": "text/plain",
+      "config": {
+        "allowImplicitChromBlock": true,
+        "genomeLengthBp": 6000,
+        "passOnly": true,
+        "sample": null,
+        "snpOnly": false
+      },
+      "expectedPath": "fixtures/expected-ng50.json",
+      "expectedAssetName": "expected-ng50.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-vcf-phase-stats-ng50",
+        "detailsAssetName": "evidence-ng50.json",
+        "referenceName": "python-oracle-and-bcftools-query",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact NG50=3000 bp and implicit chromosome block handling against independent Python oracle and live bcftools query 1.19. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified explicit UTC window filtering against independent Python oracle and live samtools 1.19.2 view. Component conformance only."}

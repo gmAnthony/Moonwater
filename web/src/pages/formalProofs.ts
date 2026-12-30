@@ -619,6 +619,9 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
     'moonwater.bcf-to-vcf',
     'moonwater.mlp-infer',
     'moonwater.vcf-query',
+    'moonwater.bam-time-slice',
+    'moonwater.bam-longread-qc',
+    'moonwater.vcf-phase-stats',
   ],
   theorems: [
     {
@@ -671,6 +674,36 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
       summary: 'Wide-mode VCF→TSV extraction emits exactly (# site/INFO columns) + (# FORMAT columns) * sampleCount columns.',
       axioms: ['propext', 'Quot.sound'],
     },
+    {
+      name: 'timeSlice_window_idempotent',
+      summary: 'Slicing a timestamped BAM stream twice with identical half-open [lo, hi) bounds is idempotent.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'timeSlice_elapsed_shift_equiv',
+      summary: 'Translating both runStart and read timestamp by any fixed UTC offset delta leaves elapsed-window membership invariant.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'longreadQc_read_partition',
+      summary: 'Partitioning eligible long reads into mapped and unmapped sets preserves exact readCount.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'longreadQc_adaptive_partition',
+      summary: 'Partitioning mapped QC-pass reads into onTarget and offTarget sets preserves exact total base yield.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'vcfPhaseStats_het_conservation',
+      summary: 'Diploid het classification satisfies phasedWithPs + phasedWithoutPs + unphased = totalHetSites.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'vcfPhaseStats_blockSpan_nonneg_and_mono',
+      summary: 'Extending a phase block [minPos, maxPos] with a new variant at p never shrinks its span.',
+      axioms: ['propext'],
+    },
   ],
 };
 
@@ -679,7 +712,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 88 headline theorems across all 49 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 94 headline theorems across all 52 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -732,6 +765,9 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bcf-to-vcf',
     'moonwater.mlp-infer',
     'moonwater.vcf-query',
+    'moonwater.bam-time-slice',
+    'moonwater.bam-longread-qc',
+    'moonwater.vcf-phase-stats',
   ],
   theorems: [],
 };
@@ -1142,6 +1178,30 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
     theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
       'vcfQuery_long_row_count',
       'vcfQuery_wide_column_count',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-time-slice': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'timeSlice_window_idempotent',
+      'timeSlice_elapsed_shift_equiv',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-longread-qc': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'longreadQc_read_partition',
+      'longreadQc_adaptive_partition',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.vcf-phase-stats': {
+    module: CODEC_AND_METRICS_MODULE,
+    theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
+      'vcfPhaseStats_het_conservation',
+      'vcfPhaseStats_blockSpan_nonneg_and_mono',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },

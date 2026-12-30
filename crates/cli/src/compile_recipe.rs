@@ -1910,6 +1910,55 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
+        ("moonwater.bam-time-slice", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_bam_time_slice::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_time_slice::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);
+    moonwater_bam_time_slice::slice(reader, writer, &config, lim).map_err(|err| match &err {
+        moonwater_bam_time_slice::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    })
+}"#,
+        ),
+        ("moonwater.bam-longread-qc", "0.1.0") => (
+            true,
+            r#"{
+    let config = moonwater_bam_longread_qc::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_longread_qc::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records).with_threads(limits.threads);
+    let alignments_reader = inputs.remove("alignments").ok_or_else(|| RunnerError::usage("missing required input port `alignments`").with_port("alignments"))?;
+    let targets_reader = inputs.remove("targets").ok_or_else(|| RunnerError::usage("missing required input port `targets`").with_port("targets"))?;
+    let summary = moonwater_bam_longread_qc::compute_qc(alignments_reader, targets_reader, &config, &lim).map_err(|err| match &err {
+        moonwater_bam_longread_qc::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        moonwater_bam_longread_qc::Error::Io(io_e) => RunnerError::io(io_e.to_string()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),
+    })?;
+    writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
+}"#,
+        ),
+        ("moonwater.vcf-phase-stats", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_vcf_phase_stats::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_vcf_phase_stats::Limits::new(limits.max_line_bytes, limits.max_records);
+    let summary = moonwater_vcf_phase_stats::compute_phase_stats(reader, &config, &lim).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else if err.exit_code() == 1 {
+            RunnerError::io(err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+        }
+    })?;
+    writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
+}"#,
+        ),
         _ => {
             return Err(CliError::config(format!(
                 "no compile-recipe codegen wired for {tool_id}@{tool_version}"
@@ -2157,6 +2206,30 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             init_expr: "{\n    let config = moonwater_tabix_index::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_tabix_index::Limits::new(limits.max_decompressed_bytes);\n    StepState::TabixIndex(Some(moonwater_tabix_index::TabixIndexStream::new(config, lim).map_err(map_stream_tabix_index)?))\n}",
             push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_tabix_index)",
             end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_tabix_index)?; Ok(true) }",
+        },
+        ("moonwater.bam-time-slice", "0.1.0") => StreamToolSpec {
+            variant: "BamTimeSlice",
+            state_type: "Option<moonwater_bam_time_slice::BamTimeSliceStream>",
+            err_mapper_def: "fn map_stream_bam_time_slice(err: moonwater_bam_time_slice::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_time_slice::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_time_slice::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_time_slice::Limits::new(limits.max_decompressed_bytes);\n    StepState::BamTimeSlice(Some(moonwater_bam_time_slice::BamTimeSliceStream::new(config, lim).map_err(map_stream_bam_time_slice)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_bam_time_slice)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_time_slice)?; Ok(true) }",
+        },
+        ("moonwater.bam-longread-qc", "0.1.0") => StreamToolSpec {
+            variant: "BamLongreadQc",
+            state_type: "TwoPortState<moonwater_bam_longread_qc::BamLongreadQcStream>",
+            err_mapper_def: "fn map_stream_bam_longread_qc(err: moonwater_bam_longread_qc::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_longread_qc::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        moonwater_bam_longread_qc::Error::Io(io_e) => RunnerError::io(io_e.to_string()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_longread_qc::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_longread_qc::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records);\n    StepState::BamLongreadQc(TwoPortState::new(moonwater_bam_longread_qc::BamLongreadQcStream::new(config, lim).map_err(map_stream_bam_longread_qc)?))\n}",
+            push_body: "s_opt.push(port, \"targets\", \"alignments\", chunk, target_out, |s, c| s.push_targets(c).map_err(map_stream_bam_longread_qc), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_longread_qc))",
+            end_body: "s_opt.end(port, \"targets\", \"alignments\", target_out, |s| s.end_targets().map_err(map_stream_bam_longread_qc), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_longread_qc), |s, _o| s.end_alignments().map_err(map_stream_bam_longread_qc), |s, o| { let summary = s.finish().map_err(map_stream_bam_longread_qc)?; o.extend_from_slice(&summary.to_canonical_json_line()); Ok(()) })",
+        },
+        ("moonwater.vcf-phase-stats", "0.1.0") => StreamToolSpec {
+            variant: "VcfPhaseStats",
+            state_type: "Option<moonwater_vcf_phase_stats::VcfPhaseStatsStream>",
+            err_mapper_def: "fn map_stream_vcf_phase_stats(err: moonwater_vcf_phase_stats::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        RunnerError::limit(err.kind_name(), err.to_string())\n    } else if err.exit_code() == 1 {\n        RunnerError::io(err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_phase_stats::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_phase_stats::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::VcfPhaseStats(Some(moonwater_vcf_phase_stats::VcfPhaseStatsStream::new(config, lim).map_err(map_stream_vcf_phase_stats)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_vcf_phase_stats)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let summary = s.finish().map_err(map_stream_vcf_phase_stats)?; target_out.extend_from_slice(&summary.to_canonical_json_line()); Ok(true) }",
         },
         ("moonwater.bed-map", "1.0.0") => StreamToolSpec {
             variant: "BedMap",
@@ -5643,8 +5716,8 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_codegen_supports_all_49_registered_tools() {
-        assert_eq!(TOOLS.len(), 49);
+    fn in_memory_codegen_supports_all_52_registered_tools() {
+        assert_eq!(TOOLS.len(), 52);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-vcf-phase-stats"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-dependency deterministic streaming VCF 4.2/4.3 phase-block N50/NG50 and phased-het QC microtool (ADR-0036)."
+
+[lib]
+name = "moonwater_vcf_phase_stats"
+
+[[bin]]
+name = "moonwater-vcf-phase-stats"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution Article 10): uses only internal zero-dep moonwater-vcfio.
+[dependencies]
+moonwater-vcfio = { path = "../vcfio" }

@@ -101,7 +101,7 @@ import Moonwater
 #print axioms Moonwater.SequenceTransforms.fastqPairCheck_iff_eq
 #print axioms Moonwater.SequenceTransforms.redact_mask_length_and_idempotent
 
--- CodecAndMetrics (`vcf-concordance`, `allele-concordance`, `vcf-to-bcf`, `bcf-to-vcf`, `mlp-infer`, `vcf-query`)
+-- CodecAndMetrics (`vcf-concordance`, `allele-concordance`, `vcf-to-bcf`, `bcf-to-vcf`, `mlp-infer`, `vcf-query`, `bam-time-slice`, `bam-longread-qc`, `vcf-phase-stats`)
 #print axioms Moonwater.CodecAndMetrics.vcfConcordance_f1_bounds
 #print axioms Moonwater.CodecAndMetrics.alleleConcordance_loh_partition
 #print axioms Moonwater.CodecAndMetrics.alleleConcordance_symm
@@ -112,5 +112,12 @@ import Moonwater
 #print axioms Moonwater.CodecAndMetrics.mlp_reluLayer_nonneg
 #print axioms Moonwater.CodecAndMetrics.vcfQuery_long_row_count
 #print axioms Moonwater.CodecAndMetrics.vcfQuery_wide_column_count
+#print axioms Moonwater.CodecAndMetrics.timeSlice_window_idempotent
+#print axioms Moonwater.CodecAndMetrics.timeSlice_elapsed_shift_equiv
+#print axioms Moonwater.CodecAndMetrics.longreadQc_read_partition
+#print axioms Moonwater.CodecAndMetrics.longreadQc_adaptive_partition
+#print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_het_conservation
+#print axioms Moonwater.CodecAndMetrics.vcfPhaseStats_blockSpan_nonneg_and_mono
+
 
 

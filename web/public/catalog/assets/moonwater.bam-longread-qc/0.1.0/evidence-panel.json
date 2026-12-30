@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact N50/N90, HP/PS phasing counts, and 16.0x adaptive-sampling enrichment against independent Python oracle and live samtools/bedtools. Component conformance only."}

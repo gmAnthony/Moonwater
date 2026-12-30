@@ -30,6 +30,10 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.bam-longread-qc",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "defaultVersion": "1.0.0"
     },
@@ -40,6 +44,10 @@
     {
       "id": "moonwater.bam-stats",
       "defaultVersion": "1.0.0"
+    },
+    {
+      "id": "moonwater.bam-time-slice",
+      "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.bam-umi-stats",
@@ -184,6 +192,10 @@
     {
       "id": "moonwater.vcf-normalize",
       "defaultVersion": "1.0.0"
+    },
+    {
+      "id": "moonwater.vcf-phase-stats",
+      "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.vcf-query",
@@ -657,6 +669,67 @@
       "markdown": "Single-pass streaming SAMv1 §5.2 `.bai` and CSIv1 `.csi` BAM indexer (`moonwater-bam-index`, ADR-0026).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Browser & CLI parity**: implements `moonwater-abi-v1` + `moonwater-stream-v1 [\"alignments\"]`, enabling offline `.bai`/`.csi` generation in browsers via `File.slice()` streaming.\n- **ONT & large-genome ready**: handles unaligned `n_ref == 0` Dorado BAMs (valid 0-ref `.bai`/`.csi` with exact `n_no_coor`), SAMv1 §4.2.2 `CG:B,I` ultra-long CIGARs, and `>512 Mbp` contigs via `.csi`."
     },
     {
+      "id": "doc.moonwater.bam-longread-qc.0.1.0",
+      "title": "Long-read & adaptive-sampling BAM QC 0.1.0",
+      "whenToUse": "Use it to measure long-read yield distributions (exact read-length N50/N90, yield at length thresholds), haplotype phasing fractions (HP:i: / PS:i:), and adaptive-sampling on-target vs. off-target enrichment against an optional BED3+ target panel in one streaming pass.",
+      "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or compressed BED files directly (rejected fail-closed with exit code 2). Pass an empty 0-byte targets file when running without an adaptive-sampling panel.",
+      "assumptions": [
+        "Port alignments is a BGZF (SAMv1 §4.1) or RFC 1952 gzip SAMv1 §4.2 binary BAM stream; port targets is plain-text BED3+ (may be empty 0 bytes when no adaptive-sampling panel is used).",
+        "Secondary (0x100) and supplementary (0x800) alignments are excluded by default so reads are not double-counted in read yield or N50/N90.",
+        "Reads below minMapq remain in readCount/totalBases/n50/n90 and are excluded from mappedQcPass and adaptiveSampling enrichment classification.",
+        "N50 and N90 use exact hybrid-histogram integer arithmetic ([u64; 65_536] + BTreeMap) matching moonwater.seq-stats ADR-0020; ratios use exact u128 6-decimal round-half-to-even formatting."
+      ],
+      "limitations": [
+        "Optional read-only format adapter reusing moonwater-bamio (ADR-0004 flate2) and zero-dependency moonwater-bedio (0 new external crates, #![forbid(unsafe_code)], 0 WASM host imports) under ADR-0036.",
+        "Component conformance is verified against an independent Python oracle and live samtools/bedtools cross-checks; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-longread-qc-v1.md",
+          "note": "Approved contract for moonwater.bam-longread-qc 0.1.0 (ADR-0036)."
+        },
+        {
+          "label": "docs/decisions/0036-goal-5-wave-b-longread-and-phasing-qc.md",
+          "note": "ADR-0036 recording accepted Goal 5 Wave B contracts."
+        },
+        {
+          "label": "validation/bam-longread-qc/verify_reference.py",
+          "note": "Independent pure-Python long-read QC oracle and live samtools/bedtools parity verifier."
+        }
+      ],
+      "complexity": {
+        "summary": "Merges optional BED3+ target intervals per contig and computes exact read-length N50/N90, HP/PS phasing counts, and on-target enrichment in one streaming pass over BAM records",
+        "time": "O(B_bam + M_bed log M_bed + R log M_bed)",
+        "space": "O(M_bed + H_len)",
+        "variables": [
+          "B_bam = decompressed BAM bytes",
+          "M_bed = merged BED target interval count",
+          "R = mapped QC-pass alignment record count",
+          "H_len = 65,536 fixed bins + distinct read lengths >= 65,536"
+        ],
+        "note": "Reuses one BamRecordBuf across the BAM stream; targets may be empty (0 bytes) for O(H_len) long-read QC without an adaptive-sampling panel."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "targets",
+            "role": "materialize-index"
+          },
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "heavy",
+        "hostGuidance": "Drain targets (BED3+ or empty) to EOF first, then stream alignments (BAM) in 256 KiB chunks."
+      },
+      "markdown": "Single-pass streaming long-read & adaptive-sampling enrichment QC (`moonwater-bam-longread-qc`, ADR-0036).\n\n- **Exact N50 / N90 & yield thresholds**: zero-approximation hybrid histogram matching `moonwater.seq-stats`.\n- **Phasing & enrichment**: counts `HP:i:` / `PS:i:` haplotype tags and computes exact BED3+ on-target vs. off-target read-length enrichment (`baseEnrichmentRatio`).\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: streams multi-GB BAMs in browser Web Workers with 0 host imports."
+    },
+    {
       "id": "doc.moonwater.bam-mod-pileup.1.0.0",
       "title": "BAM base-modification pileup 1.0.0",
       "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 §4.2 BAM files carrying SAMv1 §1.7 MM:Z:/ML:B:C (or legacy Mm:Z:/Ml:B:C) base-modification tags, combine one or more requested modification codes per read/position (for example [\"m\"] for 5mC or [\"m\",\"h\"] for 5mC+5hmC), project calls through CIGAR alignments (including CG:B,I long CIGARs) onto exact 0-based genomic coordinates, and emit 8-column BED3+ TSV that pipes directly into moonwater.bed-map.",
@@ -830,6 +903,62 @@
         "hostGuidance": "Streams binary BAM records incrementally in O(1) memory per read with a single JSON summary emitted at finish; pass 256 KiB BufReader for optimal BGZF block decoding."
       },
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
+    },
+    {
+      "id": "doc.moonwater.bam-time-slice.0.1.0",
+      "title": "BAM start-time window slicer 0.1.0",
+      "whenToUse": "Use it to extract an exact deterministic time-window snapshot (e.g., first 15, 30, or 60 minutes) from real-time long-read BAM files carrying ISO-8601/RFC 3339 st:Z: start timestamps and @RG DT: run start metadata, with zero host clock or timezone dependence.",
+      "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM inputs directly (rejected fail-closed with exit code 2). Do not use elapsed_seconds without either runStartUtc or a unique @RG DT: header timestamp.",
+      "assumptions": [
+        "Input is a BGZF (SAMv1 §4.1) or RFC 1952 gzip SAMv1 §4.2 binary BAM stream starting with magic BAM\\x01.",
+        "Under mode=elapsed_seconds (default), if runStartUtc is null, run start is resolved strictly from @RG DT: header entries; missing or conflicting @RG DT: entries fail closed (missing_run_start / ambiguous_run_start, exit code 2) per ADR-0036 §4 Decision #1.",
+        "Under default missingTagPolicy=reject (ADR-0036 §4 Decision #2), records lacking st:Z: fail closed with missing_st_tag (exit code 2); set drop or keep explicitly to override.",
+        "All timestamp comparisons use exact signed i128 nanoseconds since 1970-01-01T00:00:00Z via proleptic Gregorian arithmetic with half-open [start, end) semantics."
+      ],
+      "limitations": [
+        "Optional streaming format adapter reusing ADR-0004 pure-Rust flate2 via moonwater-bamio (0 new external crates in Cargo.lock, #![forbid(unsafe_code)], 0 WASM host imports) under ADR-0036.",
+        "Component conformance is verified against an independent Python RFC 3339 oracle and live samtools view 1.19.2; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-time-slice-v1.md",
+          "note": "Approved contract for moonwater.bam-time-slice 0.1.0 (ADR-0036)."
+        },
+        {
+          "label": "docs/decisions/0036-goal-5-wave-b-longread-and-phasing-qc.md",
+          "note": "ADR-0036 recording accepted Goal 5 Wave B contracts and maintainer decisions."
+        },
+        {
+          "label": "validation/bam-time-slice/verify_reference.py",
+          "note": "Independent pure-Python timestamp oracle and live samtools view parity verifier."
+        }
+      ],
+      "complexity": {
+        "summary": "Single streaming pass inflating BGZF blocks, evaluating exact i128 nanosecond bounds on st:Z:, and re-emitting surviving records into deterministic BGZF",
+        "time": "O(B_in + B_out)",
+        "space": "O(H_hdr + L_max)",
+        "variables": [
+          "B_in, B_out = compressed and decompressed BAM bytes",
+          "H_hdr = SAM header text bytes",
+          "L_max = single largest BAM record bytes"
+        ],
+        "note": "Reuses one BamRecordBuf and streams completed BGZF blocks incrementally during moonwater-stream-v1 push calls."
+      },
+      "dataFlow": {
+        "memoryClass": "O(1)-streaming",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "incremental-records",
+        "pipelineBreaker": false,
+        "volumeProfile": "filtering",
+        "computeWeight": "heavy",
+        "hostGuidance": "Stream BAM bytes in 256 KiB chunks; emits deterministic BGZF BAM blocks incrementally in O(1) steady-state RAM."
+      },
+      "markdown": "Deterministic streaming SAMv1 BAM `st:Z:` timestamp window slicer (`moonwater-bam-time-slice`, ADR-0036).\n\n- **Zero clock/timezone dependence**: exact `i128` nanosecond proleptic Gregorian RFC 3339 parser.\n- **Fail-closed defaults (ADR-0036 §4)**: resolves unique `@RG DT:` when `runStartUtc` is omitted and defaults `missingTagPolicy` to `\"reject\"`.\n- **Cross-target bit identity**: native CLI, `wasm32-wasip1`, and browser `moonwater-stream-v1` emit identical BGZF BAM bytes."
     },
     {
       "id": "doc.moonwater.bam-umi-stats.1.0.0",
@@ -2888,6 +3017,62 @@
       "markdown": "Exact 2-input VCF 4.x variant normalization (`moonwater-vcf-normalize`) implementing Tan, Abecasis & Kang (2015) Algorithm 1 against an explicit plain-text FASTA reference.\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `reference` (FASTA) and `variants` (VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` + `moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact joint parsimony & left-alignment**: handles SNPs, left/right-padded MNPs and indels, homopolymer/repeat left-shifting, `POS = 1` contig-start boundaries, and multiallelic sites while passing non-nucleotide alleles (`*`, `<DEL>`, `.`, breakends) through untouched.\n- **Explicit guardrails**: fail-closed `REF` verification (`refMismatchPolicy`: `reject` vs `skip`, matching `bcftools norm -c e` / `-c x`) and silent chromosome-naming mismatch rejection (`chromMismatchPolicy`, 0 stdout bytes on mismatch)."
     },
     {
+      "id": "doc.moonwater.vcf-phase-stats.0.1.0",
+      "title": "VCF phase-block statistics 0.1.0",
+      "whenToUse": "Use it to compute exact closed-form phasing QC metrics (phased heterozygous site fraction, multi-site vs. singleton phase blocks, total phased span, exact N50 and optional NG50 block span, and per-chromosome breakdowns) from phased VCF 4.2/4.3 files without installing external phasing suites.",
+      "whenNotToUse": "Do not feed gzip/BGZF-compressed VCF or binary BCF directly (decompress first via moonwater.gzip-decompress or moonwater.bcf-to-vcf). Do not expect haplotype switch-error benchmarking against a truth set (requires external truth comparison).",
+      "assumptions": [
+        "Input is a plain-text VCF 4.x stream with at least 1 sample column in the #CHROM header.",
+        "Under ADR-0036 §4 Decision #3, single-sample VCFs auto-select the sole sample when sample is null; multi-sample VCFs fail closed with ambiguous_sample (exit code 3) unless sample is specified explicitly.",
+        "Under ADR-0036 §4 Decision #4, |-phased heterozygous sites lacking FORMAT/PS are counted under phasedWithoutPsSites and excluded from PS-keyed block N50 unless allowImplicitChromBlock is set to true.",
+        "Each phase block (chrom, ps) spans max_pos - min_pos across blocks with >= 2 sites; N50 uses exact ceil(totalPhasedSpanBp / 2) descending span accumulation."
+      ],
+      "limitations": [
+        "Strictly zero external dependencies (moonwater-vcfio only, #![forbid(unsafe_code)], 0 WASM host imports).",
+        "Component conformance is verified against an independent Python oracle and live bcftools query 1.19 GT/PS extraction; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/vcf-phase-stats-v1.md",
+          "note": "Approved contract for moonwater.vcf-phase-stats 0.1.0 (ADR-0036)."
+        },
+        {
+          "label": "docs/decisions/0036-goal-5-wave-b-longread-and-phasing-qc.md",
+          "note": "ADR-0036 recording accepted Goal 5 Wave B contracts and maintainer decisions."
+        },
+        {
+          "label": "validation/vcf-phase-stats/verify_reference.py",
+          "note": "Independent pure-Python phase-block oracle and live bcftools query 1.19 parity verifier."
+        }
+      ],
+      "complexity": {
+        "summary": "Streams plain-text VCF records tracking min/max positions per (chrom, PS) block and sorts block spans once at finish for exact N50/NG50",
+        "time": "O(B_vcf + K log K)",
+        "space": "O(K + C)",
+        "variables": [
+          "B_vcf = input VCF bytes",
+          "K = distinct (chrom, PS) phase blocks",
+          "C = distinct chromosomes"
+        ],
+        "note": "Does not retain raw variant records in memory; stores only (min_pos, max_pos, variant_count) per distinct phase set."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "variants",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "light",
+        "hostGuidance": "Stream plain-text VCF bytes in 64–256 KiB chunks; peak RAM is O(distinct phase blocks)."
+      },
+      "markdown": "Zero-dependency streaming VCF 4.2/4.3 phase-block QC (`moonwater-vcf-phase-stats`, ADR-0036).\n\n- **Zero external crates**: built solely on `moonwater-vcfio`, `#![forbid(unsafe_code)]`, 0 WASM host imports.\n- **Fail-closed sample & PS semantics (ADR-0036 §4)**: requires explicit `sample` on multi-sample VCFs and distinguishes explicit `FORMAT/PS` blocks from implicit chromosome phasing (`allowImplicitChromBlock`).\n- **Exact N50 / NG50**: integer block span sorting with exact `ceil(total / 2)` tie-breaking."
+    },
+    {
       "id": "doc.moonwater.vcf-query.0.1.0",
       "title": "VCF-to-TSV structured query extractor 0.1.0",
       "whenToUse": "Use it to extract deterministic flat TSV tables from plain-text VCF 4.x files (fixed site columns, INFO tags including Type=Flag booleans, and per-sample FORMAT tags in long or wide layout) offline in browser WASM or single-binary CLI without fragile bcftools query format-string escaping.",
@@ -3539,6 +3724,64 @@
       ]
     },
     {
+      "id": "schema.moonwater.bam-longread-qc.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "minMapq",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
+        {
+          "name": "includeSecondary",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "includeSupplementary",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "lengthThresholds",
+          "kind": "unsupported",
+          "construct": "sorted integer array",
+          "note": "Non-empty strictly ascending unique positive read-length yield thresholds.",
+          "default": [
+            1000,
+            5000,
+            10000,
+            20000,
+            50000,
+            100000
+          ]
+        },
+        {
+          "name": "minTargetOverlapBp",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 1
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bam-mod-pileup.v1",
       "version": "1",
       "fields": [
@@ -3656,6 +3899,78 @@
       "id": "schema.moonwater.bam-stats.v1",
       "version": "1",
       "fields": [
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bam-time-slice.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "values": [
+            "elapsed_seconds",
+            "utc_window"
+          ],
+          "default": "elapsed_seconds"
+        },
+        {
+          "name": "runStartUtc",
+          "kind": "unsupported",
+          "construct": "nullable-rfc3339-string",
+          "note": "Optional RFC 3339 timestamp string for elapsed_seconds mode (null resolves from unique @RG DT:).",
+          "default": null
+        },
+        {
+          "name": "minElapsedSeconds",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "maxElapsedSeconds",
+          "kind": "unsupported",
+          "construct": "nullable-integer",
+          "note": "Optional exclusive upper elapsed-seconds bound in elapsed_seconds mode.",
+          "default": null
+        },
+        {
+          "name": "startUtc",
+          "kind": "unsupported",
+          "construct": "nullable-rfc3339-string",
+          "note": "Optional inclusive RFC 3339 UTC lower bound in utc_window mode.",
+          "default": null
+        },
+        {
+          "name": "endUtc",
+          "kind": "unsupported",
+          "construct": "nullable-rfc3339-string",
+          "note": "Optional exclusive RFC 3339 UTC upper bound in utc_window mode.",
+          "default": null
+        },
+        {
+          "name": "missingTagPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "drop",
+            "keep"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
+        },
         {
           "name": "requireBgzfEof",
           "kind": "boolean",
@@ -5004,6 +5319,41 @@
             "ignore"
           ],
           "default": "reject"
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.vcf-phase-stats.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "sample",
+          "kind": "unsupported",
+          "construct": "nullable-string",
+          "note": "Target sample column name (null auto-selects sole sample in single-sample VCF; fails closed on multi-sample VCF).",
+          "default": null
+        },
+        {
+          "name": "passOnly",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "snpOnly",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "genomeLengthBp",
+          "kind": "unsupported",
+          "construct": "nullable-integer",
+          "note": "Optional positive reference genome length in bp for exact ng50Bp computation.",
+          "default": null
+        },
+        {
+          "name": "allowImplicitChromBlock",
+          "kind": "boolean",
+          "default": false
         }
       ]
     },
@@ -8645,6 +8995,12 @@
       "note": "Verified against live samtools 1.19.2 (idxstats, view region queries, and byte-identical .bai on sample.bam & unaligned Dorado BAM) plus moonwater-bamio region slicing and native/WASM byte-for-byte parity. Component conformance only."
     },
     {
+      "id": "suite.bam-longread-qc-v1",
+      "version": "1",
+      "name": "bam-longread-qc v1 independent oracle and samtools/bedtools parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python oracle and live samtools/bedtools overlap verification in validation/bam-longread-qc/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.bam-mod-pileup-v1",
       "version": "1",
       "name": "bam-mod-pileup v1 independent SAMv1 MM/ML oracle suite",
@@ -8661,6 +9017,12 @@
       "version": "1",
       "name": "bam-stats v1 independent reference and samtools parity suite",
       "note": "Cross-checked byte-for-byte against an independent pure-Python SAMv1 binary parser and live samtools 1.19.2 flagstat/idxstats in validation/bam-stats/verify_reference.py. Component conformance only."
+    },
+    {
+      "id": "suite.bam-time-slice-v1",
+      "version": "1",
+      "name": "bam-time-slice v1 independent RFC 3339 oracle and samtools view parity suite",
+      "note": "Cross-checked against an independent Python RFC 3339 oracle and live samtools view 1.19.2 in validation/bam-time-slice/verify_reference.py. Component conformance only."
     },
     {
       "id": "suite.bam-umi-stats-v1",
@@ -8879,6 +9241,12 @@
       "note": "Cross-checked byte-for-byte against validation/vcf-normalize/verify_reference.py (independent pure-Python Tan et al. oracle and live bcftools norm 1.19) across left-alignment, POS=1 boundaries, multiallelic sites, non-nucleotide pass-through, refMismatchPolicy reject/skip, chrom_naming_mismatch, and randomized trials. Component conformance only."
     },
     {
+      "id": "suite.vcf-phase-stats-v1",
+      "version": "1",
+      "name": "vcf-phase-stats v1 independent oracle and bcftools query parity suite",
+      "note": "Cross-checked byte-for-byte against an independent Python phase-block oracle and live bcftools query 1.19 GT/PS extraction in validation/vcf-phase-stats/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.vcf-query-v1",
       "version": "1",
       "name": "vcf-query v1 bcftools query & independent reference suite",
@@ -8939,6 +9307,10 @@
       "summary": "Release build of moonwater-bam-index-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0026). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bam-longread-qc-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-longread-qc-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0036). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-mod-pileup-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -8949,6 +9321,10 @@
     {
       "id": "manifest.bam-stats-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.bam-time-slice-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-time-slice-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0036). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-umi-stats-wasm.1.0.0",
@@ -9095,6 +9471,10 @@
       "summary": "Release build of moonwater-vcf-normalize-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.vcf-phase-stats-wasm.0.1.0",
+      "summary": "Release build of moonwater-vcf-phase-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, zero external crates per ADR-0036). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.vcf-query-wasm.0.1.0",
       "summary": "Release build of moonwater-vcf-query-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, moonwater-vcfio only). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -9171,6 +9551,10 @@
     {
       "id": "semantic.alignments.bam-index-v1",
       "summary": "Binary SAMv1 §5.2 uncompressed .bai (BAI\\x01) or BGZF-compressed CSIv1 .csi (CSI\\x01) virtual-offset index for a BGZF BAM stream."
+    },
+    {
+      "id": "semantic.alignments.longread-qc-v1",
+      "summary": "Exact canonical JSON long-read N50/N90, phasing-tag, and adaptive-sampling enrichment QC summary emitted by moonwater.bam-longread-qc v0.1.0."
     },
     {
       "id": "semantic.alignments.exact-summary-v1",
@@ -9293,6 +9677,14 @@
       "summary": "Canonical JSON variant and genotype concordance report from moonwater.vcf-concordance v1.0.0 (exact TP/FP/FN counts, ASCII-sorted byChrom breakdown, optional genotypeStats, and exact u128 round-half-to-even 6-decimal-place precision/recall/f1/concordanceRate or null)."
     },
     {
+      "id": "semantic.variants.plain-text-vcf",
+      "summary": "Plain-text VCF 4.x variant stream conforming to moonwater-vcfio (compressed inputs rejected fail-closed)."
+    },
+    {
+      "id": "semantic.variants.phase-stats-v1",
+      "summary": "Exact canonical JSON genome-wide and per-chromosome phase-block N50/NG50 summary emitted by moonwater.vcf-phase-stats v0.1.0."
+    },
+    {
       "id": "semantic.tabular.tsv-v1",
       "summary": "Canonical UTF-8 tab-separated values table terminated by \\n."
     },
@@ -9347,6 +9739,12 @@
       "version": "1",
       "name": "moonwater.bam-depth.summary",
       "summary": "Exact canonical JSON per-base BAM target coverage depth summary emitted by moonwater.bam-depth v1.0.0."
+    },
+    {
+      "id": "moonwater.bam-longread-qc.summary",
+      "version": "1",
+      "name": "moonwater.bam-longread-qc.summary",
+      "summary": "Exact canonical JSON long-read & adaptive-sampling QC summary emitted by moonwater.bam-longread-qc v0.1.0."
     },
     {
       "id": "moonwater.bam-stats.summary",
@@ -9415,6 +9813,12 @@
       "summary": "Canonical JSON variant and genotype concordance report emitted by moonwater.vcf-concordance v1.0.0."
     },
     {
+      "id": "moonwater.vcf-phase-stats.summary",
+      "version": "1",
+      "name": "moonwater.vcf-phase-stats.summary",
+      "summary": "Exact canonical JSON VCF phase-block QC summary emitted by moonwater.vcf-phase-stats v0.1.0."
+    },
+    {
       "id": "moonwater.vcf-stats.summary",
       "version": "1",
       "name": "moonwater.vcf-stats.summary",
@@ -9469,6 +9873,10 @@
       "markdown": "Run locally with `cargo run -p moonwater-bam-index -- --format bai sample.bam -o sample.bam.bai` or `moonwater run moonwater.bam-index --config '{\"format\":\"bai\"}' --input sample.bam --output sample.bam.bai --receipt receipt.json`."
     },
     {
+      "id": "doc.command.bam-longread-qc-v1",
+      "markdown": "Run locally with `moonwater run moonwater.bam-longread-qc --config '{\"minMapq\":20}' --input-port alignments=sample.bam --input-port targets=targets.bed`, or verify via `python3 validation/bam-longread-qc/verify_reference.py`."
+    },
+    {
       "id": "doc.command.bam-mod-pileup-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-mod-pileup -- sample-mods.bam` or `moonwater run moonwater.bam-mod-pileup --config '{\"base\":\"C\",\"modCodes\":[\"m\"]}' --input sample-mods.bam`, or verify via `python3 validation/bam-mod-pileup/verify_reference.py`."
     },
@@ -9479,6 +9887,10 @@
     {
       "id": "doc.command.bam-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-stats -- sample.bam` or `moonwater run moonwater.bam-stats --config '{\"requireBgzfEof\":false}' --input sample.bam`, or verify via `python3 validation/bam-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bam-time-slice-v1",
+      "markdown": "Run locally with `moonwater run moonwater.bam-time-slice --config '{\"maxElapsedSeconds\":900}' --input sample.bam --output slice_15m.bam`, or verify via `python3 validation/bam-time-slice/verify_reference.py`."
     },
     {
       "id": "doc.command.bam-umi-stats-v1",
@@ -9623,6 +10035,10 @@
     {
       "id": "doc.command.vcf-normalize-v1",
       "markdown": "Run locally with `cargo run -p moonwater-vcf-normalize -- -v variants.vcf -f reference.fa` or `moonwater run moonwater.vcf-normalize --config '{\"chromMismatchPolicy\":\"reject\",\"refMismatchPolicy\":\"reject\"}' --input-port reference=reference.fa --input-port variants=variants.vcf`, or verify via `python3 validation/vcf-normalize/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.vcf-phase-stats-v1",
+      "markdown": "Run locally with `moonwater run moonwater.vcf-phase-stats --config '{}' --input sample.vcf`, or verify via `python3 validation/vcf-phase-stats/verify_reference.py`."
     },
     {
       "id": "doc.command.vcf-query-v1",
@@ -11401,6 +11817,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.bam-longread-qc",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
       },
@@ -11417,6 +11840,13 @@
       "subject": {
         "id": "moonwater.bam-stats",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bam-time-slice",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },
@@ -11669,6 +12099,13 @@
       "subject": {
         "id": "moonwater.vcf-normalize",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.vcf-phase-stats",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

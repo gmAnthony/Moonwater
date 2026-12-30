@@ -959,6 +959,27 @@ const VCF_QUERY_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../vcf-query/tests/deep_coverage.rs"),
 }];
 
+const BAM_TIME_SLICE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_time_slice.rs",
+    contents: include_str!("../../bam-time-slice/src/lib.rs"),
+}];
+
+const BAM_TIME_SLICE_TESTS: &[EmbeddedFile] = &[];
+
+const BAM_LONGREAD_QC_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_longread_qc.rs",
+    contents: include_str!("../../bam-longread-qc/src/lib.rs"),
+}];
+
+const BAM_LONGREAD_QC_TESTS: &[EmbeddedFile] = &[];
+
+const VCF_PHASE_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_phase_stats.rs",
+    contents: include_str!("../../vcf-phase-stats/src/lib.rs"),
+}];
+
+const VCF_PHASE_STATS_TESTS: &[EmbeddedFile] = &[];
+
 pub static TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.allele-concordance",
@@ -1052,6 +1073,19 @@ pub static TOOLS: &[ToolEntry] = &[
         test_files: BAM_INDEX_TESTS,
     },
     ToolEntry {
+        id: "moonwater.bam-longread-qc",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-longread-qc",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-longread-qc/moonwater-tool.json"),
+        source_files: BAM_LONGREAD_QC_SOURCES,
+        test_files: BAM_LONGREAD_QC_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.bam-mod-pileup",
         version: "1.0.0",
         crate_name: "moonwater-bam-mod-pileup",
@@ -1089,6 +1123,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-stats/moonwater-tool.json"),
         source_files: BAM_STATS_SOURCES,
         test_files: BAM_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-time-slice",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-time-slice",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-time-slice/moonwater-tool.json"),
+        source_files: BAM_TIME_SLICE_SOURCES,
+        test_files: BAM_TIME_SLICE_TESTS,
     },
     ToolEntry {
         id: "moonwater.bam-umi-stats",
@@ -1559,6 +1606,19 @@ pub static TOOLS: &[ToolEntry] = &[
         test_files: VCF_NORMALIZE_TESTS,
     },
     ToolEntry {
+        id: "moonwater.vcf-phase-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-phase-stats",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: true,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-phase-stats/moonwater-tool.json"),
+        source_files: VCF_PHASE_STATS_SOURCES,
+        test_files: VCF_PHASE_STATS_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.vcf-query",
         version: "0.1.0",
         crate_name: "moonwater-vcf-query",
@@ -1961,6 +2021,21 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.vcf-normalize", "1.0.0") => moonwater_vcf_normalize::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bam-longread-qc", "0.1.0") => {
+            moonwater_bam_longread_qc::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
+        ("moonwater.bam-time-slice", "0.1.0") => {
+            moonwater_bam_time_slice::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
+        ("moonwater.vcf-phase-stats", "0.1.0") => {
+            moonwater_vcf_phase_stats::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.vcf-query", "0.1.0") => moonwater_vcf_query::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -2355,6 +2430,31 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.vcf-normalize", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-normalize requires multiple named input ports (`reference`, `variants`); pass `--input-port reference=<FASTA> --input-port variants=<VCF>`",
         )),
+        ("moonwater.bam-longread-qc", "0.1.0") => Err(CliError::usage(
+            "moonwater.bam-longread-qc requires multiple named input ports (`alignments`, `targets`); pass `--input-port alignments=<BAM> --input-port targets=<BED>`",
+        )),
+        ("moonwater.bam-time-slice", "0.1.0") => {
+            let config = moonwater_bam_time_slice::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let slice_limits =
+                moonwater_bam_time_slice::Limits::new(limits.max_decompressed_bytes)
+                    .with_threads(limits.threads);
+            moonwater_bam_time_slice::slice(reader, writer, &config, slice_limits)
+                .map_err(map_bam_time_slice_err)
+        }
+        ("moonwater.vcf-phase-stats", "0.1.0") => {
+            let config = moonwater_vcf_phase_stats::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let phase_limits =
+                moonwater_vcf_phase_stats::Limits::new(limits.max_line_bytes, limits.max_records);
+            let summary =
+                moonwater_vcf_phase_stats::compute_phase_stats(reader, &config, &phase_limits)
+                    .map_err(map_vcf_phase_stats_err)?;
+            writer
+                .write_all(&summary.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.vcf-query", "0.1.0") => {
             let config = moonwater_vcf_query::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2542,6 +2642,33 @@ fn run_tool_multi_inner<W: Write>(
                 &depth_limits,
             )
             .map_err(map_bam_depth_err)?;
+            writer
+                .write_all(&summary.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.bam-longread-qc", "0.1.0") => {
+            let config = moonwater_bam_longread_qc::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let qc_limits = moonwater_bam_longread_qc::Limits::new(
+                limits.max_decompressed_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+            )
+            .with_threads(limits.threads);
+            let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
+                CliError::usage("missing required input port `alignments`").with_port("alignments")
+            })?;
+            let targets_reader = inputs.remove("targets").ok_or_else(|| {
+                CliError::usage("missing required input port `targets`").with_port("targets")
+            })?;
+            let summary = moonwater_bam_longread_qc::compute_qc(
+                alignments_reader,
+                targets_reader,
+                &config,
+                &qc_limits,
+            )
+            .map_err(map_bam_longread_qc_err)?;
             writer
                 .write_all(&summary.to_canonical_json_line())
                 .and_then(|()| writer.flush())
@@ -3434,6 +3561,42 @@ fn map_vcf_concat_err(err: moonwater_vcf_concat::Error) -> CliError {
 fn map_vcf_query_err(err: moonwater_vcf_query::Error) -> CliError {
     if err.is_config() {
         CliError::config(err.to_string())
+    } else if err.is_limit() {
+        CliError::limit(err.kind_name(), err.to_string())
+    } else if err.exit_code() == 1 {
+        CliError::io(err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    }
+}
+
+fn map_bam_time_slice_err(err: moonwater_bam_time_slice::Error) -> CliError {
+    match &err {
+        moonwater_bam_time_slice::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    }
+}
+
+fn map_bam_longread_qc_err(err: moonwater_bam_longread_qc::Error) -> CliError {
+    match &err {
+        moonwater_bam_longread_qc::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_bam_longread_qc::Error::Io(io_e) => CliError::io(io_e.to_string()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
+}
+
+fn map_vcf_phase_stats_err(err: moonwater_vcf_phase_stats::Error) -> CliError {
+    if err.is_config() {
+        CliError::config_kind(err.kind_name(), err.to_string())
     } else if err.is_limit() {
         CliError::limit(err.kind_name(), err.to_string())
     } else if err.exit_code() == 1 {
@@ -5351,9 +5514,11 @@ fn is_parallel_capable_tool(tool_id: &str) -> bool {
             | "moonwater.bam-chimeric"
             | "moonwater.bam-depth"
             | "moonwater.bam-filter"
+            | "moonwater.bam-longread-qc"
             | "moonwater.bam-mod-pileup"
             | "moonwater.bam-redact"
             | "moonwater.bam-stats"
+            | "moonwater.bam-time-slice"
             | "moonwater.bam-umi-stats"
             | "moonwater.bcf-to-vcf"
             | "moonwater.bgzf-compress"
@@ -8494,8 +8659,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_49_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 49);
+    fn all_52_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 52);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();
