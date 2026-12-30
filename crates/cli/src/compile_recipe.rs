@@ -3264,6 +3264,7 @@ fn map_vcfio_err(kind_dbg: &str, msg: String, line: Option<u64>, record: Option<
     match kind_tag(kind_dbg) {{
         "LineTooLong" => RunnerError::limit("line_too_long", msg),
         "TooManyRecords" => RunnerError::limit("too_many_records", msg),
+        "HeaderTooLarge" => RunnerError::limit("header_too_large", msg),
         "Io" => RunnerError::io(msg),
         tag => {{
             let kind = match tag {{
@@ -3277,10 +3278,12 @@ fn map_vcfio_err(kind_dbg: &str, msg: String, line: Option<u64>, record: Option<
                 "ColumnCountMismatch" => "column_count_mismatch",
                 "InvalidChrom" => "invalid_chrom",
                 "InvalidPos" => "invalid_pos",
+                "InvalidId" => "invalid_id",
                 "InvalidRef" => "invalid_ref",
                 "InvalidAlt" => "invalid_alt",
                 "InvalidQual" => "invalid_qual",
                 "InvalidFilter" => "invalid_filter",
+                "InvalidField" => "invalid_field",
                 "AfterError" => "after_error",
                 _ => "input_error",
             }};

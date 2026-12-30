@@ -999,3 +999,30 @@ chr1\t10\t.\tA\tG\t.\tPASS\t.\tGT:AF\t0/1:-0.25\n";
         assert!(matches!(parse_config(bad), Err(Error::InvalidConfig(_))));
     }
 }
+
+#[test]
+fn invalid_qual_display_redacts_raw_token() {
+    let vcf = b"##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr1\t10\t.\tA\tG\tPATIENT_MRN_999\tPASS\t.\n";
+    let err = filter_vcf(
+        &vcf[..],
+        &mut Vec::new(),
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        Error::InvalidQual {
+            line: 3,
+            record: 0,
+            ..
+        }
+    ));
+    let msg = err.to_string();
+    assert!(
+        !msg.contains("PATIENT_MRN_999"),
+        "InvalidQual Display leaked token: {msg}"
+    );
+}

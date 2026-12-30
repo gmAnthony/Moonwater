@@ -1418,6 +1418,8 @@ enum IncrementalVcfPort {
         prefix_len: usize,
         magic_checked: bool,
         seen_fileformat: bool,
+        header_lines: usize,
+        header_bytes: usize,
         header_buf: Vec<u8>,
         pending_line: Vec<u8>,
     },
@@ -1439,6 +1441,8 @@ impl IncrementalVcfPort {
             prefix_len: 0,
             magic_checked: false,
             seen_fileformat: false,
+            header_lines: 0,
+            header_bytes: 0,
             header_buf: Vec::new(),
             pending_line: Vec::new(),
         }
@@ -1500,6 +1504,8 @@ impl IncrementalVcfPort {
                     mut prefix_len,
                     mut magic_checked,
                     mut seen_fileformat,
+                    mut header_lines,
+                    mut header_bytes,
                     mut header_buf,
                     mut pending_line,
                 } => {
@@ -1520,6 +1526,8 @@ impl IncrementalVcfPort {
                                 prefix_len,
                                 magic_checked,
                                 seen_fileformat,
+                                header_lines,
+                                header_bytes,
                                 header_buf,
                                 pending_line,
                             });
@@ -1537,7 +1545,9 @@ impl IncrementalVcfPort {
                     let process_header_slice = |mut slice: &[u8],
                                                 header_buf: &mut Vec<u8>,
                                                 pending_line: &mut Vec<u8>,
-                                                seen_fileformat: &mut bool|
+                                                seen_fileformat: &mut bool,
+                                                header_lines: &mut usize,
+                                                header_bytes: &mut usize|
                      -> Result<
                         (usize, Option<Box<VcfPortBody>>),
                         Error,
@@ -1546,14 +1556,19 @@ impl IncrementalVcfPort {
                         while !slice.is_empty() {
                             match slice.iter().position(|&b| b == b'\n') {
                                 None => {
-                                    if pending_line
+                                    let exceed = pending_line
                                         .len()
                                         .checked_add(slice.len())
-                                        .is_none_or(|n| n > max_line)
-                                    {
+                                        .is_none_or(|n| {
+                                            !(n <= max_line
+                                                || (max_line < usize::MAX
+                                                    && n == max_line + 1
+                                                    && slice.last() == Some(&b'\r')))
+                                        });
+                                    if exceed {
                                         let take = max_line
                                             .saturating_sub(pending_line.len())
-                                            .saturating_add(1)
+                                            .saturating_add(2)
                                             .min(slice.len());
                                         header_buf.extend_from_slice(pending_line);
                                         header_buf.extend_from_slice(&slice[..take]);
@@ -1569,14 +1584,17 @@ impl IncrementalVcfPort {
                                     return Ok((orig_len, None));
                                 }
                                 Some(nl) => {
+                                    let trailing_cr = (nl > 0 && slice[nl - 1] == b'\r')
+                                        || (nl == 0 && pending_line.last() == Some(&b'\r'));
                                     if pending_line
                                         .len()
                                         .checked_add(nl)
+                                        .map(|n| n - usize::from(trailing_cr))
                                         .is_none_or(|n| n > max_line)
                                     {
                                         let take = max_line
                                             .saturating_sub(pending_line.len())
-                                            .saturating_add(1)
+                                            .saturating_add(2)
                                             .min(nl);
                                         header_buf.extend_from_slice(pending_line);
                                         header_buf.extend_from_slice(&slice[..take]);
@@ -1612,6 +1630,20 @@ impl IncrementalVcfPort {
                                                     );
                                             return Err(Error::VcfIo { port, source });
                                         }
+                                        *header_lines = header_lines.saturating_add(1);
+                                        let line_cost = trimmed.len().saturating_add(1);
+                                        let next_bytes = header_bytes.checked_add(line_cost);
+                                        *header_bytes = next_bytes.unwrap_or(usize::MAX);
+                                        if *header_lines > vcf_limits.max_header_lines
+                                            || next_bytes
+                                                .is_none_or(|b| b > vcf_limits.max_header_bytes)
+                                        {
+                                            let source =
+                                                VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                    .err()
+                                                    .expect("oversized header must fail VcfReader");
+                                            return Err(Error::VcfIo { port, source });
+                                        }
                                         *seen_fileformat = true;
                                         pending_line.clear();
                                         continue;
@@ -1625,6 +1657,20 @@ impl IncrementalVcfPort {
                                         return Err(Error::VcfIo { port, source });
                                     }
                                     if trimmed.starts_with(b"##") {
+                                        *header_lines = header_lines.saturating_add(1);
+                                        let line_cost = trimmed.len().saturating_add(1);
+                                        let next_bytes = header_bytes.checked_add(line_cost);
+                                        *header_bytes = next_bytes.unwrap_or(usize::MAX);
+                                        if *header_lines > vcf_limits.max_header_lines
+                                            || next_bytes
+                                                .is_none_or(|b| b > vcf_limits.max_header_bytes)
+                                        {
+                                            let source =
+                                                VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                    .err()
+                                                    .expect("oversized header must fail VcfReader");
+                                            return Err(Error::VcfIo { port, source });
+                                        }
                                         pending_line.clear();
                                         continue;
                                     }
@@ -1670,6 +1716,8 @@ impl IncrementalVcfPort {
                             &mut header_buf,
                             &mut pending_line,
                             &mut seen_fileformat,
+                            &mut header_lines,
+                            &mut header_bytes,
                         )?;
                         if let Some(body) = transition {
                             state = Self::Body {
@@ -1697,6 +1745,8 @@ impl IncrementalVcfPort {
                             &mut header_buf,
                             &mut pending_line,
                             &mut seen_fileformat,
+                            &mut header_lines,
+                            &mut header_bytes,
                         )?;
                         *chunk = &chunk[consumed..];
                         if let Some(body) = transition {
@@ -1716,6 +1766,8 @@ impl IncrementalVcfPort {
                         prefix_len,
                         magic_checked,
                         seen_fileformat,
+                        header_lines,
+                        header_bytes,
                         header_buf,
                         pending_line,
                     };
@@ -1747,15 +1799,20 @@ impl IncrementalVcfPort {
                     };
 
                     if !tail.is_empty() {
-                        if body
-                            .pending_line
-                            .len()
-                            .checked_add(tail.len())
-                            .is_none_or(|n| n > max_line)
-                        {
+                        let exceed =
+                            body.pending_line
+                                .len()
+                                .checked_add(tail.len())
+                                .is_none_or(|n| {
+                                    !(n <= max_line
+                                        || (max_line < usize::MAX
+                                            && n == max_line + 1
+                                            && tail.last() == Some(&b'\r')))
+                                });
+                        if exceed {
                             let take = max_line
                                 .saturating_sub(body.pending_line.len())
-                                .saturating_add(1)
+                                .saturating_add(2)
                                 .min(tail.len());
                             {
                                 let mut buf = body

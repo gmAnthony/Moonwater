@@ -301,3 +301,43 @@ fn enforces_require_bgzf_eof_and_execution_limits_and_utf8_name_validation() {
         3
     );
 }
+
+#[test]
+fn push_stream_one_byte_parity_and_early_targets_limit_poison() {
+    use moonwater_bam_depth::BamDepthStream;
+
+    let expected = compute_depth(
+        SAMPLE_BAM,
+        TARGETS_BED,
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap()
+    .to_canonical_json_line();
+    let mut s = BamDepthStream::new(Config::default(), Limits::default()).unwrap();
+    for c in TARGETS_BED.chunks(1) {
+        s.push_targets(c).unwrap();
+    }
+    s.end_targets().unwrap();
+    for c in SAMPLE_BAM.chunks(1) {
+        s.push_alignments(c).unwrap();
+    }
+    s.end_alignments().unwrap();
+    assert_eq!(s.finish().unwrap().to_canonical_json_line(), expected);
+
+    // Early TargetBasesTooLarge failure during push_targets BEFORE end_targets, plus sticky poison.
+    let lim = Limits::new(1024 * 1024, 15, 1024 * 1024, 1000);
+    let mut s2 = BamDepthStream::new(Config::default(), lim).unwrap();
+    let err = s2.push_targets(TARGETS_BED).unwrap_err();
+    assert_eq!(err.kind_name(), "target_bases_too_large");
+    assert_eq!(err.exit_code(), 4);
+    assert_eq!(s2.push_targets(b"").unwrap_err().exit_code(), 3);
+    assert_eq!(s2.end_targets().unwrap_err().exit_code(), 3);
+
+    // Early TooManyRecords failure during push_targets BEFORE end_targets.
+    let lim_rec = Limits::new(1024 * 1024, 1024 * 1024, 1024 * 1024, 1);
+    let mut s3 = BamDepthStream::new(Config::default(), lim_rec).unwrap();
+    let err_rec = s3.push_targets(b"chr1\t0\t5\nchr1\t10\t15\n").unwrap_err();
+    assert_eq!(err_rec.kind_name(), "too_many_records");
+    assert_eq!(err_rec.exit_code(), 4);
+}

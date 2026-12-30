@@ -199,12 +199,14 @@ mod tests {
         let fasta = b">chr1 desc\r\nGGCC\r\nNNAA\r\n>chr2\nACGTACGT\n>empty\n>chr3\nTTUU\n";
         let fa_cfg = br#"{"format":"fasta"}"#;
         let single_fa = execute_seq_stats(fasta, fa_cfg).unwrap();
+        assert_eq!(run_stream(fasta, fa_cfg, b"{}", 1).unwrap(), single_fa);
         assert_eq!(run_stream(fasta, fa_cfg, b"{}", 13).unwrap(), single_fa);
         assert_eq!(run_stream(fasta, fa_cfg, b"{}", 65536).unwrap(), single_fa);
 
         let fastq = b"@r1\nACGTACGT\n+\nIIIIIIII\n@r2\r\nGGCC\r\n+\r\n!5?I\r\n@r3\n\n+\n\n";
         let fq_cfg = br#"{"format":"fastq"}"#;
         let single_fq = execute_seq_stats(fastq, fq_cfg).unwrap();
+        assert_eq!(run_stream(fastq, fq_cfg, b"{}", 1).unwrap(), single_fq);
         assert_eq!(run_stream(fastq, fq_cfg, b"{}", 13).unwrap(), single_fq);
         assert_eq!(run_stream(fastq, fq_cfg, b"{}", 65536).unwrap(), single_fq);
     }

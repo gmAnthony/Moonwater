@@ -144,23 +144,25 @@ mod tests {
         let decoded = decode_multi_inputs(&env).unwrap();
         let expected = execute_mod_pileup_merge(&decoded, b"{}").unwrap();
 
-        let status = stream_begin_slice(
-            STREAM_PORT_ORDER,
-            b"{}",
-            b"{}",
-            begin_mod_pileup_merge_stream,
-        );
-        assert_eq!(status, STATUS_OK);
-        for chunk in left.chunks(7) {
-            assert_eq!(stream_push_slice(b"left", chunk), STATUS_OK);
+        for (l_chunk, r_chunk) in [(7usize, 5usize), (1, 1)] {
+            let status = stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                b"{}",
+                begin_mod_pileup_merge_stream,
+            );
+            assert_eq!(status, STATUS_OK);
+            for chunk in left.chunks(l_chunk) {
+                assert_eq!(stream_push_slice(b"left", chunk), STATUS_OK);
+            }
+            assert_eq!(stream_end_port_slice(b"left"), STATUS_OK);
+            for chunk in right.chunks(r_chunk) {
+                assert_eq!(stream_push_slice(b"right", chunk), STATUS_OK);
+            }
+            assert_eq!(stream_end_port_slice(b"right"), STATUS_OK);
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            assert_eq!(output_bytes(), expected);
         }
-        assert_eq!(stream_end_port_slice(b"left"), STATUS_OK);
-        for chunk in right.chunks(5) {
-            assert_eq!(stream_push_slice(b"right", chunk), STATUS_OK);
-        }
-        assert_eq!(stream_end_port_slice(b"right"), STATUS_OK);
-        assert_eq!(stream_finish_abi(), STATUS_OK);
-        assert_eq!(output_bytes(), expected);
     }
 
     #[test]

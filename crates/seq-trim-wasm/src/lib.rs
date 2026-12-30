@@ -193,10 +193,13 @@ mod tests {
         let cfg = br#"{"adapter3Prime":"AGATCGGAAG","adapterMinOverlap":5,"minLength":6,"phredOffset":33,"qualityThreshold":20,"qualityTrimMode":"mott","trim5PrimeQuality":false,"trimLeft":0,"trimRight":0}"#;
         let input = b"@r1\nACGTACGTAGATCGGAAGTT\n+\nIIIIIIIIIIIIIIIIIIII\n@r2\r\nGGGCCCAAATTT\r\n+\r\nIIIIII!!!!!I\r\n@r3\nACG\n+\nIII\n";
         let single = execute_seq_trim(input, cfg).unwrap();
+        let (out_1, push_1) = run_stream(input, cfg, b"{}", 1).unwrap();
         let (out_13, push_13) = run_stream(input, cfg, b"{}", 13).unwrap();
         let (out_64k, push_64k) = run_stream(input, cfg, b"{}", 65536).unwrap();
+        assert_eq!(out_1, single);
         assert_eq!(out_13, single);
         assert_eq!(out_64k, single);
+        assert_eq!(push_1, single.len());
         assert_eq!(push_13, single.len());
         assert_eq!(push_64k, single.len());
     }

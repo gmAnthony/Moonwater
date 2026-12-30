@@ -31,6 +31,8 @@ pub enum ErrorKind {
     InvalidChrom,
     /// Position (column 2) is not a positive unsigned ASCII `u64` integer (`>= 1`).
     InvalidPos,
+    /// Variant identifier field (column 3) is empty or contains whitespace or non-printable ASCII.
+    InvalidId,
     /// Reference allele (column 4) is empty or contains whitespace or non-printable ASCII.
     InvalidRef,
     /// Alternate allele field (column 5) is empty, contains whitespace or non-printable ASCII,
@@ -40,10 +42,14 @@ pub enum ErrorKind {
     InvalidQual,
     /// Filter field (column 7) is empty or contains whitespace or non-printable ASCII.
     InvalidFilter,
+    /// INFO, FORMAT, or sample column is empty or contains invalid control/non-token bytes.
+    InvalidField,
     /// Input line exceeded [`crate::Limits::max_line_bytes`]. Rejected, never truncated.
     LineTooLong { limit: usize },
     /// Variant record count exceeded [`crate::Limits::max_records`]. Rejected, never truncated.
     TooManyRecords { limit: usize },
+    /// VCF header exceeded [`crate::Limits::max_header_bytes`] or [`crate::Limits::max_header_lines`].
+    HeaderTooLarge { limit: usize },
     /// Reader already returned an error and refuses to continue.
     AfterError,
 }
@@ -100,7 +106,9 @@ impl Error {
     pub fn is_limit(&self) -> bool {
         matches!(
             self.kind,
-            ErrorKind::LineTooLong { .. } | ErrorKind::TooManyRecords { .. }
+            ErrorKind::LineTooLong { .. }
+                | ErrorKind::TooManyRecords { .. }
+                | ErrorKind::HeaderTooLarge { .. }
         )
     }
 }
@@ -142,6 +150,9 @@ impl fmt::Display for Error {
             ErrorKind::InvalidPos => {
                 f.write_str("VCF POS field must be a positive unsigned ASCII u64 integer (>= 1)")?
             }
+            ErrorKind::InvalidId => f.write_str(
+                "VCF ID field must be non-empty printable ASCII without whitespace (0x21..=0x7E)",
+            )?,
             ErrorKind::InvalidRef => f.write_str(
                 "VCF REF field must be non-empty printable ASCII without whitespace (0x21..=0x7E)",
             )?,
@@ -154,11 +165,17 @@ impl fmt::Display for Error {
             ErrorKind::InvalidFilter => f.write_str(
                 "VCF FILTER field must be non-empty printable ASCII without whitespace (0x21..=0x7E)",
             )?,
+            ErrorKind::InvalidField => f.write_str(
+                "VCF INFO, FORMAT, or sample field is empty or contains invalid control bytes",
+            )?,
             ErrorKind::LineTooLong { limit } => {
                 write!(f, "input line exceeds the {limit}-byte limit")?
             }
             ErrorKind::TooManyRecords { limit } => {
                 write!(f, "VCF record count exceeds the {limit}-record limit")?
+            }
+            ErrorKind::HeaderTooLarge { limit } => {
+                write!(f, "VCF header exceeds the {limit}-byte or line limit")?
             }
             ErrorKind::AfterError => f.write_str("reader already failed; no further records")?,
         }

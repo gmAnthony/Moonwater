@@ -487,3 +487,141 @@ fn push_vcf_decoder_matches_errors_limits_and_callback_propagation() {
         Err(PushVcfError::Decode(e)) if e.kind() == ErrorKind::AfterError
     ));
 }
+
+#[test]
+fn crlf_max_line_bytes_and_header_id_field_duplicate_sample_checks() {
+    use moonwater_vcfio::{PushVcfDecoder, PushVcfError};
+
+    // Content length of the data line is 22 bytes: "chr1\t10\t.\tA\tG\t.\tPASS\t."
+    let data_line = b"chr1\t10\t.\tA\tG\t.\tPASS\t.";
+    assert_eq!(data_line.len(), 22);
+    let hdr = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let mut lf = hdr.to_vec();
+    lf.extend_from_slice(data_line);
+    lf.push(b'\n');
+    let mut crlf =
+        b"##fileformat=VCFv4.2\r\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\r\n".to_vec();
+    crlf.extend_from_slice(data_line);
+    crlf.extend_from_slice(b"\r\n");
+
+    let exact_hdr_len = b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO".len(); // 38
+    let exact = Limits::new(exact_hdr_len, 100);
+    let mut rec = VcfRecord::default();
+    assert!(VcfReader::with_limits(lf.as_slice(), exact)
+        .unwrap()
+        .read_record(&mut rec)
+        .unwrap());
+    assert!(VcfReader::with_limits(crlf.as_slice(), exact)
+        .unwrap()
+        .read_record(&mut rec)
+        .unwrap());
+
+    // Push parity at 1-byte and full-slice boundaries for CRLF at exact max_line_bytes.
+    for chunk_sz in [1usize, 7, crlf.len()] {
+        let mut dec = PushVcfDecoder::with_limits(exact);
+        let mut count = 0usize;
+        let mut cb = |_: &moonwater_vcfio::VcfHeader,
+                      _: &mut VcfRecord,
+                      _: &[u8],
+                      _: u64,
+                      _: u64|
+         -> Result<(), ()> {
+            count += 1;
+            Ok(())
+        };
+        for c in crlf.chunks(chunk_sz) {
+            dec.push(c, &mut cb).unwrap();
+        }
+        dec.finish(&mut cb).unwrap();
+        assert_eq!(count, 1, "chunk_sz={chunk_sz}");
+    }
+
+    // One byte tighter than header content rejects both LF and CRLF.
+    let too_small = Limits::new(exact_hdr_len - 1, 100);
+    assert!(matches!(
+        VcfReader::with_limits(lf.as_slice(), too_small)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::LineTooLong { .. }
+    ));
+    assert!(matches!(
+        VcfReader::with_limits(crlf.as_slice(), too_small)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::LineTooLong { .. }
+    ));
+
+    // Exact cap on data line with trailing `\rX\n` must fail closed.
+    let hdr_short = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let mut cr_x = hdr_short.to_vec();
+    cr_x.extend_from_slice(b"chr1\t10\t.\tA\tG\t.\tPASS\t.");
+    cr_x.extend_from_slice(&vec![b'x'; exact_hdr_len - 22]);
+    cr_x.extend_from_slice(b"\rX\n");
+    let mut r_crx = VcfReader::with_limits(cr_x.as_slice(), exact).unwrap();
+    assert!(matches!(
+        r_crx.read_record(&mut rec).unwrap_err().kind(),
+        ErrorKind::LineTooLong { .. }
+    ));
+
+    // Duplicate #CHROM sample IDs rejected globally (A2).
+    let dup_sample =
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS1\n";
+    assert_eq!(
+        VcfReader::new(dup_sample.as_slice()).err().unwrap().kind(),
+        ErrorKind::InvalidHeader
+    );
+
+    // Invalid ID token (space) rejected.
+    let bad_id = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\trs 1\tA\tG\t.\tPASS\t.\n";
+    let mut r_id = VcfReader::new(bad_id.as_slice()).unwrap();
+    assert_eq!(
+        r_id.read_record(&mut rec).unwrap_err().kind(),
+        ErrorKind::InvalidId
+    );
+
+    // Empty INFO field and control byte in sample rejected with InvalidField.
+    let empty_info = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\t\n";
+    let mut r_info = VcfReader::new(empty_info.as_slice()).unwrap();
+    assert_eq!(
+        r_info.read_record(&mut rec).unwrap_err().kind(),
+        ErrorKind::InvalidField
+    );
+
+    let ctrl_sample = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t10\t.\tA\tG\t.\tPASS\t.\tGT\t0/\x01\n";
+    let mut r_ctrl = VcfReader::new(ctrl_sample.as_slice()).unwrap();
+    assert_eq!(
+        r_ctrl.read_record(&mut rec).unwrap_err().kind(),
+        ErrorKind::InvalidField
+    );
+
+    // HeaderTooLarge (bytes and lines) enforced in both pull and push.
+    let lim_bytes = Limits::default().with_max_header_bytes(25);
+    assert!(matches!(
+        VcfReader::with_limits(hdr.as_slice(), lim_bytes)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::HeaderTooLarge { limit: 25 }
+    ));
+    let lim_lines = Limits::default().with_max_header_lines(1);
+    assert!(matches!(
+        VcfReader::with_limits(hdr.as_slice(), lim_lines)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::HeaderTooLarge { limit: 1 }
+    ));
+    let mut dec = PushVcfDecoder::with_limits(lim_lines);
+    let mut noop = |_: &moonwater_vcfio::VcfHeader,
+                    _: &mut VcfRecord,
+                    _: &[u8],
+                    _: u64,
+                    _: u64|
+     -> Result<(), ()> { Ok(()) };
+    assert!(matches!(
+        dec.push(hdr, &mut noop),
+        Err(PushVcfError::Decode(e)) if e.kind() == ErrorKind::HeaderTooLarge { limit: 1 }
+    ));
+}

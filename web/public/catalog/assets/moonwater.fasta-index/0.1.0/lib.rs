@@ -92,11 +92,13 @@ pub enum ErrorKind {
     InvalidSequenceName,
     DuplicateSequenceName,
     EmptySequence,
+    InvalidSequenceByte,
     InconsistentLineWidth,
     BlankLineInSequence,
     LineTooLong { limit: usize },
     TooManyRecords { limit: usize },
     Overflow,
+    AfterError,
     Io,
 }
 
@@ -157,11 +159,13 @@ impl Error {
             ErrorKind::InvalidSequenceName => "invalid_sequence_name",
             ErrorKind::DuplicateSequenceName => "duplicate_sequence_name",
             ErrorKind::EmptySequence => "empty_sequence",
+            ErrorKind::InvalidSequenceByte => "invalid_sequence_byte",
             ErrorKind::InconsistentLineWidth => "inconsistent_line_width",
             ErrorKind::BlankLineInSequence => "blank_line_in_sequence",
             ErrorKind::LineTooLong { .. } => "line_too_long",
             ErrorKind::TooManyRecords { .. } => "too_many_records",
             ErrorKind::Overflow => "overflow",
+            ErrorKind::AfterError => "after_error",
             ErrorKind::Io => "io_error",
         }
     }
@@ -226,6 +230,7 @@ pub struct FastaIndexStream {
     seen_names: HashSet<String>,
     active: Option<ActiveContig>,
     report: FastaIndexReport,
+    failed: bool,
     finished: bool,
 }
 
@@ -242,11 +247,20 @@ impl FastaIndexStream {
             seen_names: HashSet::new(),
             active: None,
             report: FastaIndexReport::default(),
+            failed: false,
             finished: false,
         }
     }
 
     pub fn push<W: Write>(&mut self, chunk: &[u8], out: &mut W) -> Result<(), Error> {
+        if self.failed {
+            return Err(Error::new(
+                ErrorKind::AfterError,
+                "fasta-index stream cannot continue after a previous error",
+                None,
+                None,
+            ));
+        }
         if self.finished {
             return Err(Error::new(
                 ErrorKind::InvalidConfig,
@@ -255,6 +269,14 @@ impl FastaIndexStream {
                 None,
             ));
         }
+        let res = self.push_inner(chunk, out);
+        if res.is_err() {
+            self.failed = true;
+        }
+        res
+    }
+
+    fn push_inner<W: Write>(&mut self, chunk: &[u8], out: &mut W) -> Result<(), Error> {
         if !self.checked_magic {
             let need = 6usize.saturating_sub(self.magic_probe.len());
             let take = need.min(chunk.len());
@@ -265,38 +287,42 @@ impl FastaIndexStream {
             }
         }
 
+        let cap = self.limits.max_line_bytes;
         let mut start = 0usize;
         while start < chunk.len() {
             if let Some(rel) = chunk[start..].iter().position(|&b| b == b'\n') {
                 let end = start + rel + 1;
                 if self.buf.is_empty() {
                     let line = &chunk[start..end];
+                    let without_lf = &line[..line.len() - 1];
+                    let content = without_lf.strip_suffix(b"\r").unwrap_or(without_lf);
                     self.line_num += 1;
-                    if line.len() > self.limits.max_line_bytes {
+                    if content.len() > cap {
                         return Err(Error::new(
-                            ErrorKind::LineTooLong {
-                                limit: self.limits.max_line_bytes,
-                            },
-                            format!(
-                                "line {} exceeds max_line_bytes ({})",
-                                self.line_num, self.limits.max_line_bytes
-                            ),
+                            ErrorKind::LineTooLong { limit: cap },
+                            format!("line {} exceeds max_line_bytes ({cap})", self.line_num),
                             Some(self.line_num),
                             None,
                         ));
                     }
                     self.process_line(line, true, out)?;
                 } else {
-                    if self.buf.len() + (end - start) > self.limits.max_line_bytes {
+                    let seg = &chunk[start..end - 1];
+                    let trailing_cr = (!seg.is_empty() && seg[seg.len() - 1] == b'\r')
+                        || (seg.is_empty() && self.buf.last() == Some(&b'\r'));
+                    let raw_len = self.buf.len().checked_add(seg.len()).ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::LineTooLong { limit: cap },
+                            format!("line {} exceeds max_line_bytes ({cap})", self.line_num + 1),
+                            Some(self.line_num + 1),
+                            None,
+                        )
+                    })?;
+                    let eff_len = raw_len - usize::from(trailing_cr);
+                    if eff_len > cap {
                         return Err(Error::new(
-                            ErrorKind::LineTooLong {
-                                limit: self.limits.max_line_bytes,
-                            },
-                            format!(
-                                "line {} exceeds max_line_bytes ({})",
-                                self.line_num + 1,
-                                self.limits.max_line_bytes
-                            ),
+                            ErrorKind::LineTooLong { limit: cap },
+                            format!("line {} exceeds max_line_bytes ({cap})", self.line_num + 1),
                             Some(self.line_num + 1),
                             None,
                         ));
@@ -312,16 +338,23 @@ impl FastaIndexStream {
                 start = end;
             } else {
                 let rem = &chunk[start..];
-                if self.buf.len() + rem.len() > self.limits.max_line_bytes {
+                let new_len = self.buf.len().checked_add(rem.len()).ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::LineTooLong { limit: cap },
+                        format!("line {} exceeds max_line_bytes ({cap})", self.line_num + 1),
+                        Some(self.line_num + 1),
+                        None,
+                    )
+                })?;
+                let allowed = new_len <= cap
+                    || (cap < usize::MAX
+                        && new_len == cap + 1
+                        && !rem.is_empty()
+                        && rem[rem.len() - 1] == b'\r');
+                if !allowed {
                     return Err(Error::new(
-                        ErrorKind::LineTooLong {
-                            limit: self.limits.max_line_bytes,
-                        },
-                        format!(
-                            "line {} exceeds max_line_bytes ({})",
-                            self.line_num + 1,
-                            self.limits.max_line_bytes
-                        ),
+                        ErrorKind::LineTooLong { limit: cap },
+                        format!("line {} exceeds max_line_bytes ({cap})", self.line_num + 1),
                         Some(self.line_num + 1),
                         None,
                     ));
@@ -334,6 +367,14 @@ impl FastaIndexStream {
     }
 
     pub fn finish<W: Write>(mut self, out: &mut W) -> Result<FastaIndexReport, Error> {
+        if self.failed {
+            return Err(Error::new(
+                ErrorKind::AfterError,
+                "fasta-index stream cannot finish after a previous error",
+                None,
+                None,
+            ));
+        }
         if self.finished {
             return Err(Error::new(
                 ErrorKind::InvalidConfig,
@@ -518,6 +559,19 @@ impl FastaIndexStream {
             ));
         }
 
+        if let Some(col) = content.iter().position(|&b| !(0x21..=0x7E).contains(&b)) {
+            return Err(Error::new(
+                ErrorKind::InvalidSequenceByte,
+                format!(
+                    "line {}: invalid FASTA sequence byte at column {} (expected printable ASCII 0x21..=0x7E)",
+                    self.line_num,
+                    col + 1
+                ),
+                Some(self.line_num),
+                Some(contig.record_idx),
+            ));
+        }
+
         let bases = content.len() as u64;
         match (contig.line_bases, contig.line_width) {
             (None, None) => {
@@ -657,6 +711,43 @@ impl<'a> JsonParser<'a> {
         }
     }
 
+    fn parse_hex4(&mut self) -> Result<u16, Error> {
+        if self.pos + 4 > self.bytes.len() {
+            return Err(Error::new(
+                ErrorKind::InvalidConfig,
+                "invalid config: incomplete \\u escape",
+                None,
+                None,
+            ));
+        }
+        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4]).map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidConfig,
+                "invalid config: invalid \\u escape",
+                None,
+                None,
+            )
+        })?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::new(
+                ErrorKind::InvalidConfig,
+                "invalid config: invalid \\u hex digit",
+                None,
+                None,
+            ));
+        }
+        let code = u16::from_str_radix(hex, 16).map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidConfig,
+                "invalid config: invalid \\u hex escape",
+                None,
+                None,
+            )
+        })?;
+        self.pos += 4;
+        Ok(code)
+    }
+
     fn parse_string(&mut self) -> Result<String, Error> {
         self.expect(b'"')?;
         let mut out = Vec::new();
@@ -689,9 +780,62 @@ impl<'a> JsonParser<'a> {
                         b'"' => out.push(b'"'),
                         b'\\' => out.push(b'\\'),
                         b'/' => out.push(b'/'),
+                        b'b' => out.push(0x08),
+                        b'f' => out.push(0x0C),
                         b'n' => out.push(b'\n'),
                         b'r' => out.push(b'\r'),
                         b't' => out.push(b'\t'),
+                        b'u' => {
+                            let hi = self.parse_hex4()?;
+                            let ch = if (0xD800..=0xDBFF).contains(&hi) {
+                                if !self.bytes[self.pos..].starts_with(b"\\u") {
+                                    return Err(Error::new(
+                                        ErrorKind::InvalidConfig,
+                                        "invalid config: unpaired UTF-16 high surrogate",
+                                        None,
+                                        None,
+                                    ));
+                                }
+                                self.pos += 2;
+                                let lo = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&lo) {
+                                    return Err(Error::new(
+                                        ErrorKind::InvalidConfig,
+                                        "invalid config: invalid UTF-16 low surrogate",
+                                        None,
+                                        None,
+                                    ));
+                                }
+                                let code = 0x10000
+                                    + (((u32::from(hi) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                                char::from_u32(code).ok_or_else(|| {
+                                    Error::new(
+                                        ErrorKind::InvalidConfig,
+                                        "invalid config: invalid unicode codepoint",
+                                        None,
+                                        None,
+                                    )
+                                })?
+                            } else if (0xDC00..=0xDFFF).contains(&hi) {
+                                return Err(Error::new(
+                                    ErrorKind::InvalidConfig,
+                                    "invalid config: unexpected UTF-16 low surrogate",
+                                    None,
+                                    None,
+                                ));
+                            } else {
+                                char::from_u32(u32::from(hi)).ok_or_else(|| {
+                                    Error::new(
+                                        ErrorKind::InvalidConfig,
+                                        "invalid config: invalid unicode codepoint",
+                                        None,
+                                        None,
+                                    )
+                                })?
+                            };
+                            let mut buf = [0u8; 4];
+                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        }
                         _ => {
                             return Err(Error::new(
                                 ErrorKind::InvalidConfig,

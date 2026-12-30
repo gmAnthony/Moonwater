@@ -258,6 +258,10 @@ mod tests {
             let s_64k = run_stream(bed, bam, cfg, b"{}", 65536).expect(label);
             assert_eq!(s_13, expected, "{label}: 13B mismatch");
             assert_eq!(s_64k, expected, "{label}: 64KiB mismatch");
+            if label == "default" {
+                let s_1 = run_stream(bed, bam, cfg, b"{}", 1).expect(label);
+                assert_eq!(s_1, expected, "{label}: 1B mismatch");
+            }
         }
 
         let (st, body) = run_stream(GENES_NO_CHR_BED, SAMPLE_BAM, b"{}", b"{}", 13).unwrap_err();

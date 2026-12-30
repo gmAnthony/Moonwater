@@ -25,22 +25,25 @@
 
 mod error;
 pub mod genome;
+mod push;
 mod reader;
 mod record;
 mod writer;
 
 pub use error::{Error, ErrorKind};
 pub use genome::{normalize_chrom, Genome, GenomeError, GenomeErrorKind};
+pub use push::{PushBedDecoder, PushBedError};
 pub use reader::BedReader;
 pub use record::BedRecord;
 pub use writer::{write_bed3, write_bed_with_extra, write_record};
 
-/// Execution limits for [`BedReader`]. These bound memory and record count;
-/// they never silently truncate or alter valid scientific results.
+/// Execution limits for [`BedReader`] and [`PushBedDecoder`]. These bound memory
+/// and record count; they never silently truncate or alter valid scientific results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Maximum bytes allowed for a single input line (excluding `\n`; a trailing
-    /// `\r` may count). Larger lines fail with [`ErrorKind::LineTooLong`].
+    /// Maximum content bytes allowed for a single input line (excluding `\n` and
+    /// any single trailing `\r` immediately before `\n` or EOF). Larger lines
+    /// fail with [`ErrorKind::LineTooLong`].
     pub max_line_bytes: usize,
     /// Maximum number of interval records permitted. Exceeding this limit fails
     /// with [`ErrorKind::TooManyRecords`].

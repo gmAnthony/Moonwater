@@ -45,12 +45,20 @@ pub use record::VcfRecord;
 /// they never silently truncate or alter valid scientific results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Maximum bytes allowed for a single input line (excluding `\n`; a trailing
-    /// `\r` may count). Larger lines fail with [`ErrorKind::LineTooLong`].
+    /// Maximum content bytes allowed for a single input line (excluding `\n` and
+    /// any single trailing `\r` immediately before `\n` or EOF). Larger lines
+    /// fail with [`ErrorKind::LineTooLong`].
     pub max_line_bytes: usize,
     /// Maximum number of variant records permitted. Exceeding this limit fails
     /// with [`ErrorKind::TooManyRecords`].
     pub max_records: usize,
+    /// Maximum cumulative bytes retained across `##fileformat`, `##...`, and
+    /// `#CHROM` header lines (counting 1 newline byte per line). Exceeding this
+    /// limit fails with [`ErrorKind::HeaderTooLarge`].
+    pub max_header_bytes: usize,
+    /// Maximum number of header lines (`##fileformat`, `##...`, and `#CHROM`).
+    /// Exceeding this limit fails with [`ErrorKind::HeaderTooLarge`].
+    pub max_header_lines: usize,
 }
 
 impl Limits {
@@ -58,12 +66,28 @@ impl Limits {
     pub const DEFAULT_MAX_LINE_BYTES: usize = 1024 * 1024;
     /// Default maximum variant record count (50,000,000).
     pub const DEFAULT_MAX_RECORDS: usize = 50_000_000;
+    /// Default maximum cumulative header bytes (64 MiB).
+    pub const DEFAULT_MAX_HEADER_BYTES: usize = 64 * 1024 * 1024;
+    /// Default maximum header line count (1,000,000).
+    pub const DEFAULT_MAX_HEADER_LINES: usize = 1_000_000;
 
     pub const fn new(max_line_bytes: usize, max_records: usize) -> Self {
         Self {
             max_line_bytes,
             max_records,
+            max_header_bytes: Self::DEFAULT_MAX_HEADER_BYTES,
+            max_header_lines: Self::DEFAULT_MAX_HEADER_LINES,
         }
+    }
+
+    pub const fn with_max_header_bytes(mut self, max_header_bytes: usize) -> Self {
+        self.max_header_bytes = max_header_bytes;
+        self
+    }
+
+    pub const fn with_max_header_lines(mut self, max_header_lines: usize) -> Self {
+        self.max_header_lines = max_header_lines;
+        self
     }
 }
 

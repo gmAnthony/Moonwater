@@ -199,4 +199,72 @@ mod tests {
             assert_eq!(streamed, oneshot, "chunk={chunk}");
         }
     }
+
+    #[test]
+    fn maps_config_input_limit_port_order_and_mwi2_errors() {
+        use moonwater_wasm_abi::{decode_multi_inputs, STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT};
+
+        // Malformed MWI2 envelope rejected.
+        assert!(decode_multi_inputs(b"BAD!").is_err());
+
+        // Missing/duplicate/unknown ports & bad config -> STATUS_CONFIG.
+        assert_eq!(
+            execute_bam_longread_qc(&[], b"{}").unwrap_err().status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bam_longread_qc(
+                &[("alignments", SAMPLE_BAM), ("alignments", SAMPLE_BAM)],
+                b"{}"
+            )
+            .unwrap_err()
+            .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bam_longread_qc(&[("alignments", SAMPLE_BAM), ("bogus", b"")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bam_longread_qc(&[("alignments", SAMPLE_BAM)], b"{\"unknown\":1}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+
+        // Bad BAM input -> STATUS_INPUT.
+        assert_eq!(
+            execute_bam_longread_qc(&[("alignments", b"NOT_BAM")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+
+        // Tight StreamMeta limit -> STATUS_LIMIT.
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                br#"{"maxRecords":1}"#,
+                begin_bam_longread_qc_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"targets", TARGETS_BED), STATUS_LIMIT);
+
+        // Wrong port / premature finish -> STATUS_CONFIG.
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                b"{}",
+                begin_bam_longread_qc_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+    }
 }

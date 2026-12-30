@@ -4,7 +4,7 @@ use crate::error::{Error, ErrorKind};
 use crate::record::{is_valid_chrom, BedRecord};
 use crate::Limits;
 
-const MAGIC_LEN: usize = 6;
+pub(crate) const MAGIC_LEN: usize = 6;
 
 /// Streaming plain-text BED3+ reader over any [`std::io::BufRead`].
 ///
@@ -210,20 +210,28 @@ impl<R: BufRead> BedReader<R> {
             any = true;
             let slice = &self.prefix[self.prefix_pos..self.prefix_len];
             let newline = slice.iter().position(|&b| b == b'\n');
-            let take = newline.unwrap_or(slice.len());
-            if take > cap {
-                return Err(LineReadError::TooLong);
-            }
-            self.line_buf.extend_from_slice(&slice[..take]);
-            match newline {
-                Some(i) => {
-                    self.prefix_pos += i + 1;
-                    strip_trailing_cr(&mut self.line_buf);
-                    return Ok(true);
+            if let Some(i) = newline {
+                let trailing_cr = i > 0 && slice[i - 1] == b'\r';
+                let eff_len = i - usize::from(trailing_cr);
+                if eff_len > cap {
+                    return Err(LineReadError::TooLong);
                 }
-                None => {
-                    self.prefix_pos = self.prefix_len;
+                self.line_buf.extend_from_slice(&slice[..i]);
+                self.prefix_pos += i + 1;
+                strip_trailing_cr(&mut self.line_buf);
+                return Ok(true);
+            } else {
+                let take = slice.len();
+                let allowed = take <= cap
+                    || (cap < usize::MAX
+                        && take == cap + 1
+                        && take > 0
+                        && slice[take - 1] == b'\r');
+                if !allowed {
+                    return Err(LineReadError::TooLong);
                 }
+                self.line_buf.extend_from_slice(slice);
+                self.prefix_pos = self.prefix_len;
             }
         }
 
@@ -237,22 +245,38 @@ impl<R: BufRead> BedReader<R> {
             }
             any = true;
             let newline = find_newline(buf);
-            let take = newline.unwrap_or(buf.len());
-            let new_len = self
-                .line_buf
-                .len()
-                .checked_add(take)
-                .ok_or(LineReadError::TooLong)?;
-            if new_len > cap {
-                return Err(LineReadError::TooLong);
-            }
-            self.line_buf.extend_from_slice(&buf[..take]);
-            match newline {
-                Some(i) => {
-                    self.inner.consume(i + 1);
-                    break;
+            if let Some(i) = newline {
+                let trailing_cr = (i > 0 && buf[i - 1] == b'\r')
+                    || (i == 0 && self.line_buf.last() == Some(&b'\r'));
+                let eff_len = self
+                    .line_buf
+                    .len()
+                    .checked_add(i)
+                    .ok_or(LineReadError::TooLong)?
+                    - usize::from(trailing_cr);
+                if eff_len > cap {
+                    return Err(LineReadError::TooLong);
                 }
-                None => self.inner.consume(take),
+                self.line_buf.extend_from_slice(&buf[..i]);
+                self.inner.consume(i + 1);
+                break;
+            } else {
+                let take = buf.len();
+                let new_len = self
+                    .line_buf
+                    .len()
+                    .checked_add(take)
+                    .ok_or(LineReadError::TooLong)?;
+                let allowed = new_len <= cap
+                    || (cap < usize::MAX
+                        && new_len == cap + 1
+                        && take > 0
+                        && buf[take - 1] == b'\r');
+                if !allowed {
+                    return Err(LineReadError::TooLong);
+                }
+                self.line_buf.extend_from_slice(buf);
+                self.inner.consume(take);
             }
         }
         strip_trailing_cr(&mut self.line_buf);
@@ -387,7 +411,7 @@ pub(crate) fn looks_compressed(prefix: &[u8]) -> bool {
 }
 
 /// Standard UCSC BED header/comment lines skipped deterministically.
-fn is_comment_or_ucsc_header(line: &[u8]) -> bool {
+pub(crate) fn is_comment_or_ucsc_header(line: &[u8]) -> bool {
     line.starts_with(b"#")
         || line == b"track"
         || line.starts_with(b"track ")
@@ -397,13 +421,13 @@ fn is_comment_or_ucsc_header(line: &[u8]) -> bool {
         || line.starts_with(b"browser\t")
 }
 
-struct ParsedBed3<'a> {
-    chrom: &'a [u8],
-    start: u64,
-    end: u64,
+pub(crate) struct ParsedBed3<'a> {
+    pub(crate) chrom: &'a [u8],
+    pub(crate) start: u64,
+    pub(crate) end: u64,
 }
 
-fn parse_bed3_line(line: &[u8]) -> Result<ParsedBed3<'_>, ErrorKind> {
+pub(crate) fn parse_bed3_line(line: &[u8]) -> Result<ParsedBed3<'_>, ErrorKind> {
     let mut fields = line.split(|&b| b == b'\t');
     let chrom = match fields.next() {
         Some(f) => f,

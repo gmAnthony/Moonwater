@@ -24,7 +24,7 @@ Single-pass streaming plain-text FASTA `.fai` index builder emitting the exact 5
 - **`OFFSET`:** Exact 0-based raw byte offset immediately following the header line's newline (counting `\r` bytes verbatim on CRLF files).
 - **`LINEBASES`:** Base byte count on the first sequence line (`0` for an empty 0-bp record when `allowEmptySequences: true`).
 - **`LINEWIDTH`:** Raw byte width of the first sequence line including its line terminator (`\n` = `+1`, `\r\n` = `+2`, `0` for a 0-bp record, or `LINEBASES` if a single sequence line ends at EOF without a newline).
-- **Random-access invariant (fail closed):** Every non-final sequence line of a contig must share identical `LINEBASES` and `LINEWIDTH` (mixing LF/CRLF or inconsistent interior wrapping fails closed with `inconsistent_line_width`). Blank lines inside a sequence record fail closed (`blank_line_in_sequence`).
+- **Random-access invariant (fail closed):** Every sequence line byte must be printable non-whitespace ASCII (`0x21..=0x7E`); whitespace, control bytes, and non-ASCII bytes fail closed with `invalid_sequence_byte`. Every non-final sequence line of a contig must share identical `LINEBASES` and `LINEWIDTH` (mixing LF/CRLF or inconsistent interior wrapping fails closed with `inconsistent_line_width`). Blank lines inside a sequence record fail closed (`blank_line_in_sequence`).
 
 ## Scientific Configuration (`schema.moonwater.fasta-index.v1`)
 
@@ -35,6 +35,6 @@ Single-pass streaming plain-text FASTA `.fai` index builder emitting the exact 5
 ## Error Contract (Exit Codes)
 
 - `1` (`io_error`): I/O error reading FASTA or writing `.fai`.
-- `2` (invalid input): `compressed_input`, `invalid_utf8`, `missing_fasta_header`, `empty_sequence_name`, `invalid_sequence_name`, `duplicate_sequence_name`, `empty_sequence`, `inconsistent_line_width`, `blank_line_in_sequence`.
+- `2` (invalid input): `compressed_input`, `invalid_utf8`, `missing_fasta_header`, `empty_sequence_name`, `invalid_sequence_name`, `duplicate_sequence_name`, `empty_sequence`, `invalid_sequence_byte`, `inconsistent_line_width`, `blank_line_in_sequence`.
 - `3` (`invalid_config`): malformed JSON, duplicate/unknown config key, or invalid value type.
 - `4` (limit): `line_too_long`, `too_many_records`, `overflow`.

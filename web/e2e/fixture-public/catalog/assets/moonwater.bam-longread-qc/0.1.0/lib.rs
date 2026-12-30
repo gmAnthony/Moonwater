@@ -38,7 +38,7 @@ use moonwater_bamio::{
 };
 use moonwater_bedio::{
     normalize_chrom, BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind,
-    Limits as BedIoLimits,
+    Limits as BedIoLimits, PushBedDecoder, PushBedError,
 };
 
 pub use moonwater_bamio::{
@@ -177,6 +177,7 @@ impl Limits {
 pub enum Error {
     InvalidConfig(String),
     ChromNamingMismatch,
+    Overflow,
     Bam(BamError),
     Bed(BedIoError),
     Io(io::Error),
@@ -205,6 +206,7 @@ impl Error {
         match self {
             Error::InvalidConfig(_) => 3,
             Error::ChromNamingMismatch => 2,
+            Error::Overflow => 4,
             Error::Bam(err) => err.exit_code(),
             Error::Bed(err) => match err.kind() {
                 BedIoErrorKind::LineTooLong { .. } | BedIoErrorKind::TooManyRecords { .. } => 4,
@@ -219,6 +221,7 @@ impl Error {
         match self {
             Error::InvalidConfig(_) => "invalid_config",
             Error::ChromNamingMismatch => "chrom_naming_mismatch",
+            Error::Overflow => "overflow",
             Error::Bam(err) => err.kind_name(),
             Error::Bed(err) => match err.kind() {
                 BedIoErrorKind::CompressedInput => "compressed_bed_input",
@@ -247,6 +250,7 @@ impl Error {
 
     pub fn is_limit(&self) -> bool {
         match self {
+            Error::Overflow => true,
             Error::Bam(err) => err.is_limit(),
             Error::Bed(err) => matches!(
                 err.kind(),
@@ -265,6 +269,7 @@ impl fmt::Display for Error {
                 f,
                 "chromosome naming mismatch detected between BED targets and BAM header (e.g. chr1 vs 1); harmonize contig names or set chromMismatchPolicy to \"ignore\""
             ),
+            Error::Overflow => write!(f, "exact integer counter or base total overflowed u64"),
             Error::Bam(err) => fmt::Display::fmt(err, f),
             Error::Bed(err) => fmt::Display::fmt(err, f),
             Error::Io(err) => write!(f, "I/O error: {err}"),
@@ -446,16 +451,25 @@ struct RawTargetSet {
 }
 
 impl RawTargetSet {
-    fn from_bed_bytes(bytes: &[u8], limits: BedIoLimits) -> Result<Option<Self>, Error> {
-        let mut reader = BedReader::with_limits(bytes, limits);
+    fn from_bed_reader<R: io::BufRead>(
+        reader: R,
+        limits: BedIoLimits,
+    ) -> Result<Option<Self>, Error> {
+        let mut bed_reader = BedReader::with_limits(reader, limits);
         let mut rec = BedRecord::default();
         let mut by_chrom: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
-        while reader.read_record(&mut rec)? {
+        while bed_reader.read_record(&mut rec)? {
             by_chrom
                 .entry(rec.chrom.clone())
                 .or_default()
                 .push((rec.start, rec.end));
         }
+        Self::from_by_chrom(by_chrom)
+    }
+
+    fn from_by_chrom(
+        mut by_chrom: BTreeMap<String, Vec<(u64, u64)>>,
+    ) -> Result<Option<Self>, Error> {
         if by_chrom.is_empty() {
             return Ok(None);
         }
@@ -475,7 +489,8 @@ impl RawTargetSet {
                 merged.push((s, e));
             }
             for &(s, e) in &merged {
-                target_span_bp = target_span_bp.saturating_add(e - s);
+                let len = e.checked_sub(s).ok_or(Error::Overflow)?;
+                target_span_bp = target_span_bp.checked_add(len).ok_or(Error::Overflow)?;
             }
             *intervals = merged;
         }
@@ -526,15 +541,15 @@ struct BoundTargetIndex {
 
 impl BoundTargetIndex {
     #[inline]
-    fn overlap_bp(&self, ref_id: usize, read_start: u64, read_end: u64) -> u64 {
+    fn overlap_bp(&self, ref_id: usize, read_start: u64, read_end: u64) -> Result<u64, Error> {
         if read_end <= read_start {
-            return 0;
+            return Ok(0);
         }
         let Some(intervals) = self.by_ref.get(ref_id) else {
-            return 0;
+            return Ok(0);
         };
         if intervals.is_empty() {
-            return 0;
+            return Ok(0);
         }
         let mut idx = intervals.partition_point(|&(_, end)| end <= read_start);
         let mut total: u64 = 0;
@@ -546,11 +561,11 @@ impl BoundTargetIndex {
             let ov_s = s.max(read_start);
             let ov_e = e.min(read_end);
             if ov_e > ov_s {
-                total = total.saturating_add(ov_e - ov_s);
+                total = total.checked_add(ov_e - ov_s).ok_or(Error::Overflow)?;
             }
             idx += 1;
         }
-        total
+        Ok(total)
     }
 }
 
@@ -628,8 +643,8 @@ impl QcAccumulator {
         }
 
         let len = u64::from(rec.l_seq());
-        self.read_count += 1;
-        self.total_bases = self.total_bases.saturating_add(len);
+        self.read_count = self.read_count.checked_add(1).ok_or(Error::Overflow)?;
+        self.total_bases = self.total_bases.checked_add(len).ok_or(Error::Overflow)?;
         if len < self.min_length {
             self.min_length = len;
         }
@@ -637,15 +652,21 @@ impl QcAccumulator {
             self.max_length = len;
         }
         if (len as usize) < HIST_FAST_LEN {
-            self.hist_fast[len as usize] += 1;
+            let slot = &mut self.hist_fast[len as usize];
+            *slot = slot.checked_add(1).ok_or(Error::Overflow)?;
         } else {
-            *self.hist_long.entry(len).or_insert(0) += 1;
+            let slot = self.hist_long.entry(len).or_insert(0);
+            *slot = slot.checked_add(1).ok_or(Error::Overflow)?;
         }
 
         for (i, &thr) in self.config.length_thresholds.iter().enumerate() {
             if len >= thr {
-                self.threshold_counts[i] += 1;
-                self.threshold_bases[i] = self.threshold_bases[i].saturating_add(len);
+                self.threshold_counts[i] = self.threshold_counts[i]
+                    .checked_add(1)
+                    .ok_or(Error::Overflow)?;
+                self.threshold_bases[i] = self.threshold_bases[i]
+                    .checked_add(len)
+                    .ok_or(Error::Overflow)?;
             } else {
                 // Thresholds are strictly ascending.
                 break;
@@ -660,17 +681,26 @@ impl QcAccumulator {
             if !saw_hp && field.tag == *b"HP" {
                 if let AuxValue::Int(v) = field.value {
                     saw_hp = true;
-                    self.hp_tagged_reads += 1;
+                    self.hp_tagged_reads =
+                        self.hp_tagged_reads.checked_add(1).ok_or(Error::Overflow)?;
                     match v {
-                        1 => self.hp1_reads += 1,
-                        2 => self.hp2_reads += 1,
-                        _ => self.hp_other_reads += 1,
+                        1 => {
+                            self.hp1_reads = self.hp1_reads.checked_add(1).ok_or(Error::Overflow)?
+                        }
+                        2 => {
+                            self.hp2_reads = self.hp2_reads.checked_add(1).ok_or(Error::Overflow)?
+                        }
+                        _ => {
+                            self.hp_other_reads =
+                                self.hp_other_reads.checked_add(1).ok_or(Error::Overflow)?
+                        }
                     }
                 }
             } else if !saw_ps && field.tag == *b"PS" {
                 if let AuxValue::Int(_) = field.value {
                     saw_ps = true;
-                    self.ps_tagged_reads += 1;
+                    self.ps_tagged_reads =
+                        self.ps_tagged_reads.checked_add(1).ok_or(Error::Overflow)?;
                 }
             }
             if saw_hp && saw_ps {
@@ -679,12 +709,12 @@ impl QcAccumulator {
         }
 
         if rec.is_unmapped() {
-            self.unmapped_reads += 1;
+            self.unmapped_reads = self.unmapped_reads.checked_add(1).ok_or(Error::Overflow)?;
             return Ok(());
         }
 
-        self.mapped_reads += 1;
-        self.mapped_bases = self.mapped_bases.saturating_add(len);
+        self.mapped_reads = self.mapped_reads.checked_add(1).ok_or(Error::Overflow)?;
+        self.mapped_bases = self.mapped_bases.checked_add(len).ok_or(Error::Overflow)?;
 
         let passes_mapq =
             self.config.min_mapq == 0 || (rec.mapq() != 255 && rec.mapq() >= self.config.min_mapq);
@@ -692,25 +722,45 @@ impl QcAccumulator {
             return Ok(());
         }
 
-        self.mapped_qc_pass_reads += 1;
-        self.mapped_qc_pass_bases = self.mapped_qc_pass_bases.saturating_add(len);
+        self.mapped_qc_pass_reads = self
+            .mapped_qc_pass_reads
+            .checked_add(1)
+            .ok_or(Error::Overflow)?;
+        self.mapped_qc_pass_bases = self
+            .mapped_qc_pass_bases
+            .checked_add(len)
+            .ok_or(Error::Overflow)?;
 
         if let Some(target_idx) = targets {
             let mut ref_consumed: u64 = 0;
             for (op, op_len) in rec.effective_cigar_ops()? {
                 if op.consumes_reference() {
-                    ref_consumed = ref_consumed.saturating_add(u64::from(op_len));
+                    ref_consumed = ref_consumed
+                        .checked_add(u64::from(op_len))
+                        .ok_or(Error::Overflow)?;
                 }
             }
             let read_start = rec.pos() as u64;
-            let read_end = read_start.saturating_add(ref_consumed);
-            let overlap = target_idx.overlap_bp(rec.ref_id() as usize, read_start, read_end);
+            let read_end = read_start
+                .checked_add(ref_consumed)
+                .ok_or(Error::Overflow)?;
+            let overlap = target_idx.overlap_bp(rec.ref_id() as usize, read_start, read_end)?;
             if overlap >= self.config.min_target_overlap_bp {
-                self.on_target_reads += 1;
-                self.on_target_bases = self.on_target_bases.saturating_add(len);
+                self.on_target_reads =
+                    self.on_target_reads.checked_add(1).ok_or(Error::Overflow)?;
+                self.on_target_bases = self
+                    .on_target_bases
+                    .checked_add(len)
+                    .ok_or(Error::Overflow)?;
             } else {
-                self.off_target_reads += 1;
-                self.off_target_bases = self.off_target_bases.saturating_add(len);
+                self.off_target_reads = self
+                    .off_target_reads
+                    .checked_add(1)
+                    .ok_or(Error::Overflow)?;
+                self.off_target_bases = self
+                    .off_target_bases
+                    .checked_add(len)
+                    .ok_or(Error::Overflow)?;
             }
         }
 
@@ -865,9 +915,7 @@ pub fn compute_qc<R1: Read, R2: Read>(
     if limits.bam.threads == 0 {
         return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
     }
-    let mut target_bytes = Vec::new();
-    targets.read_to_end(&mut target_bytes)?;
-    let raw_targets = RawTargetSet::from_bed_bytes(&target_bytes, limits.bed)?;
+    let raw_targets = RawTargetSet::from_bed_reader(io::BufReader::new(&mut targets), limits.bed)?;
 
     let mut bam_reader = BamReader::new(alignments, limits.bam)?;
     let bound_targets = match &raw_targets {
@@ -892,8 +940,8 @@ pub fn compute_qc<R1: Read, R2: Read>(
 /// Incremental push-based streaming long-read QC session.
 pub struct BamLongreadQcStream {
     config: Config,
-    limits: Limits,
-    targets_buf: Vec<u8>,
+    targets_decoder: Option<PushBedDecoder>,
+    pending_targets: BTreeMap<String, Vec<(u64, u64)>>,
     targets_ended: bool,
     raw_targets: Option<RawTargetSet>,
     bound_targets: Option<BoundTargetIndex>,
@@ -902,6 +950,7 @@ pub struct BamLongreadQcStream {
     acc: QcAccumulator,
     alignments_ended: bool,
     bgzf_eof_present: bool,
+    failed: bool,
 }
 
 impl BamLongreadQcStream {
@@ -911,8 +960,8 @@ impl BamLongreadQcStream {
         let acc = QcAccumulator::new(config.clone());
         Ok(Self {
             config,
-            limits,
-            targets_buf: Vec::new(),
+            targets_decoder: Some(PushBedDecoder::with_limits(limits.bed)),
+            pending_targets: BTreeMap::new(),
             targets_ended: false,
             raw_targets: None,
             bound_targets: None,
@@ -921,30 +970,90 @@ impl BamLongreadQcStream {
             acc,
             alignments_ended: false,
             bgzf_eof_present: false,
+            failed: false,
         })
     }
 
     pub fn push_targets(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        if self.failed {
+            return Err(Error::InvalidConfig(
+                "bam-longread-qc stream has already failed".to_string(),
+            ));
+        }
         if self.targets_ended {
             return Err(Error::InvalidConfig(
                 "port `targets` has already reached EOF".to_string(),
             ));
         }
-        self.targets_buf.extend_from_slice(chunk);
-        Ok(())
+        let Some(bed_dec) = self.targets_decoder.as_mut() else {
+            return Err(Error::InvalidConfig(
+                "port `targets` has already reached EOF".to_string(),
+            ));
+        };
+        let pending = &mut self.pending_targets;
+        let res = bed_dec
+            .push(chunk, &mut |rec, _raw, _line, _idx| -> Result<(), Error> {
+                pending
+                    .entry(rec.chrom.clone())
+                    .or_default()
+                    .push((rec.start, rec.end));
+                Ok(())
+            })
+            .map_err(|e| match e {
+                PushBedError::Decode(be) => Error::Bed(be),
+                PushBedError::Callback(ce) => ce,
+            });
+        if res.is_err() {
+            self.failed = true;
+        }
+        res
     }
 
     pub fn end_targets(&mut self) -> Result<(), Error> {
+        if self.failed {
+            return Err(Error::InvalidConfig(
+                "bam-longread-qc stream has already failed".to_string(),
+            ));
+        }
         if self.targets_ended {
             return Err(Error::InvalidConfig(
                 "port `targets` has already reached EOF".to_string(),
             ));
         }
-        self.raw_targets = RawTargetSet::from_bed_bytes(&self.targets_buf, self.limits.bed)?;
-        self.targets_buf.clear();
-        self.targets_buf.shrink_to_fit();
-        self.targets_ended = true;
-        Ok(())
+        let Some(mut bed_dec) = self.targets_decoder.take() else {
+            return Err(Error::InvalidConfig(
+                "port `targets` has already reached EOF".to_string(),
+            ));
+        };
+        let pending = &mut self.pending_targets;
+        let res = bed_dec
+            .finish(&mut |rec, _raw, _line, _idx| -> Result<(), Error> {
+                pending
+                    .entry(rec.chrom.clone())
+                    .or_default()
+                    .push((rec.start, rec.end));
+                Ok(())
+            })
+            .map_err(|e| match e {
+                PushBedError::Decode(be) => Error::Bed(be),
+                PushBedError::Callback(ce) => ce,
+            });
+        if let Err(err) = res {
+            self.failed = true;
+            return Err(err);
+        }
+        let by_chrom = std::mem::take(&mut self.pending_targets);
+        match RawTargetSet::from_by_chrom(by_chrom) {
+            Ok(raw) => {
+                self.raw_targets = raw;
+                self.targets_ended = true;
+                Ok(())
+            }
+            Err(err) => {
+                self.failed = true;
+                Err(err)
+            }
+        }
     }
 
     fn ensure_bound<'a>(
@@ -964,6 +1073,11 @@ impl BamLongreadQcStream {
     }
 
     pub fn push_alignments(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        if self.failed {
+            return Err(Error::InvalidConfig(
+                "bam-longread-qc stream has already failed".to_string(),
+            ));
+        }
         if !self.targets_ended {
             return Err(Error::InvalidConfig(
                 "port `targets` must end before streaming `alignments`".to_string(),
@@ -986,10 +1100,19 @@ impl BamLongreadQcStream {
             acc.push_record(rec, bound)
         };
 
-        self.decoder.push(chunk, &mut on_rec).map_err(map_push_err)
+        let res = self.decoder.push(chunk, &mut on_rec).map_err(map_push_err);
+        if res.is_err() {
+            self.failed = true;
+        }
+        res
     }
 
     pub fn end_alignments(&mut self) -> Result<(), Error> {
+        if self.failed {
+            return Err(Error::InvalidConfig(
+                "bam-longread-qc stream has already failed".to_string(),
+            ));
+        }
         if !self.targets_ended {
             return Err(Error::InvalidConfig(
                 "port `targets` must end before ending `alignments`".to_string(),
@@ -1012,14 +1135,30 @@ impl BamLongreadQcStream {
             acc.push_record(rec, bound)
         };
 
-        let (header, has_eof) = self.decoder.finish(&mut on_rec).map_err(map_push_err)?;
-        let _ = Self::ensure_bound(raw_targets, bound_targets, bound_checked, &header, policy)?;
+        let (header, has_eof) = match self.decoder.finish(&mut on_rec).map_err(map_push_err) {
+            Ok(v) => v,
+            Err(err) => {
+                self.failed = true;
+                return Err(err);
+            }
+        };
+        if let Err(err) =
+            Self::ensure_bound(raw_targets, bound_targets, bound_checked, &header, policy)
+        {
+            self.failed = true;
+            return Err(err);
+        }
         self.bgzf_eof_present = has_eof;
         self.alignments_ended = true;
         Ok(())
     }
 
     pub fn finish(self) -> Result<Summary, Error> {
+        if self.failed {
+            return Err(Error::InvalidConfig(
+                "bam-longread-qc stream has already failed".to_string(),
+            ));
+        }
         if !self.targets_ended || !self.alignments_ended {
             return Err(Error::InvalidConfig(
                 "cannot finish streaming session before `targets` and `alignments` have ended"
@@ -1095,6 +1234,25 @@ impl<'a> JsonParser<'a> {
         }
     }
 
+    fn parse_hex4(&mut self) -> Result<u16, Error> {
+        if self.pos + 4 > self.bytes.len() {
+            return Err(Error::InvalidConfig(
+                "incomplete \\u escape in JSON string".to_string(),
+            ));
+        }
+        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+            .map_err(|_| Error::InvalidConfig("invalid \\u escape in JSON string".to_string()))?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::InvalidConfig(
+                "invalid hex digit in \\u escape".to_string(),
+            ));
+        }
+        let code = u16::from_str_radix(hex, 16)
+            .map_err(|_| Error::InvalidConfig("invalid hex digit in \\u escape".to_string()))?;
+        self.pos += 4;
+        Ok(code)
+    }
+
     fn parse_string(&mut self) -> Result<String, Error> {
         self.skip_ws();
         self.expect_byte(b'"')?;
@@ -1121,6 +1279,37 @@ impl<'a> JsonParser<'a> {
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
+                        b'u' => {
+                            let hi = self.parse_hex4()?;
+                            let ch = if (0xD800..=0xDBFF).contains(&hi) {
+                                if !self.bytes[self.pos..].starts_with(b"\\u") {
+                                    return Err(Error::InvalidConfig(
+                                        "unpaired UTF-16 high surrogate in JSON string".to_string(),
+                                    ));
+                                }
+                                self.pos += 2;
+                                let lo = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&lo) {
+                                    return Err(Error::InvalidConfig(
+                                        "invalid UTF-16 low surrogate in JSON string".to_string(),
+                                    ));
+                                }
+                                let code = 0x10000
+                                    + (((u32::from(hi) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                                char::from_u32(code).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode codepoint".to_string())
+                                })?
+                            } else if (0xDC00..=0xDFFF).contains(&hi) {
+                                return Err(Error::InvalidConfig(
+                                    "unexpected UTF-16 low surrogate in JSON string".to_string(),
+                                ));
+                            } else {
+                                char::from_u32(u32::from(hi)).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode codepoint".to_string())
+                                })?
+                            };
+                            out.push(ch);
+                        }
                         _ => {
                             return Err(Error::InvalidConfig(
                                 "unsupported escape sequence in JSON string".to_string(),

@@ -336,6 +336,14 @@ mod tests {
                 push_64k > 0,
                 "{label}: must emit incrementally during push (64KiB)"
             );
+            if matches!(label, "bed_keep" | "vcf_keep") {
+                let (out_1, push_1) = run_stream(aliases, input, cfg, b"{}", 1).expect(label);
+                assert_eq!(out_1, expected, "{label}: 1B mismatch");
+                assert!(
+                    push_1 > 0,
+                    "{label}: must emit incrementally during push (1B)"
+                );
+            }
         }
 
         // Also test reject policy with all mapped records across all 4 formats

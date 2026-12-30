@@ -143,23 +143,25 @@ mod tests {
         let decoded = decode_multi_inputs(&env).unwrap();
         let expected = execute_allele_concordance(&decoded, cfg).unwrap();
 
-        let status = stream_begin_slice(
-            STREAM_PORT_ORDER,
-            cfg,
-            b"{}",
-            begin_allele_concordance_stream,
-        );
-        assert_eq!(status, STATUS_OK);
-        for chunk in a.chunks(17) {
-            assert_eq!(stream_push_slice(b"sampleA", chunk), STATUS_OK);
+        for (a_chunk, b_chunk) in [(17usize, 19usize), (1, 1)] {
+            let status = stream_begin_slice(
+                STREAM_PORT_ORDER,
+                cfg,
+                b"{}",
+                begin_allele_concordance_stream,
+            );
+            assert_eq!(status, STATUS_OK);
+            for chunk in a.chunks(a_chunk) {
+                assert_eq!(stream_push_slice(b"sampleA", chunk), STATUS_OK);
+            }
+            assert_eq!(stream_end_port_slice(b"sampleA"), STATUS_OK);
+            for chunk in b.chunks(b_chunk) {
+                assert_eq!(stream_push_slice(b"sampleB", chunk), STATUS_OK);
+            }
+            assert_eq!(stream_end_port_slice(b"sampleB"), STATUS_OK);
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            assert_eq!(output_bytes(), expected);
         }
-        assert_eq!(stream_end_port_slice(b"sampleA"), STATUS_OK);
-        for chunk in b.chunks(19) {
-            assert_eq!(stream_push_slice(b"sampleB", chunk), STATUS_OK);
-        }
-        assert_eq!(stream_end_port_slice(b"sampleB"), STATUS_OK);
-        assert_eq!(stream_finish_abi(), STATUS_OK);
-        assert_eq!(output_bytes(), expected);
         assert!(std::str::from_utf8(&expected)
             .unwrap()
             .contains(r#""verdict":"matched""#));

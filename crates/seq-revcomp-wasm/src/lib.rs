@@ -199,10 +199,16 @@ mod tests {
         let fa_cfg =
             br#"{"alphabet":"dna","format":"fasta","lineWidth":3,"unknownBytePolicy":"reject"}"#;
         let single_fa = execute_seq_revcomp(fasta, fa_cfg).unwrap();
+        let (out_1, push_1) = run_stream(fasta, fa_cfg, b"{}", 1).unwrap();
         let (out_13, push_13) = run_stream(fasta, fa_cfg, b"{}", 13).unwrap();
         let (out_64k, push_64k) = run_stream(fasta, fa_cfg, b"{}", 65536).unwrap();
+        assert_eq!(out_1, single_fa);
         assert_eq!(out_13, single_fa);
         assert_eq!(out_64k, single_fa);
+        assert!(
+            push_1 > 0,
+            "FASTA revcomp must emit incrementally during push (1B)"
+        );
         assert!(
             push_13 > 0,
             "FASTA revcomp must emit incrementally during push"
@@ -213,10 +219,13 @@ mod tests {
         let fq_cfg =
             br#"{"alphabet":"dna","format":"fastq","lineWidth":0,"unknownBytePolicy":"reject"}"#;
         let single_fq = execute_seq_revcomp(fastq, fq_cfg).unwrap();
+        let (fq_1, fq_push_1) = run_stream(fastq, fq_cfg, b"{}", 1).unwrap();
         let (fq_13, fq_push_13) = run_stream(fastq, fq_cfg, b"{}", 13).unwrap();
         let (fq_64k, fq_push_64k) = run_stream(fastq, fq_cfg, b"{}", 65536).unwrap();
+        assert_eq!(fq_1, single_fq);
         assert_eq!(fq_13, single_fq);
         assert_eq!(fq_64k, single_fq);
+        assert_eq!(fq_push_1, single_fq.len());
         assert_eq!(fq_push_13, single_fq.len());
         assert_eq!(fq_push_64k, single_fq.len());
     }

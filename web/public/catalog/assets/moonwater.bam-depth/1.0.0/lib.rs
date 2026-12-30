@@ -50,6 +50,7 @@ use moonwater_bamio::{
 };
 use moonwater_bedio::{
     BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind, Limits as BedIoLimits,
+    PushBedDecoder, PushBedError,
 };
 
 pub use moonwater_bamio::{
@@ -1127,11 +1128,26 @@ fn map_push_error(err: PushBamError<Error>) -> Error {
     }
 }
 
+fn extra_fields_from_line(line: &[u8]) -> Option<&[u8]> {
+    let mut tabs = 0usize;
+    for (idx, &b) in line.iter().enumerate() {
+        if b == b'\t' {
+            tabs += 1;
+            if tabs == 3 {
+                return Some(&line[idx + 1..]);
+            }
+        }
+    }
+    None
+}
+
 enum DepthStreamPhase {
     ReceivingTargets {
         config: Config,
         limits: Limits,
-        targets_buf: Vec<u8>,
+        decoder: Box<PushBedDecoder>,
+        targets: Vec<TargetSpec>,
+        total_target_bases: u64,
     },
     StreamingAlignments {
         decoder: Box<PushBamDecoder>,
@@ -1141,14 +1157,15 @@ enum DepthStreamPhase {
         acc: DepthAccumulator,
         bgzf_eof_present: bool,
     },
+    Poisoned,
 }
 
 /// Push-based incremental `moonwater.bam-depth` session (`ADR-0013` / `moonwater-stream-v1`).
 ///
-/// Ingests port `targets` (plain-text BED3+) first, indexes the targets on
-/// [`Self::end_targets`], then streams port `alignments` (BGZF/gzip BAM) record-by-record
-/// in `O(1)` memory per record via [`PushBamDecoder`], sharing 100% of parsing,
-/// interval-tree accumulation, and canonical JSON logic with [`compute_depth`].
+/// Ingests port `targets` (plain-text BED3+) incrementally via [`PushBedDecoder`],
+/// validates and indexes targets on [`Self::end_targets`], then streams port `alignments`
+/// (BGZF/gzip BAM) record-by-record in `O(1)` memory per record via [`PushBamDecoder`],
+/// sharing 100% of parsing, interval-tree accumulation, and canonical JSON logic with [`compute_depth`].
 pub struct BamDepthStream {
     phase: DepthStreamPhase,
 }
@@ -1157,53 +1174,122 @@ impl BamDepthStream {
     /// Create a new push-streaming depth session after validating `config`.
     pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
         config.validate()?;
+        let decoder = Box::new(PushBedDecoder::with_limits(limits.to_bedio()));
         Ok(Self {
             phase: DepthStreamPhase::ReceivingTargets {
                 config,
                 limits,
-                targets_buf: Vec::new(),
+                decoder,
+                targets: Vec::new(),
+                total_target_bases: 0,
             },
         })
     }
 
     /// Push a chunk of plain-text BED3+ bytes to port `targets`.
     pub fn push_targets(&mut self, chunk: &[u8]) -> Result<(), Error> {
-        match &mut self.phase {
-            DepthStreamPhase::ReceivingTargets { targets_buf, .. } => {
-                targets_buf.extend_from_slice(chunk);
-                Ok(())
+        let res = match &mut self.phase {
+            DepthStreamPhase::ReceivingTargets {
+                limits,
+                decoder,
+                targets,
+                total_target_bases,
+                ..
+            } => {
+                let max_total = limits.max_total_target_bases;
+                decoder
+                    .push(chunk, &mut |rec, raw_line, line_no, rec_idx| {
+                        let len = rec.len();
+                        *total_target_bases = total_target_bases
+                            .checked_add(len)
+                            .ok_or(Error::TargetBasesTooLarge { limit: max_total })?;
+                        if *total_target_bases > max_total {
+                            return Err(Error::TargetBasesTooLarge { limit: max_total });
+                        }
+                        let name =
+                            extract_bed_name(extra_fields_from_line(raw_line), line_no, rec_idx)?;
+                        targets.push(TargetSpec {
+                            chrom: rec.chrom.clone(),
+                            start: rec.start,
+                            end: rec.end,
+                            name,
+                            diff_offset: None,
+                        });
+                        Ok(())
+                    })
+                    .map_err(|e| match e {
+                        PushBedError::Decode(be) => Error::BedIo(be),
+                        PushBedError::Callback(ce) => ce,
+                    })
             }
-            _ => Err(Error::InvalidConfig(
-                "cannot push port `targets` after targets EOF".to_string(),
-            )),
+            DepthStreamPhase::Poisoned => {
+                return Err(Error::InvalidConfig(
+                    "bam-depth stream has already failed".to_string(),
+                ));
+            }
+            _ => {
+                return Err(Error::InvalidConfig(
+                    "cannot push port `targets` after targets EOF".to_string(),
+                ));
+            }
+        };
+        if res.is_err() {
+            self.phase = DepthStreamPhase::Poisoned;
         }
+        res
     }
 
-    /// Signal EOF on port `targets`, parse and validate BED3+ intervals, free the
-    /// raw BED buffer, and initialize the BAM push decoder.
+    /// Signal EOF on port `targets`, finalize BED3+ target validation, and
+    /// initialize the BAM push decoder.
     pub fn end_targets(&mut self) -> Result<(), Error> {
-        let placeholder = DepthStreamPhase::ReceivingTargets {
-            config: Config::default(),
-            limits: Limits::default(),
-            targets_buf: Vec::new(),
-        };
-        let phase = std::mem::replace(&mut self.phase, placeholder);
+        let phase = std::mem::replace(&mut self.phase, DepthStreamPhase::Poisoned);
         match phase {
             DepthStreamPhase::ReceivingTargets {
                 config,
                 limits,
-                targets_buf,
+                mut decoder,
+                mut targets,
+                mut total_target_bases,
             } => {
-                let (targets, total_target_bases) = parse_targets(targets_buf.as_slice(), &limits)?;
-                drop(targets_buf);
-                let decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
+                let max_total = limits.max_total_target_bases;
+                decoder
+                    .finish(&mut |rec, raw_line, line_no, rec_idx| {
+                        let len = rec.len();
+                        total_target_bases = total_target_bases
+                            .checked_add(len)
+                            .ok_or(Error::TargetBasesTooLarge { limit: max_total })?;
+                        if total_target_bases > max_total {
+                            return Err(Error::TargetBasesTooLarge { limit: max_total });
+                        }
+                        let name =
+                            extract_bed_name(extra_fields_from_line(raw_line), line_no, rec_idx)?;
+                        targets.push(TargetSpec {
+                            chrom: rec.chrom.clone(),
+                            start: rec.start,
+                            end: rec.end,
+                            name,
+                            diff_offset: None,
+                        });
+                        Ok(())
+                    })
+                    .map_err(|e| match e {
+                        PushBedError::Decode(be) => Error::BedIo(be),
+                        PushBedError::Callback(ce) => ce,
+                    })?;
+                let bam_decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
                     limits.to_bamio(),
                     config.require_bgzf_eof,
                 ));
                 let acc = DepthAccumulator::new(config, targets, total_target_bases);
-                self.phase = DepthStreamPhase::StreamingAlignments { decoder, acc };
+                self.phase = DepthStreamPhase::StreamingAlignments {
+                    decoder: bam_decoder,
+                    acc,
+                };
                 Ok(())
             }
+            DepthStreamPhase::Poisoned => Err(Error::InvalidConfig(
+                "bam-depth stream has already failed".to_string(),
+            )),
             other => {
                 self.phase = other;
                 Err(Error::InvalidConfig(
@@ -1234,12 +1320,7 @@ impl BamDepthStream {
     /// Signal EOF on port `alignments`, verify trailers and `requireBgzfEof`, and
     /// drop the BAM decoder before final prefix-sum summary generation.
     pub fn end_alignments(&mut self) -> Result<(), Error> {
-        let placeholder = DepthStreamPhase::ReceivingTargets {
-            config: Config::default(),
-            limits: Limits::default(),
-            targets_buf: Vec::new(),
-        };
-        let phase = std::mem::replace(&mut self.phase, placeholder);
+        let phase = std::mem::replace(&mut self.phase, DepthStreamPhase::Poisoned);
         match phase {
             DepthStreamPhase::StreamingAlignments {
                 mut decoder,

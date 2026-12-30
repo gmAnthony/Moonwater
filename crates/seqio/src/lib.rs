@@ -47,7 +47,7 @@ pub use write::{FastaWriter, FastqWriter, LineWidth};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReaderLimits {
     /// Maximum bytes held for one record: header, sequence, and quality
-    /// together, counted as read (a `\r` before a line break may count).
+    /// together, excluding `\n` and a single trailing `\r` before `\n` or EOF.
     /// Larger records fail with [`ErrorKind::RecordTooLarge`].
     pub max_record_bytes: usize,
 }

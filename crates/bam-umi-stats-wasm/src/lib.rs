@@ -125,16 +125,18 @@ mod tests {
         assert!(text.contains("\"bgzfEofPresent\":true"));
         assert!(text.contains("\"distinctFamilies\":0"));
 
-        assert_eq!(
-            stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bam_umi_stats_stream),
-            STATUS_OK
-        );
-        for chunk in bam.chunks(5) {
-            assert_eq!(stream_push_slice(b"alignments", chunk), STATUS_OK);
+        for chunk_sz in [5usize, 1] {
+            assert_eq!(
+                stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bam_umi_stats_stream),
+                STATUS_OK
+            );
+            for chunk in bam.chunks(chunk_sz) {
+                assert_eq!(stream_push_slice(b"alignments", chunk), STATUS_OK);
+            }
+            assert_eq!(stream_end_port_slice(b"alignments"), STATUS_OK);
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            assert_eq!(output_bytes(), sync);
         }
-        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_OK);
-        assert_eq!(stream_finish_abi(), STATUS_OK);
-        assert_eq!(output_bytes(), sync);
 
         assert_eq!(
             execute_bam_umi_stats(&bam, b"{\"unknown\":1}")

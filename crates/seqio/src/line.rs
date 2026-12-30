@@ -172,7 +172,8 @@ pub(crate) fn find_newline(buf: &[u8]) -> Option<usize> {
 }
 
 /// Append one line to `out`. Fails with `TooLong` before `out` would exceed
-/// `cap` bytes in total.
+/// `cap` bytes in total (excluding `\n` and a single trailing `\r` before
+/// `\n` or EOF).
 pub(crate) fn read_line<R: BufRead>(
     r: &mut R,
     out: &mut Vec<u8>,
@@ -190,18 +191,27 @@ pub(crate) fn read_line<R: BufRead>(
         }
         any = true;
         let newline = find_newline(buf);
-        let take = newline.unwrap_or(buf.len());
-        let new_len = out.len().checked_add(take).ok_or(LineError::TooLong)?;
-        if new_len > cap {
-            return Err(LineError::TooLong);
-        }
-        out.extend_from_slice(&buf[..take]);
-        match newline {
-            Some(i) => {
-                r.consume(i + 1);
-                break;
+        if let Some(i) = newline {
+            let trailing_cr = (i > 0 && buf[i - 1] == b'\r')
+                || (i == 0 && out.len() > start && out.last() == Some(&b'\r'));
+            let eff_len =
+                out.len().checked_add(i).ok_or(LineError::TooLong)? - usize::from(trailing_cr);
+            if eff_len > cap {
+                return Err(LineError::TooLong);
             }
-            None => r.consume(take),
+            out.extend_from_slice(&buf[..i]);
+            r.consume(i + 1);
+            break;
+        } else {
+            let take = buf.len();
+            let new_len = out.len().checked_add(take).ok_or(LineError::TooLong)?;
+            let allowed = new_len <= cap
+                || (cap < usize::MAX && new_len == cap + 1 && take > 0 && buf[take - 1] == b'\r');
+            if !allowed {
+                return Err(LineError::TooLong);
+            }
+            out.extend_from_slice(buf);
+            r.consume(take);
         }
     }
     if out.len() > start && out.last() == Some(&b'\r') {

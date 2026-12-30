@@ -76,8 +76,9 @@ impl Format {
 /// they never silently truncate or alter valid scientific results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Maximum bytes allowed for a single input line (excluding `\n`; a trailing
-    /// `\r` may count). Larger lines fail with [`ErrorKind::LineTooLong`].
+    /// Maximum bytes allowed for a single input line (excluding `\n` and a
+    /// single trailing `\r` before `\n` or EOF). Larger lines fail with
+    /// [`ErrorKind::LineTooLong`].
     pub max_line_bytes: usize,
     /// Maximum number of annotation records permitted. Exceeding this limit fails
     /// with [`ErrorKind::TooManyRecords`].

@@ -141,23 +141,77 @@ mod tests {
             b"chr1\t10\t20\texon1\t100\t+\nchr1\t30\t40\texon1\t100\t+\nchr1\t65\t80\texon2\t200\t-\n"
         );
 
-        let st = stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bed_subtract_stream);
-        assert_eq!(st, STATUS_OK);
-        let mut streamed = Vec::new();
-        for c in b.chunks(5) {
-            assert_eq!(stream_push_slice(b"b", c), STATUS_OK);
+        for chunk_sz in [1usize, 5] {
+            let st = stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bed_subtract_stream);
+            assert_eq!(st, STATUS_OK);
+            let mut streamed = Vec::new();
+            for c in b.chunks(chunk_sz) {
+                assert_eq!(stream_push_slice(b"b", c), STATUS_OK);
+                streamed.extend_from_slice(&output_bytes());
+            }
+            assert_eq!(stream_end_port_slice(b"b"), STATUS_OK);
             streamed.extend_from_slice(&output_bytes());
-        }
-        assert_eq!(stream_end_port_slice(b"b"), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        for c in a.chunks(3) {
-            assert_eq!(stream_push_slice(b"a", c), STATUS_OK);
+            for c in a.chunks(chunk_sz.min(3)) {
+                assert_eq!(stream_push_slice(b"a", c), STATUS_OK);
+                streamed.extend_from_slice(&output_bytes());
+            }
+            assert_eq!(stream_end_port_slice(b"a"), STATUS_OK);
             streamed.extend_from_slice(&output_bytes());
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            streamed.extend_from_slice(&output_bytes());
+            assert_eq!(streamed, expected, "chunk_sz={chunk_sz}");
         }
-        assert_eq!(stream_end_port_slice(b"a"), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        assert_eq!(stream_finish_abi(), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        assert_eq!(streamed, expected);
+    }
+
+    #[test]
+    fn maps_config_input_limit_port_order_and_mwi2_errors() {
+        use moonwater_wasm_abi::{STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT};
+
+        assert!(decode_multi_inputs(b"BAD!").is_err());
+        assert_eq!(
+            execute_bed_subtract(&[("a", b"")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bed_subtract(&[("b", b""), ("a", b""), ("bogus", b"")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bed_subtract(&[("b", b""), ("a", b"")], b"{\"unknown\":true}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bed_subtract(&[("b", b"bad_bed\n"), ("a", b"")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                br#"{"maxRecords":1}"#,
+                begin_bed_subtract_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(
+            stream_push_slice(b"b", b"chr1\t0\t10\nchr1\t20\t30\n"),
+            STATUS_LIMIT
+        );
+
+        assert_eq!(
+            stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bed_subtract_stream),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
     }
 }

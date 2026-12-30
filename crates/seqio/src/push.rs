@@ -139,29 +139,39 @@ enum LineStep {
 }
 
 /// Append bytes from `*input` into `out` up to `\n`, enforcing `out.len() <= cap`
-/// (including any `\r` before `\n`, matching [`crate::line::read_line`] exactly).
-fn feed_line_segment(input: &mut &[u8], out: &mut Vec<u8>, cap: usize) -> LineStep {
+/// excluding a single trailing `\r` before `\n` or EOF (matching
+/// [`crate::line::read_line`] exactly).
+fn feed_line_segment(input: &mut &[u8], out: &mut Vec<u8>, start: usize, cap: usize) -> LineStep {
     if input.is_empty() {
         return LineStep::NeedMore;
     }
     let newline = line::find_newline(input);
-    let take = newline.unwrap_or(input.len());
-    let Some(new_len) = out.len().checked_add(take) else {
-        return LineStep::TooLong;
-    };
-    if new_len > cap {
-        return LineStep::TooLong;
-    }
-    out.extend_from_slice(&input[..take]);
-    match newline {
-        Some(i) => {
-            *input = &input[i + 1..];
-            LineStep::Complete
+    if let Some(i) = newline {
+        let trailing_cr = (i > 0 && input[i - 1] == b'\r')
+            || (i == 0 && out.len() > start && out.last() == Some(&b'\r'));
+        let Some(raw_len) = out.len().checked_add(i) else {
+            return LineStep::TooLong;
+        };
+        let eff_len = raw_len - usize::from(trailing_cr);
+        if eff_len > cap {
+            return LineStep::TooLong;
         }
-        None => {
-            *input = &[];
-            LineStep::NeedMore
+        out.extend_from_slice(&input[..i]);
+        *input = &input[i + 1..];
+        LineStep::Complete
+    } else {
+        let take = input.len();
+        let Some(new_len) = out.len().checked_add(take) else {
+            return LineStep::TooLong;
+        };
+        let allowed =
+            new_len <= cap || (cap < usize::MAX && new_len == cap + 1 && input[take - 1] == b'\r');
+        if !allowed {
+            return LineStep::TooLong;
         }
+        out.extend_from_slice(input);
+        *input = &[];
+        LineStep::NeedMore
     }
 }
 
@@ -369,7 +379,7 @@ impl PushSeqDecoder {
                 }
 
                 State::SkipBlankLine => {
-                    match feed_line_segment(&mut input, &mut self.scratch, max) {
+                    match feed_line_segment(&mut input, &mut self.scratch, 0, max) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self.err(ErrorKind::MissingHeader, false).into());
@@ -387,7 +397,7 @@ impl PushSeqDecoder {
 
                 State::FastaHeader => {
                     let header = self.record_header_mut();
-                    match feed_line_segment(&mut input, header, max) {
+                    match feed_line_segment(&mut input, header, 0, max) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self
@@ -425,7 +435,7 @@ impl PushSeqDecoder {
                     let line_start = *line_start;
                     let cap = *cap;
                     let seq = self.record_seq_mut();
-                    match feed_line_segment(&mut input, seq, cap) {
+                    match feed_line_segment(&mut input, seq, line_start, cap) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self
@@ -453,7 +463,7 @@ impl PushSeqDecoder {
 
                 State::FastqHeader => {
                     let header = self.record_header_mut();
-                    match feed_line_segment(&mut input, header, max) {
+                    match feed_line_segment(&mut input, header, 0, max) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self
@@ -476,7 +486,7 @@ impl PushSeqDecoder {
                 State::FastqSeqBody { cap } => {
                     let cap = *cap;
                     let seq = self.record_seq_mut();
-                    match feed_line_segment(&mut input, seq, cap) {
+                    match feed_line_segment(&mut input, seq, 0, cap) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self
@@ -511,7 +521,7 @@ impl PushSeqDecoder {
 
                 State::FastqSepBody { cap } => {
                     let cap = *cap;
-                    match feed_line_segment(&mut input, &mut self.scratch, cap) {
+                    match feed_line_segment(&mut input, &mut self.scratch, 0, cap) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self.err(ErrorKind::SeparatorMismatch, true).into());
@@ -536,7 +546,7 @@ impl PushSeqDecoder {
                 State::FastqQualBody { cap } => {
                     let cap = *cap;
                     let qual = &mut self.fastq_record_mut().qual;
-                    match feed_line_segment(&mut input, qual, cap) {
+                    match feed_line_segment(&mut input, qual, 0, cap) {
                         LineStep::NeedMore => return Ok(()),
                         LineStep::TooLong => {
                             return Err(self

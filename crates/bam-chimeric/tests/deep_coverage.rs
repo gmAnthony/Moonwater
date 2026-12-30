@@ -504,3 +504,22 @@ fn parallel_bgzf_matches_single_threaded_report() {
     .unwrap();
     assert_eq!(t1, t2);
 }
+
+#[test]
+fn push_genes_enforces_limits_early_and_poisons_stream() {
+    let lim_rec = Limits::new(1024 * 1024, 1024 * 1024, 1, 100);
+    let mut s = BamChimericStream::new(Config::default(), lim_rec).unwrap();
+    let err = s
+        .push_genes(b"chr1\t0\t10\tG1\nchr1\t20\t30\tG2\n")
+        .unwrap_err();
+    assert_eq!(err.kind_name(), "too_many_records");
+    assert_eq!(err.exit_code(), 4);
+    assert_eq!(s.push_genes(b"").unwrap_err().exit_code(), 3);
+    assert_eq!(s.end_genes().unwrap_err().exit_code(), 3);
+
+    let lim_line = Limits::new(1024 * 1024, 8, 100, 100);
+    let mut s2 = BamChimericStream::new(Config::default(), lim_line).unwrap();
+    let err_line = s2.push_genes(b"chr1\t0\t10\tGENE1\n").unwrap_err();
+    assert_eq!(err_line.kind_name(), "line_too_long");
+    assert_eq!(err_line.exit_code(), 4);
+}

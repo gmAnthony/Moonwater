@@ -1458,15 +1458,20 @@ impl BedNucStream {
         };
 
         if !tail.is_empty() {
-            if body
+            let exceed = body
                 .pending_line
                 .len()
                 .checked_add(tail.len())
-                .is_none_or(|n| n > max_line)
-            {
+                .is_none_or(|n| {
+                    !(n <= max_line
+                        || (max_line < usize::MAX
+                            && n == max_line + 1
+                            && tail.last() == Some(&b'\r')))
+                });
+            if exceed {
                 let take = max_line
                     .saturating_sub(body.pending_line.len())
-                    .saturating_add(1)
+                    .saturating_add(2)
                     .min(tail.len());
                 {
                     let mut buf = body.inbox.lock().expect("bed-nuc line feed poisoned");

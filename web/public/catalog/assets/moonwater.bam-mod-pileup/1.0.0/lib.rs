@@ -604,8 +604,10 @@ fn orig_seq_base(rec: &BamRecordBuf, l_seq: usize, is_reverse: bool, q_orig: usi
 /// Reusable per-read scratch state to avoid steady-state heap allocations.
 #[derive(Default)]
 struct ReadScratch {
-    /// Combined saturating `ML` probability sum per BAM query position (`0..l_seq`).
-    probs: Vec<u8>,
+    /// Combined saturating `ML` probability sum per BAM query position for genomic `'+'` (`0..l_seq`).
+    probs_plus: Vec<u8>,
+    /// Combined saturating `ML` probability sum per BAM query position for genomic `'-'` (`0..l_seq`).
+    probs_minus: Vec<u8>,
     /// Bit 0 (`0x1`): explicitly called on genomic `'+'`; Bit 1 (`0x2`): explicitly called on genomic `'-'`.
     called: Vec<u8>,
     /// Matching-mod mask for the current `MM` series (`mod_idx -> bool`).
@@ -614,8 +616,10 @@ struct ReadScratch {
 
 impl ReadScratch {
     fn reset(&mut self, l_seq: usize) {
-        self.probs.clear();
-        self.probs.resize(l_seq, 0);
+        self.probs_plus.clear();
+        self.probs_plus.resize(l_seq, 0);
+        self.probs_minus.clear();
+        self.probs_minus.resize(l_seq, 0);
         self.called.clear();
         self.called.resize(l_seq, 0);
     }
@@ -980,10 +984,15 @@ fn decode_mod_calls(
                 let position_matches_base =
                     mm_base != b'N' || rec.seq_base(q_bam) == expected_bam_base;
                 if position_matches_base {
+                    let prob_vec = if genomic_is_plus {
+                        &mut scratch.probs_plus
+                    } else {
+                        &mut scratch.probs_minus
+                    };
                     for (m_idx, &wanted) in scratch.mod_mask.iter().enumerate() {
                         if wanted {
                             let prob = ml[ml_cursor + m_idx];
-                            scratch.probs[q_bam] = scratch.probs[q_bam].saturating_add(prob);
+                            prob_vec[q_bam] = prob_vec[q_bam].saturating_add(prob);
                         }
                     }
                     scratch.called[q_bam] |= called_bit;
@@ -1114,44 +1123,59 @@ impl PileupAccumulator {
             let len_u64 = u64::from(len);
             match op {
                 CigarOp::Match | CigarOp::Equal | CigarOp::Diff => {
-                    for _ in 0..len_usize {
-                        if q_bam < l_seq {
-                            let called_flags = self.scratch.called[q_bam];
-                            let called_plus = (called_flags & 1) != 0
-                                || (implicit_plus && rec.seq_base(q_bam) == self.target_base);
-                            let called_minus = (called_flags & 2) != 0
-                                || (implicit_minus && rec.seq_base(q_bam) == self.target_comp);
+                    let end_q = q_bam.checked_add(len_usize).ok_or(Error::Overflow)?;
+                    let end_ref = ref_pos.checked_add(len_u64).ok_or(Error::Overflow)?;
+                    let active_steps = len_usize.min(l_seq.saturating_sub(q_bam));
+                    for step in 0..active_steps {
+                        let cur_q = q_bam + step;
+                        let cur_ref = ref_pos + step as u64;
+                        let called_flags = self.scratch.called[cur_q];
+                        let seq_base = rec.seq_base(cur_q);
+                        let called_plus = (called_flags & 1) != 0
+                            || (implicit_plus && seq_base == self.target_base);
+                        let called_minus = (called_flags & 2) != 0
+                            || (implicit_minus && seq_base == self.target_comp);
 
-                            let strand_opt = if called_plus {
-                                Some(Strand::Plus)
-                            } else if called_minus {
-                                Some(Strand::Minus)
-                            } else {
-                                None
-                            };
-
-                            if let Some(strand) = strand_opt {
-                                let prob = self.scratch.probs[q_bam];
-                                if prob >= self.config.min_mod_prob_byte {
-                                    let entry = self
-                                        .sites_map
-                                        .entry((ref_id, ref_pos, strand))
-                                        .or_default();
-                                    entry.mod_count =
-                                        entry.mod_count.checked_add(1).ok_or(Error::Overflow)?;
-                                } else if prob <= self.config.max_unmod_prob_byte {
-                                    let entry = self
-                                        .sites_map
-                                        .entry((ref_id, ref_pos, strand))
-                                        .or_default();
-                                    entry.unmod_count =
-                                        entry.unmod_count.checked_add(1).ok_or(Error::Overflow)?;
-                                }
+                        if called_plus {
+                            let prob = self.scratch.probs_plus[cur_q];
+                            if prob >= self.config.min_mod_prob_byte {
+                                let entry = self
+                                    .sites_map
+                                    .entry((ref_id, cur_ref, Strand::Plus))
+                                    .or_default();
+                                entry.mod_count =
+                                    entry.mod_count.checked_add(1).ok_or(Error::Overflow)?;
+                            } else if prob <= self.config.max_unmod_prob_byte {
+                                let entry = self
+                                    .sites_map
+                                    .entry((ref_id, cur_ref, Strand::Plus))
+                                    .or_default();
+                                entry.unmod_count =
+                                    entry.unmod_count.checked_add(1).ok_or(Error::Overflow)?;
                             }
                         }
-                        q_bam = q_bam.checked_add(1).ok_or(Error::Overflow)?;
-                        ref_pos = ref_pos.checked_add(1).ok_or(Error::Overflow)?;
+
+                        if called_minus {
+                            let prob = self.scratch.probs_minus[cur_q];
+                            if prob >= self.config.min_mod_prob_byte {
+                                let entry = self
+                                    .sites_map
+                                    .entry((ref_id, cur_ref, Strand::Minus))
+                                    .or_default();
+                                entry.mod_count =
+                                    entry.mod_count.checked_add(1).ok_or(Error::Overflow)?;
+                            } else if prob <= self.config.max_unmod_prob_byte {
+                                let entry = self
+                                    .sites_map
+                                    .entry((ref_id, cur_ref, Strand::Minus))
+                                    .or_default();
+                                entry.unmod_count =
+                                    entry.unmod_count.checked_add(1).ok_or(Error::Overflow)?;
+                            }
+                        }
                     }
+                    q_bam = end_q;
+                    ref_pos = end_ref;
                 }
                 CigarOp::Ins | CigarOp::SoftClip => {
                     q_bam = q_bam.checked_add(len_usize).ok_or(Error::Overflow)?;

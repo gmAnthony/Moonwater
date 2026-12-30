@@ -119,17 +119,88 @@ mod tests {
         let expected = execute_fasta_index(fasta, b"{}").unwrap();
         assert_eq!(expected, b"chr1\t10\t16\t6\t7\nchr2\t4\t34\t4\t5\n");
 
-        let st = stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_fasta_index_stream);
-        assert_eq!(st, STATUS_OK);
-        let mut streamed = Vec::new();
-        for c in fasta.chunks(3) {
-            assert_eq!(stream_push_slice(b"fasta", c), STATUS_OK);
+        for chunk_sz in [1usize, 3] {
+            let st = stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_fasta_index_stream);
+            assert_eq!(st, STATUS_OK);
+            let mut streamed = Vec::new();
+            for c in fasta.chunks(chunk_sz) {
+                assert_eq!(stream_push_slice(b"fasta", c), STATUS_OK);
+                streamed.extend_from_slice(&output_bytes());
+            }
+            assert_eq!(stream_end_port_slice(b"fasta"), STATUS_OK);
             streamed.extend_from_slice(&output_bytes());
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            streamed.extend_from_slice(&output_bytes());
+            assert_eq!(streamed, expected, "chunk_sz={chunk_sz}");
         }
-        assert_eq!(stream_end_port_slice(b"fasta"), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        assert_eq!(stream_finish_abi(), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        assert_eq!(streamed, expected);
+    }
+
+    #[test]
+    fn maps_config_input_sticky_after_error_limit_and_port_errors() {
+        use moonwater_wasm_abi::{STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT};
+
+        assert_eq!(
+            execute_fasta_index(b">c\nACGT\n", b"{\"bad\":1}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_fasta_index(b"\x1f\x8b\x08\x00\x00\x00", b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+        let bad_byte_err = execute_fasta_index(b">chr1\nAC GT\n", b"{}").unwrap_err();
+        assert_eq!(bad_byte_err.status, STATUS_INPUT);
+        assert!(bad_byte_err.kind.contains("invalid_sequence_byte"));
+
+        // After an error, wasm-abi drops the session (STATUS_CONFIG on reuse),
+        // while FastaIndexStream itself stays sticky with `after_error`.
+        assert_eq!(
+            stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_fasta_index_stream),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"fasta", b">chr1\nAC GT\n"), STATUS_INPUT);
+        assert_eq!(stream_push_slice(b"fasta", b"ACGT\n"), STATUS_CONFIG);
+        let mut core_stream = FastaIndexStream::new(Default::default(), Limits::default());
+        let mut core_out = Vec::new();
+        assert_eq!(
+            core_stream
+                .push(b">chr1\nAC GT\n", &mut core_out)
+                .unwrap_err()
+                .kind_name(),
+            "invalid_sequence_byte"
+        );
+        assert_eq!(
+            core_stream
+                .push(b"ACGT\n", &mut core_out)
+                .unwrap_err()
+                .kind_name(),
+            "after_error"
+        );
+
+        // Tight maxLineBytes -> STATUS_LIMIT.
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                br#"{"maxLineBytes":4}"#,
+                begin_fasta_index_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(
+            stream_push_slice(b"fasta", b">chr1\nACGTAC\n"),
+            STATUS_LIMIT
+        );
+
+        // Unknown port / premature finish -> STATUS_CONFIG.
+        assert_eq!(
+            stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_fasta_index_stream),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
     }
 }
