@@ -51,6 +51,7 @@ use moonwater_bamio::{
 };
 use moonwater_bedio::{
     BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind, Limits as BedIoLimits,
+    PushBedDecoder, PushBedError,
 };
 
 pub use moonwater_bamio::{
@@ -1621,11 +1622,27 @@ fn map_push_error(err: PushBamError<Error>) -> Error {
     }
 }
 
+fn extra_fields_from_line(line: &[u8]) -> Option<&[u8]> {
+    let mut tabs = 0usize;
+    for (idx, &b) in line.iter().enumerate() {
+        if b == b'\t' {
+            tabs += 1;
+            if tabs == 3 {
+                return Some(&line[idx + 1..]);
+            }
+        }
+    }
+    None
+}
+
 enum StreamPhase {
     ReceivingGenes {
         config: Config,
         limits: Limits,
-        genes_buf: Vec<u8>,
+        decoder: Box<PushBedDecoder>,
+        by_chrom: HashMap<String, Vec<GeneInterval>>,
+        chrom_order: Vec<String>,
+        gene_count: u64,
     },
     StreamingAlignments {
         decoder: Box<PushBamDecoder>,
@@ -1635,14 +1652,15 @@ enum StreamPhase {
         acc: ChimericAccumulator,
         bgzf_eof_present: bool,
     },
+    Poisoned,
 }
 
 /// Push-based incremental `moonwater.bam-chimeric` session (`ADR-0013` / `moonwater-stream-v1`).
 ///
-/// Ingests port `genes` (plain-text BED3+) first, indexes gene intervals on
-/// [`Self::end_genes`], then streams port `alignments` (BGZF/gzip BAM) record-by-record
-/// via [`PushBamDecoder`], sharing 100% of parsing, clustering, and canonical JSON logic
-/// with [`extract_chimeric`].
+/// Ingests port `genes` (plain-text BED3+) incrementally via [`PushBedDecoder`],
+/// indexes gene intervals on [`Self::end_genes`], then streams port `alignments`
+/// (BGZF/gzip BAM) record-by-record via [`PushBamDecoder`], sharing 100% of parsing,
+/// clustering, and canonical JSON logic with [`extract_chimeric`].
 pub struct BamChimericStream {
     phase: StreamPhase,
 }
@@ -1651,53 +1669,152 @@ impl BamChimericStream {
     /// Create a new push-streaming chimeric extraction session after validating `config`.
     pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
         config.validate()?;
+        let decoder = Box::new(PushBedDecoder::with_limits(limits.to_bedio()));
         Ok(Self {
             phase: StreamPhase::ReceivingGenes {
                 config,
                 limits,
-                genes_buf: Vec::new(),
+                decoder,
+                by_chrom: HashMap::new(),
+                chrom_order: Vec::new(),
+                gene_count: 0,
             },
         })
     }
 
     /// Push a chunk of plain-text BED3+ bytes to port `genes`.
     pub fn push_genes(&mut self, chunk: &[u8]) -> Result<(), Error> {
-        match &mut self.phase {
-            StreamPhase::ReceivingGenes { genes_buf, .. } => {
-                genes_buf.extend_from_slice(chunk);
-                Ok(())
+        let res = match &mut self.phase {
+            StreamPhase::ReceivingGenes {
+                decoder,
+                by_chrom,
+                chrom_order,
+                gene_count,
+                ..
+            } => decoder
+                .push(chunk, &mut |rec, raw_line, line_no, rec_idx| {
+                    let chrom = rec.chrom.clone();
+                    let name = match extra_fields_from_line(raw_line) {
+                        Some(extra) => {
+                            let first = extra.split(|&b| b == b'\t').next().unwrap_or(&[]);
+                            let s =
+                                std::str::from_utf8(first).map_err(|_| Error::InvalidGeneName {
+                                    line: line_no,
+                                    record: rec_idx + 1,
+                                })?;
+                            if s.is_empty() || s == "." {
+                                None
+                            } else {
+                                Some(s.to_string())
+                            }
+                        }
+                        None => None,
+                    };
+                    if !by_chrom.contains_key(&chrom) {
+                        chrom_order.push(chrom.clone());
+                    }
+                    by_chrom.entry(chrom).or_default().push(GeneInterval {
+                        start: rec.start,
+                        end: rec.end,
+                        subtree_max_end: 0,
+                        name,
+                    });
+                    *gene_count = gene_count.checked_add(1).ok_or(Error::Overflow)?;
+                    Ok(())
+                })
+                .map_err(|e| match e {
+                    PushBedError::Decode(be) => Error::BedIo(be),
+                    PushBedError::Callback(ce) => ce,
+                }),
+            StreamPhase::Poisoned => {
+                return Err(Error::InvalidConfig(
+                    "bam-chimeric stream has already failed".to_string(),
+                ));
             }
-            _ => Err(Error::InvalidConfig(
-                "cannot push port `genes` after genes EOF".to_string(),
-            )),
+            _ => {
+                return Err(Error::InvalidConfig(
+                    "cannot push port `genes` after genes EOF".to_string(),
+                ));
+            }
+        };
+        if res.is_err() {
+            self.phase = StreamPhase::Poisoned;
         }
+        res
     }
 
-    /// Signal EOF on port `genes`, parse and index BED3+ gene intervals, free the
-    /// raw BED buffer, and initialize the BAM push decoder.
+    /// Signal EOF on port `genes`, finalize and index BED3+ gene intervals, and
+    /// initialize the BAM push decoder.
     pub fn end_genes(&mut self) -> Result<(), Error> {
-        let placeholder = StreamPhase::ReceivingGenes {
-            config: Config::default(),
-            limits: Limits::default(),
-            genes_buf: Vec::new(),
-        };
-        let phase = std::mem::replace(&mut self.phase, placeholder);
+        let phase = std::mem::replace(&mut self.phase, StreamPhase::Poisoned);
         match phase {
             StreamPhase::ReceivingGenes {
                 config,
                 limits,
-                genes_buf,
+                mut decoder,
+                mut by_chrom,
+                mut chrom_order,
+                mut gene_count,
             } => {
-                let genes = GeneIndex::parse(genes_buf.as_slice(), &limits)?;
-                drop(genes_buf);
-                let decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
+                decoder
+                    .finish(&mut |rec, raw_line, line_no, rec_idx| {
+                        let chrom = rec.chrom.clone();
+                        let name = match extra_fields_from_line(raw_line) {
+                            Some(extra) => {
+                                let first = extra.split(|&b| b == b'\t').next().unwrap_or(&[]);
+                                let s = std::str::from_utf8(first).map_err(|_| {
+                                    Error::InvalidGeneName {
+                                        line: line_no,
+                                        record: rec_idx + 1,
+                                    }
+                                })?;
+                                if s.is_empty() || s == "." {
+                                    None
+                                } else {
+                                    Some(s.to_string())
+                                }
+                            }
+                            None => None,
+                        };
+                        if !by_chrom.contains_key(&chrom) {
+                            chrom_order.push(chrom.clone());
+                        }
+                        by_chrom.entry(chrom).or_default().push(GeneInterval {
+                            start: rec.start,
+                            end: rec.end,
+                            subtree_max_end: 0,
+                            name,
+                        });
+                        gene_count = gene_count.checked_add(1).ok_or(Error::Overflow)?;
+                        Ok(())
+                    })
+                    .map_err(|e| match e {
+                        PushBedError::Decode(be) => Error::BedIo(be),
+                        PushBedError::Callback(ce) => ce,
+                    })?;
+                for entries in by_chrom.values_mut() {
+                    entries.sort_unstable_by_key(|e| (e.start, e.end));
+                    build_gene_tree(entries);
+                }
+                let genes = GeneIndex {
+                    gene_count,
+                    by_chrom,
+                    chrom_order,
+                };
+                let bam_decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
                     limits.to_bamio(),
                     config.require_bgzf_eof,
                 ));
                 let acc = ChimericAccumulator::new(config, limits, genes);
-                self.phase = StreamPhase::StreamingAlignments { decoder, acc };
+                self.phase = StreamPhase::StreamingAlignments {
+                    decoder: bam_decoder,
+                    acc,
+                };
                 Ok(())
             }
+            StreamPhase::Poisoned => Err(Error::InvalidConfig(
+                "bam-chimeric stream has already failed".to_string(),
+            )),
             other => {
                 self.phase = other;
                 Err(Error::InvalidConfig(
@@ -1727,12 +1844,7 @@ impl BamChimericStream {
 
     /// Signal EOF on port `alignments`, validate BGZF EOF framing, and prepare final report.
     pub fn end_alignments(&mut self) -> Result<(), Error> {
-        let placeholder = StreamPhase::ReceivingGenes {
-            config: Config::default(),
-            limits: Limits::default(),
-            genes_buf: Vec::new(),
-        };
-        let phase = std::mem::replace(&mut self.phase, placeholder);
+        let phase = std::mem::replace(&mut self.phase, StreamPhase::Poisoned);
         match phase {
             StreamPhase::StreamingAlignments {
                 mut decoder,

@@ -175,7 +175,12 @@ impl<R: BufRead> FastaReader<R> {
                         break;
                     };
                     let raw = &buf[pos..pos + nl];
-                    let Some(new_len) = record.seq.len().checked_add(raw.len()) else {
+                    let seq_line = if raw.last() == Some(&b'\r') {
+                        &raw[..raw.len() - 1]
+                    } else {
+                        raw
+                    };
+                    let Some(new_len) = record.seq.len().checked_add(seq_line.len()) else {
                         need_slow = true;
                         break;
                     };
@@ -183,11 +188,6 @@ impl<R: BufRead> FastaReader<R> {
                         need_slow = true;
                         break;
                     }
-                    let seq_line = if raw.last() == Some(&b'\r') {
-                        &raw[..raw.len() - 1]
-                    } else {
-                        raw
-                    };
                     if line::first_non_graphic(seq_line).is_some() {
                         need_slow = true;
                         break;

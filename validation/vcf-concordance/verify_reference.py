@@ -96,16 +96,7 @@ def classify_exact_allele(
 
     if phase_sensitive:
         return ("phased", tuple(seps), tuple(role(i) for i in alleles))
-    if len(alleles) == 2:
-        r1, r2 = role(alleles[0]), role(alleles[1])
-        if (r1, r2) == ("ref", "ref"):
-            return ("unphased", "hom_ref")
-        if (r1, r2) in (("ref", "alt"), ("alt", "ref")):
-            return ("unphased", "het")
-        if (r1, r2) == ("alt", "alt"):
-            return ("unphased", "hom_alt")
-        return ("unphased", "other")
-    return ("unphased", "other")
+    return ("unphased", tuple(sorted(role(i) for i in alleles)))
 
 
 def classify_site_pos(

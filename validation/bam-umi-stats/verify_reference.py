@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import random
 import re
+import os
 import shutil
 import struct
 import subprocess
@@ -303,11 +304,17 @@ def main() -> int:
         action="store_true",
         help="Fail if samtools is not on PATH (default: synthesize BAMs in pure Python when absent).",
     )
+    parser.add_argument(
+        "--require-refs",
+        action="store_true",
+        help="Fail if required reference tools are not on PATH (also via MOONWATER_REQUIRE_REFS=1).",
+    )
     args = parser.parse_args()
 
+    require_samtools = args.require_samtools or args.require_refs or os.environ.get("MOONWATER_REQUIRE_REFS") == "1"
     samtools = shutil.which("samtools")
-    if args.require_samtools and not samtools:
-        print("FAIL: --require-samtools passed, but samtools not found on PATH", file=sys.stderr)
+    if require_samtools and not samtools:
+        print("ERROR: samtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs / --require-samtools)", file=sys.stderr)
         return 1
     if not samtools:
         print("NOTE: samtools not on PATH; synthesizing SAMv1 §4.2 BAM fixtures in pure Python")

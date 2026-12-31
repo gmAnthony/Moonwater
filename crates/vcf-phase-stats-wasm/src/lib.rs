@@ -138,4 +138,72 @@ mod tests {
             assert_eq!(output_bytes(), oneshot, "chunk={chunk}");
         }
     }
+
+    #[test]
+    fn maps_config_input_limit_and_port_order_errors() {
+        use moonwater_wasm_abi::{STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT};
+
+        assert_eq!(
+            execute_vcf_phase_stats(SAMPLE_VCF, b"{\"bad\":1}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        let two_samples = concat!(
+            "##fileformat=VCFv4.2\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n",
+            "chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT:PS\t0|1:100\t0|1:100\n",
+        )
+        .as_bytes();
+        assert_eq!(
+            execute_vcf_phase_stats(two_samples, b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+
+        let bad_ps = concat!(
+            "##fileformat=VCFv4.2\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+            "chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT:PS\t0|1:+100\n",
+        )
+        .as_bytes();
+        assert_eq!(
+            execute_vcf_phase_stats(bad_ps, b"{}").unwrap_err().status,
+            STATUS_INPUT
+        );
+
+        let mut bad_utf8 = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t100\t.\tA\tG\t50\tPASS\tN=".to_vec();
+        bad_utf8.extend_from_slice(&[0xff, 0xfe]);
+        bad_utf8.extend_from_slice(b"\tGT:PS\t0|1:100\n");
+        assert_eq!(
+            execute_vcf_phase_stats(&bad_utf8, b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                br#"{"maxRecords":1}"#,
+                begin_vcf_phase_stats_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"variants", SAMPLE_VCF), STATUS_LIMIT);
+
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                b"{}",
+                begin_vcf_phase_stats_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+    }
 }

@@ -326,6 +326,21 @@ def verify_ts_rust_parity(mw: Path) -> None:
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs:
+        missing = []
+        if shutil.which("samtools") is None:
+            missing.append("samtools")
+        if shutil.which("bgzip") is None:
+            missing.append("bgzip")
+        if shutil.which("tabix") is None:
+            missing.append("tabix")
+        if missing:
+            print(
+                f"ERROR: {', '.join(missing)} not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)",
+                file=sys.stderr,
+            )
+            return 1
     mw = ensure_cli()
     with tempfile.TemporaryDirectory(prefix="mw-idx-verify-") as tmpdir:
         tmp = Path(tmpdir)

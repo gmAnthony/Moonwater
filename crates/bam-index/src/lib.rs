@@ -738,7 +738,7 @@ pub fn reg2bin(beg: u64, end: u64, min_shift: u32, depth: u32) -> u32 {
 ///
 /// Matches htslib's `hts_bin_first` / `set_loffset` mapping for CSIv1 `.csi`.
 #[inline]
-fn bin_first_window(bin: u32, depth: u32) -> usize {
+fn bin_first_window(bin: u32, depth: u32) -> u64 {
     let b = u64::from(bin);
     let mut first_at_level = 0u64;
     for l in 0..=depth {
@@ -746,7 +746,7 @@ fn bin_first_window(bin: u32, depth: u32) -> usize {
         let next_level_start = first_at_level + count_at_level;
         if b < next_level_start {
             let idx_in_level = b - first_at_level;
-            return (idx_in_level << (3 * (depth - l))) as usize;
+            return idx_in_level << (3 * (depth - l));
         }
         first_at_level = next_level_start;
     }
@@ -761,6 +761,9 @@ fn bin_first_window(bin: u32, depth: u32) -> usize {
 struct RefIndexBuilder {
     bins: BTreeMap<u32, Vec<Chunk>>,
     ioffset: Vec<VirtualOffset>,
+    /// Prefix-maximum `(max_w_end, first_voffset)` frontier used for CSI `loffset`
+    /// without allocating a dense `ioffset` vector over large `u64` coordinate spaces.
+    csi_frontiers: Vec<(u64, VirtualOffset)>,
     first_voffset: Option<VirtualOffset>,
     last_voffset: VirtualOffset,
     mapped_count: u64,
@@ -769,6 +772,7 @@ struct RefIndexBuilder {
 }
 
 impl RefIndexBuilder {
+    #[allow(clippy::too_many_arguments)]
     fn push_record(
         &mut self,
         beg: u64,
@@ -777,6 +781,7 @@ impl RefIndexBuilder {
         chunk: Chunk,
         min_shift: u32,
         depth: u32,
+        build_linear_index: bool,
     ) {
         if self.first_voffset.is_none() {
             self.first_voffset = Some(chunk.start);
@@ -808,15 +813,26 @@ impl RefIndexBuilder {
         }
         self.last_bin = Some(bin);
 
-        // Update linear index windows [beg >> min_shift ..= (end - 1) >> min_shift].
-        let w_start = (beg >> min_shift) as usize;
-        let w_end = (end.saturating_sub(1) >> min_shift) as usize;
-        if self.ioffset.len() <= w_end {
-            self.ioffset.resize(w_end + 1, VirtualOffset(0));
-        }
-        for slot in &mut self.ioffset[w_start..=w_end] {
-            if slot.raw() == 0 {
-                *slot = chunk.start;
+        if build_linear_index {
+            // Update linear index windows [beg >> min_shift ..= (end - 1) >> min_shift].
+            let w_start = (beg >> min_shift) as usize;
+            let w_end = (end.saturating_sub(1) >> min_shift) as usize;
+            if self.ioffset.len() <= w_end {
+                self.ioffset.resize(w_end + 1, VirtualOffset(0));
+            }
+            for slot in &mut self.ioffset[w_start..=w_end] {
+                if slot.raw() == 0 {
+                    *slot = chunk.start;
+                }
+            }
+        } else {
+            let w_end_u64 = end.saturating_sub(1) >> min_shift;
+            if self
+                .csi_frontiers
+                .last()
+                .is_none_or(|&(max_we, _)| w_end_u64 > max_we)
+            {
+                self.csi_frontiers.push((w_end_u64, chunk.start));
             }
         }
     }
@@ -833,6 +849,14 @@ impl RefIndexBuilder {
                 self.ioffset[i] = self.ioffset[i + 1];
             }
         }
+    }
+
+    fn csi_loffset(&self, first_w: u64) -> VirtualOffset {
+        let idx = self.csi_frontiers.partition_point(|&(we, _)| we < first_w);
+        self.csi_frontiers
+            .get(idx)
+            .map(|&(_, vo)| vo)
+            .unwrap_or(VirtualOffset(0))
     }
 }
 
@@ -1200,7 +1224,7 @@ impl BamIndexStream {
                     }
                     self.n_ref = n_ref;
                     self.stats.reference_count = n_ref;
-                    self.refs = (0..n_ref).map(|_| RefIndexBuilder::default()).collect();
+                    self.refs = Vec::with_capacity(n_ref.min(4096));
                     if n_ref == 0 {
                         self.phase = BamParsePhase::Records;
                     } else {
@@ -1253,6 +1277,7 @@ impl BamIndexStream {
                     if l_ref > self.max_coord {
                         return Err(self.coord_limit_error(None, l_ref));
                     }
+                    self.refs.push(RefIndexBuilder::default());
                     if idx + 1 < self.n_ref {
                         self.phase = BamParsePhase::RefNameLen { idx: idx + 1 };
                     } else {
@@ -1454,6 +1479,7 @@ impl BamIndexStream {
             },
             self.config.min_shift,
             self.config.depth,
+            self.config.format == IndexFormat::Bai,
         );
         if is_mapped {
             self.stats.mapped_records += 1;
@@ -1616,11 +1642,7 @@ impl BamIndexStream {
 
             for (&bin_id, chunks) in &r.bins {
                 let first_win = bin_first_window(bin_id, depth);
-                let loffset = r
-                    .ioffset
-                    .get(first_win)
-                    .copied()
-                    .unwrap_or(VirtualOffset(0));
+                let loffset = r.csi_loffset(first_win);
                 push_checked(&mut out, &bin_id.to_le_bytes(), limit)?;
                 push_checked(&mut out, &loffset.raw().to_le_bytes(), limit)?;
                 let n_chunk = i32::try_from(chunks.len())

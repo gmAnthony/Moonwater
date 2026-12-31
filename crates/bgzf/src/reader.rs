@@ -157,12 +157,10 @@ pub fn probe_leading_bgzf<R: Read>(reader: &mut R, prefix: [u8; 4]) -> io::Resul
     if n_extra < xlen {
         return Ok((probed, false));
     }
-    let Some(bsize) = find_bgzf_bsize(&probed[12..12 + xlen]) else {
+    if find_bgzf_bsize(&probed[12..12 + xlen]).is_none() {
         return Ok((probed, false));
-    };
-    let block_len = usize::from(bsize) + 1;
-    let is_valid_bgzf = block_len >= 12 + xlen + 8;
-    Ok((probed, is_valid_bgzf))
+    }
+    Ok((probed, true))
 }
 
 fn read_next_bgzf_frame<R: Read>(
@@ -190,7 +188,9 @@ fn read_next_bgzf_frame<R: Read>(
             "truncated BGZF block header".to_string(),
         ));
     }
-    if raw[0] != 0x1f || raw[1] != 0x8b || raw[2] != 0x08 || raw[3] != 0x04 {
+    let flg = raw[3];
+    if raw[0] != 0x1f || raw[1] != 0x8b || raw[2] != 0x08 || (flg & 0xe0) != 0 || (flg & 0x04) == 0
+    {
         return Err(BgzfError::InvalidGzip(
             "invalid BGZF member header (expected RFC 1952 DEFLATE with FEXTRA)".to_string(),
         ));
@@ -237,7 +237,38 @@ fn read_next_bgzf_frame<R: Read>(
             "truncated BGZF block payload".to_string(),
         ));
     }
-    Ok(Some(header_len))
+    let trailer_start = block_len - 8;
+    let mut cdata_start = header_len;
+    if (flg & 0x08) != 0 {
+        let Some(rel) = raw[cdata_start..trailer_start].iter().position(|&b| b == 0) else {
+            return Err(BgzfError::InvalidGzip(
+                "unterminated FNAME in BGZF header".to_string(),
+            ));
+        };
+        cdata_start += rel + 1;
+    }
+    if (flg & 0x10) != 0 {
+        let Some(rel) = raw[cdata_start..trailer_start].iter().position(|&b| b == 0) else {
+            return Err(BgzfError::InvalidGzip(
+                "unterminated FCOMMENT in BGZF header".to_string(),
+            ));
+        };
+        cdata_start += rel + 1;
+    }
+    if (flg & 0x02) != 0 {
+        if cdata_start + 2 > trailer_start {
+            return Err(BgzfError::InvalidGzip(
+                "truncated FHCRC in BGZF header".to_string(),
+            ));
+        }
+        cdata_start += 2;
+    }
+    if cdata_start > trailer_start {
+        return Err(BgzfError::InvalidGzip(
+            "BGZF header exceeds block payload bounds".to_string(),
+        ));
+    }
+    Ok(Some(cdata_start))
 }
 
 fn inflate_frame_reusable(
@@ -330,6 +361,11 @@ fn inflate_frame_reusable(
         }
     }
 
+    if consumed != cdata.len() {
+        return Err(BgzfError::InvalidGzip(
+            "trailing bytes after DEFLATE stream inside BGZF block".to_string(),
+        ));
+    }
     if out_buf.len() != expected_isize as usize {
         return Err(BgzfError::InvalidGzip(format!(
             "BGZF ISIZE mismatch (inflated {} bytes, trailer expected {expected_isize})",
@@ -714,7 +750,7 @@ impl<R: Read> BgzfStreamDecoder<R> {
             ));
         }
 
-        let backend = if prefix[2] == 0x08 && prefix[3] == 0x04 {
+        let backend = if prefix[2] == 0x08 && (prefix[3] & 0x04) != 0 && (prefix[3] & 0xe0) == 0 {
             let (probed, is_bgzf) = probe_leading_bgzf(&mut inner, prefix)?;
             let prefixed = PrefixedBgzfReader::new(inner, probed);
             let buffered = BufReader::with_capacity(IO_CHUNK_BYTES, prefixed);

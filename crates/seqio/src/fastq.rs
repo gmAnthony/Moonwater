@@ -210,7 +210,7 @@ impl<R: BufRead> FastqReader<R> {
             // Slow path (`count == 0`): copy 1 full 4-line record across buffer refills.
             let line_cap = max.saturating_add(4);
             let mut lines_copied = 0u64;
-            for _ in 0..4 {
+            for line_idx in 0..4 {
                 self.scratch.clear();
                 match line::read_line(&mut self.inner, &mut self.scratch, line_cap) {
                     Ok(Line::Read) => {
@@ -224,10 +224,26 @@ impl<R: BufRead> FastqReader<R> {
                         return Err(self.io_err(e, true));
                     }
                     Err(LineError::TooLong) => {
-                        // Emit enough bytes so the worker reports exact `RecordTooLarge`
-                        // (or `SeparatorMismatch` on line 3) at the exact line & record.
-                        out.extend_from_slice(&self.scratch);
-                        out.push(b'A');
+                        // Emit a line strictly longer than `line_cap` so the worker reports
+                        // exact `RecordTooLarge` (or `SeparatorMismatch` on line 3) at the
+                        // exact line & record instead of `TruncatedRecord`.
+                        let mut emitted = 0usize;
+                        if self.scratch.is_empty() {
+                            if line_idx == 0 {
+                                out.push(b'@');
+                                emitted = 1;
+                            } else if line_idx == 2 {
+                                out.push(b'+');
+                                emitted = 1;
+                            }
+                        } else {
+                            out.extend_from_slice(&self.scratch);
+                            emitted = self.scratch.len();
+                        }
+                        let pad = line_cap.saturating_add(1).saturating_sub(emitted);
+                        if pad > 0 {
+                            out.resize(out.len() + pad, b'A');
+                        }
                         out.push(b'\n');
                         self.failed = true;
                         lines_copied += 1;

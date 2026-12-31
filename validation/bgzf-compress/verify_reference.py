@@ -17,6 +17,7 @@ Verifies:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -195,6 +196,14 @@ const [wasmPath, inPath, cfgJson, outPath] = process.argv.slice(1);
 
 
 def main() -> int:
+    require_bgzip = (
+        "--require-bgzip" in sys.argv[1:]
+        or "--require-refs" in sys.argv[1:]
+        or os.environ.get("MOONWATER_REQUIRE_REFS") == "1"
+    )
+    if require_bgzip and (shutil.which("bgzip") is None or shutil.which("gzip") is None):
+        print("ERROR: bgzip/gzip not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs / --require-bgzip)", file=sys.stderr)
+        return 1
     # Build native binaries + WASM module cleanly.
     subprocess.run(
         [

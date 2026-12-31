@@ -189,26 +189,36 @@ mod tests {
         let mut line = String::new();
 
         // Standard diploid GT-only and multi-field FORMAT cases
-        let cases: &[(&str, [&str; 2], &str)] = &[
-            ("GT", ["0/0", "0/1"], "GT\t0/0\t0/1"),
-            ("GT", ["1/0", "1/1"], "GT\t1/0\t1/1"),
-            ("GT", ["./.", ".|."], "GT\t./.\t.|."),
-            ("GT", ["0|0", "0|1"], "GT\t0|0\t0|1"),
-            ("GT", ["1|0", "1|1"], "GT\t1|0\t1|1"),
-            ("GT", ["./1", "0|."], "GT\t./1\t0|."),
-            ("GT", ["0/2", "9|9"], "GT\t0/2\t9|9"),
+        let cases: &[(&str, &str, [&str; 2], &str)] = &[
+            ("G", "GT", ["0/0", "0/1"], "GT\t0/0\t0/1"),
+            ("G", "GT", ["1/0", "1/1"], "GT\t1/0\t1/1"),
+            ("G", "GT", ["./.", ".|."], "GT\t./.\t.|."),
+            ("G", "GT", ["0|0", "0|1"], "GT\t0|0\t0|1"),
+            ("G", "GT", ["1|0", "1|1"], "GT\t1|0\t1|1"),
+            ("G", "GT", ["./1", "0|."], "GT\t./1\t0|."),
+            (
+                "G,C,T,AA,AC,AG,AT,CA,CC",
+                "GT",
+                ["0/2", "9|9"],
+                "GT\t0/2\t9|9",
+            ),
             // Fallback cases (haploid, missing, polyploid, multi-digit)
-            ("GT", ["0/1", "."], "GT\t0/1\t."),
-            ("GT", ["0/1/2", "1|0"], "GT\t0/1/2\t1|0"),
-            ("GT", ["0/10", "1/1"], "GT\t0/10\t1/1"),
-            ("GT", ["1", "0"], "GT\t1\t0"),
+            ("G", "GT", ["0/1", "."], "GT\t0/1\t."),
+            ("G,C", "GT", ["0/1/2", "1|0"], "GT\t0/1/2\t1|0"),
+            (
+                "G,C,T,AA,AC,AG,AT,CA,CC,CG",
+                "GT",
+                ["0/10", "1/1"],
+                "GT\t0/10\t1/1",
+            ),
+            ("G", "GT", ["1", "0"], "GT\t1\t0"),
             // Multi-field FORMAT
-            ("GT:DP", ["0/1:30", "1|1:42"], "GT:DP\t0/1:30\t1|1:42"),
-            ("GT:DP", ["0/1:30", ".:42"], "GT:DP\t0/1:30\t.:42"),
-            ("GT:DP", ["0/1", "1|0:5"], "GT:DP\t0/1:.\t1|0:5"),
+            ("G", "GT:DP", ["0/1:30", "1|1:42"], "GT:DP\t0/1:30\t1|1:42"),
+            ("G", "GT:DP", ["0/1:30", ".:42"], "GT:DP\t0/1:30\t.:42"),
+            ("G", "GT:DP", ["0/1", "1|0:5"], "GT:DP\t0/1:.\t1|0:5"),
         ];
 
-        for (i, &(fmt, samples, expected_tail)) in cases.iter().enumerate() {
+        for (i, &(alt, fmt, samples, expected_tail)) in cases.iter().enumerate() {
             encode_vcf_fields_to_record_with_scratch(
                 &hdr,
                 (i + 1) as u64,
@@ -216,7 +226,7 @@ mod tests {
                 100 + i as u64,
                 ".",
                 "A",
-                "G",
+                alt,
                 "60",
                 "PASS",
                 "DP=50",
@@ -236,12 +246,12 @@ mod tests {
             )
             .unwrap();
             let expected = format!(
-                "chr1\t{}\t.\tA\tG\t60\tPASS\tDP=50\t{expected_tail}\n",
+                "chr1\t{}\t.\tA\t{alt}\t60\tPASS\tDP=50\t{expected_tail}\n",
                 100 + i
             );
             assert_eq!(
                 line, expected,
-                "mismatch on case {i}: fmt={fmt} samples={samples:?}"
+                "mismatch on case {i}: alt={alt} fmt={fmt} samples={samples:?}"
             );
         }
 
@@ -264,6 +274,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, BcfError::InvalidRecord { .. }));
+
+        // Out-of-range GT allele indices must fail closed on decode (fast path and fallback).
+        for gt_bad in ["0/2", "0/10"] {
+            encode_vcf_fields_to_record_with_scratch(
+                &hdr,
+                100,
+                "chr1",
+                201,
+                ".",
+                "A",
+                "G",
+                ".",
+                "PASS",
+                ".",
+                Some("GT"),
+                &[gt_bad, "0/1"],
+                &mut rec,
+                &mut scratch,
+            )
+            .unwrap();
+            line.clear();
+            let err =
+                decode_record_to_vcf_line_with_scratch(&hdr, &rec, 100, &mut line, &mut scratch)
+                    .unwrap_err();
+            assert!(
+                matches!(err, BcfError::InvalidRecord { .. }),
+                "expected out-of-range GT {gt_bad} to fail decode"
+            );
+        }
     }
 
     #[test]
@@ -417,6 +456,271 @@ mod tests {
                 100 + i
             );
             assert_eq!(str_out, expected_line, "float parity mismatch for {val:?}");
+        }
+    }
+
+    #[test]
+    fn sparse_idx_header_and_record_roundtrip_without_dense_oom() {
+        let sparse_hdr = concat!(
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chrSparse,IDX=5000000>\n",
+            "##FILTER=<ID=LOWQ,Description=\"Low quality\",IDX=5000001>\n",
+            "##INFO=<ID=SFLAG,Number=0,Type=Flag,Description=\"Sparse flag\",IDX=5000002>\n",
+            "##INFO=<ID=SDP,Number=1,Type=Integer,Description=\"Sparse dp\",IDX=5000003>\n",
+            "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"GT\",IDX=5000004>\n",
+            "##FORMAT=<ID=SNT,Number=1,Type=String,Description=\"Note\",IDX=5000005>\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+        );
+        let hdr = BcfHeader::parse(sparse_hdr).unwrap();
+        assert_eq!(hdr.contig_name(5_000_000), Some("chrSparse"));
+        assert_eq!(hdr.string_name(5_000_001), Some("LOWQ"));
+        assert!(hdr.info_is_flag_by_idx(5_000_002));
+        assert!(!hdr.info_is_flag_by_idx(5_000_003));
+        assert_eq!(
+            hdr.info_def_by_idx(5_000_003).map(|d| d.id.as_str()),
+            Some("SDP")
+        );
+        assert_eq!(
+            hdr.format_def_by_idx(5_000_005).map(|d| d.id.as_str()),
+            Some("SNT")
+        );
+
+        let mut rec = BcfRecordBuf::default();
+        let mut scratch = BcfCodecScratch::new();
+        encode_vcf_fields_to_record_with_scratch(
+            &hdr,
+            1,
+            "chrSparse",
+            42,
+            ".",
+            "A",
+            "G",
+            "30",
+            "LOWQ",
+            "SFLAG;SDP=9",
+            Some("GT:SNT"),
+            &["0/1:ok"],
+            &mut rec,
+            &mut scratch,
+        )
+        .unwrap();
+        let mut line = String::new();
+        decode_record_to_vcf_line_with_scratch(&hdr, &rec, 1, &mut line, &mut scratch).unwrap();
+        assert_eq!(
+            line,
+            "chrSparse\t42\t.\tA\tG\t30\tLOWQ\tSFLAG;SDP=9\tGT:SNT\t0/1:ok\n"
+        );
+    }
+
+    #[test]
+    fn decoder_rejects_trailing_bytes_non_finite_sentinels_and_forbidden_delimiters() {
+        let hdr_text = concat!(
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chr1>\n",
+            "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"DP\">\n",
+            "##INFO=<ID=AF,Number=1,Type=Float,Description=\"AF\">\n",
+            "##INFO=<ID=NOTE,Number=1,Type=String,Description=\"NOTE\">\n",
+            "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"GT\">\n",
+            "##FORMAT=<ID=FNOTE,Number=1,Type=String,Description=\"FNOTE\">\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+        );
+        let hdr = BcfHeader::parse(hdr_text).unwrap();
+        let mut base = BcfRecordBuf::default();
+        let mut scratch = BcfCodecScratch::new();
+        encode_vcf_fields_to_record_with_scratch(
+            &hdr,
+            1,
+            "chr1",
+            10,
+            ".",
+            "A",
+            "G",
+            "30",
+            "PASS",
+            ".",
+            Some("GT"),
+            &["0/1"],
+            &mut base,
+            &mut scratch,
+        )
+        .unwrap();
+
+        let assert_invalid = |r: &BcfRecordBuf, label: &str| {
+            let mut out = String::new();
+            let err = decode_record_to_vcf_line(&hdr, r, 1, &mut out).unwrap_err();
+            assert!(
+                matches!(err, BcfError::InvalidRecord { .. }),
+                "{label}: expected InvalidRecord, got {err:?}"
+            );
+        };
+
+        // Trailing bytes in shared and indiv (n_fmt > 0, n_fmt == 0, n_sample == 0).
+        let mut r = base.clone();
+        r.shared.push(0);
+        assert_invalid(&r, "shared trailing");
+
+        let mut r = base.clone();
+        r.indiv.push(0);
+        assert_invalid(&r, "indiv trailing n_fmt>0");
+
+        let mut r = base.clone();
+        r.shared[23] = 0; // n_fmt = 0
+        r.indiv = vec![0];
+        assert_invalid(&r, "indiv trailing n_fmt==0");
+
+        let sites_hdr = BcfHeader::parse(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        )
+        .unwrap();
+        let mut srec = BcfRecordBuf::default();
+        encode_vcf_fields_to_record(
+            &sites_hdr,
+            1,
+            "chr1",
+            10,
+            ".",
+            "A",
+            "G",
+            ".",
+            "PASS",
+            ".",
+            None,
+            &[],
+            &mut srec,
+        )
+        .unwrap();
+        srec.indiv.push(0);
+        let mut out = String::new();
+        assert!(matches!(
+            decode_record_to_vcf_line(&sites_hdr, &srec, 1, &mut out).unwrap_err(),
+            BcfError::InvalidRecord { .. }
+        ));
+
+        // Non-finite QUAL (NaN, +Inf, EOV).
+        for bad_bits in [f32::NAN.to_bits(), f32::INFINITY.to_bits(), FLOAT_EOV_BITS] {
+            let mut r = base.clone();
+            r.shared[12..16].copy_from_slice(&bad_bits.to_le_bytes());
+            assert_invalid(&r, "non-finite QUAL");
+        }
+
+        // Helper to build a single INFO entry on a fresh sites-only base record.
+        let make_info_rec = |tag: &str, typed: &[u8]| -> BcfRecordBuf {
+            let mut r = BcfRecordBuf::default();
+            encode_vcf_fields_to_record(
+                &hdr,
+                1,
+                "chr1",
+                10,
+                ".",
+                "A",
+                "G",
+                ".",
+                "PASS",
+                ".",
+                Some("GT"),
+                &["0/1"],
+                &mut r,
+            )
+            .unwrap();
+            r.shared[16..18].copy_from_slice(&1u16.to_le_bytes()); // n_info = 1
+            let key_idx = hdr.string_idx(tag).unwrap() as i8 as u8;
+            r.shared.push((1 << 4) | 1); // scalar INT8 key
+            r.shared.push(key_idx);
+            r.shared.extend_from_slice(typed);
+            r
+        };
+
+        // Reserved negative sentinels (INT8=-126, INT16=-32766, INT32=-2147483646).
+        assert_invalid(
+            &make_info_rec("DP", &[(1 << 4) | 1, (-126i8) as u8]),
+            "INT8 reserved sentinel",
+        );
+        let mut i16_bytes = vec![(1 << 4) | 2];
+        i16_bytes.extend_from_slice(&(-32_766i16).to_le_bytes());
+        assert_invalid(&make_info_rec("DP", &i16_bytes), "INT16 reserved sentinel");
+        let mut i32_bytes = vec![(1 << 4) | 3];
+        i32_bytes.extend_from_slice(&(-2_147_483_646i32).to_le_bytes());
+        assert_invalid(&make_info_rec("DP", &i32_bytes), "INT32 reserved sentinel");
+
+        // Non-finite INFO float32.
+        let mut f_bytes = vec![(1 << 4) | 5];
+        f_bytes.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        assert_invalid(&make_info_rec("AF", &f_bytes), "INFO Inf");
+
+        // INFO TYPE_CHAR: [0x07] -> '.', ';' and control chars rejected.
+        let dot_rec = make_info_rec("NOTE", &[(1 << 4) | 7, 0x07]);
+        let mut out = String::new();
+        decode_record_to_vcf_line(&hdr, &dot_rec, 1, &mut out).unwrap();
+        assert!(out.contains("\tNOTE=.\t"), "got {out}");
+        assert_invalid(
+            &make_info_rec("NOTE", &[(3 << 4) | 7, b'a', b';', b'b']),
+            "INFO ;",
+        );
+        assert_invalid(
+            &make_info_rec("NOTE", &[(3 << 4) | 7, b'a', b'\t', b'b']),
+            "INFO ctrl",
+        );
+
+        // FORMAT TYPE_CHAR: ':' and control chars rejected.
+        let mut r_fmt = base.clone();
+        r_fmt.shared[23] = 1;
+        let fidx = hdr.string_idx("FNOTE").unwrap() as i8 as u8;
+        r_fmt.indiv = vec![(1 << 4) | 1, fidx, (3 << 4) | 7, b'a', b':', b'b'];
+        assert_invalid(&r_fmt, "FORMAT :");
+        r_fmt.indiv = vec![(1 << 4) | 1, fidx, (3 << 4) | 7, b'a', b'\n', b'b'];
+        assert_invalid(&r_fmt, "FORMAT ctrl");
+    }
+
+    #[test]
+    fn push_decoder_reports_decompressed_too_large_not_corrupt_gzip() {
+        let hdr = BcfHeader::parse(SAMPLE_HEADER).unwrap();
+        let mut bcf_bytes = Vec::new();
+        let mut writer = BcfWriter::new(&mut bcf_bytes, &hdr, 6).unwrap();
+        let mut rec = BcfRecordBuf::default();
+        for i in 0..8u64 {
+            encode_vcf_fields_to_record(
+                &hdr,
+                i + 1,
+                "chr1",
+                100 + i,
+                ".",
+                "A",
+                "G",
+                "40",
+                "PASS",
+                "DP=20",
+                Some("GT:DP"),
+                &["0/1:10", "1/1:10"],
+                &mut rec,
+            )
+            .unwrap();
+            writer.write_record(&rec).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let limits = Limits::new(32);
+        let mut dec = PushBcfDecoder::new(limits);
+        let mut saw_too_large = false;
+        for b in bcf_bytes.chunks(1) {
+            match dec.push::<(), _>(b, |_| Ok(())) {
+                Ok(()) => {}
+                Err(PushBcfError::Bcf(BcfError::DecompressedTooLarge { limit })) => {
+                    assert_eq!(limit, 32);
+                    saw_too_large = true;
+                    break;
+                }
+                Err(other) => panic!("expected DecompressedTooLarge, got {other:?}"),
+            }
+        }
+        if !saw_too_large {
+            let err = dec.finish::<(), _>(true, |_| Ok(())).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    PushBcfError::Bcf(BcfError::DecompressedTooLarge { limit: 32 })
+                ),
+                "expected DecompressedTooLarge on finish, got {err:?}"
+            );
         }
     }
 }

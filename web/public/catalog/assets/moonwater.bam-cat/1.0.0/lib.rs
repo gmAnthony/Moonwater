@@ -111,6 +111,7 @@ pub enum Error {
     HeaderTextTooLarge { item: u64, limit: usize },
     TooManyReferences { item: u64, limit: u32 },
     RefNameTooLong { item: u64, limit: usize },
+    DecompressedTooLarge { item: u64, limit: u64 },
     TooManyItems { limit: u64 },
     Overflow,
     Io(io::Error),
@@ -132,6 +133,7 @@ impl Error {
             Error::HeaderTextTooLarge { .. } => "header_text_too_large",
             Error::TooManyReferences { .. } => "too_many_references",
             Error::RefNameTooLong { .. } => "ref_name_too_long",
+            Error::DecompressedTooLarge { .. } => "decompressed_too_large",
             Error::TooManyItems { .. } => "too_many_items",
             Error::Overflow => "overflow",
             Error::Io(_) => "io_error",
@@ -145,6 +147,7 @@ impl Error {
             Error::HeaderTextTooLarge { .. }
                 | Error::TooManyReferences { .. }
                 | Error::RefNameTooLong { .. }
+                | Error::DecompressedTooLarge { .. }
                 | Error::TooManyItems { .. }
                 | Error::Overflow
         )
@@ -158,6 +161,7 @@ impl Error {
             Error::HeaderTextTooLarge { .. }
             | Error::TooManyReferences { .. }
             | Error::RefNameTooLong { .. }
+            | Error::DecompressedTooLarge { .. }
             | Error::TooManyItems { .. }
             | Error::Overflow => 4,
             Error::InvalidBgzf { .. }
@@ -215,6 +219,10 @@ impl fmt::Display for Error {
             Error::RefNameTooLong { item, limit } => write!(
                 f,
                 "input item {item}: BAM reference name exceeds max_ref_name_bytes limit ({limit} bytes)"
+            ),
+            Error::DecompressedTooLarge { item, limit } => write!(
+                f,
+                "input item {item}: decompressed BAM header exceeds max_decompressed_bytes limit ({limit} bytes)"
             ),
             Error::TooManyItems { limit } => {
                 write!(f, "input item count exceeds max_items limit ({limit})")
@@ -709,8 +717,15 @@ impl IncrementalHeaderParser {
                     self.u32_len += take;
                     pos += take;
                     if self.u32_len == 4 {
-                        let l_text = u32::from_le_bytes(self.u32_buf) as usize;
+                        let raw = i32::from_le_bytes(self.u32_buf);
                         self.u32_len = 0;
+                        if raw < 0 {
+                            return Err(Error::InvalidBam {
+                                item: self.item,
+                                message: "negative BAM header field (l_text)".to_string(),
+                            });
+                        }
+                        let l_text = raw as usize;
                         if l_text > self.limits.max_header_text_bytes {
                             return Err(Error::HeaderTextTooLarge {
                                 item: self.item,
@@ -742,8 +757,15 @@ impl IncrementalHeaderParser {
                     self.u32_len += take;
                     pos += take;
                     if self.u32_len == 4 {
-                        let n_ref = u32::from_le_bytes(self.u32_buf);
+                        let raw = i32::from_le_bytes(self.u32_buf);
                         self.u32_len = 0;
+                        if raw < 0 {
+                            return Err(Error::InvalidBam {
+                                item: self.item,
+                                message: "negative BAM header field (n_ref)".to_string(),
+                            });
+                        }
+                        let n_ref = raw as u32;
                         if n_ref > self.limits.max_references {
                             return Err(Error::TooManyReferences {
                                 item: self.item,
@@ -779,8 +801,15 @@ impl IncrementalHeaderParser {
                     self.u32_len += take;
                     pos += take;
                     if self.u32_len == 4 {
-                        let l_name = u32::from_le_bytes(self.u32_buf) as usize;
+                        let raw = i32::from_le_bytes(self.u32_buf);
                         self.u32_len = 0;
+                        if raw < 0 {
+                            return Err(Error::InvalidBam {
+                                item: self.item,
+                                message: "negative BAM header field (l_name)".to_string(),
+                            });
+                        }
+                        let l_name = raw as usize;
                         if l_name == 0 {
                             return Err(Error::InvalidBam {
                                 item: self.item,
@@ -846,8 +875,15 @@ impl IncrementalHeaderParser {
                     self.u32_len += take;
                     pos += take;
                     if self.u32_len == 4 {
-                        let l_ref = u32::from_le_bytes(self.u32_buf);
+                        let raw = i32::from_le_bytes(self.u32_buf);
                         self.u32_len = 0;
+                        if raw < 0 {
+                            return Err(Error::InvalidBam {
+                                item: self.item,
+                                message: "negative BAM header field (l_ref)".to_string(),
+                            });
+                        }
+                        let l_ref = raw as u32;
                         let name = std::mem::take(name);
                         if let Some(expected) = first_refs {
                             let exp = &expected[idx as usize];
@@ -905,6 +941,8 @@ enum ItemPhase {
 ///   straddling header end and alignment record #1, and raw-copy all remaining body BGZF
 ///   blocks verbatim.
 /// - [`BamCatStream::finish`] emits exactly one canonical 28-byte [`BGZF_EOF_BLOCK`].
+const MAX_CONSECUTIVE_EMPTY_BLOCKS: usize = 1024;
+
 pub struct BamCatStream {
     config: Config,
     limits: Limits,
@@ -926,6 +964,10 @@ pub struct BamCatStream {
     /// Leading raw BGZF blocks held during input #1's header parsing so malformed
     /// headers fail closed with 0 emitted bytes.
     first_item_header_blocks: Vec<Vec<u8>>,
+    /// Consecutive empty BGZF blocks encountered while reading the current item's header.
+    header_empty_blocks: usize,
+    /// Cumulative inflated bytes processed while reading the current item's header.
+    header_inflated_bytes: u64,
     /// Current per-item phase (`None` when no item is open).
     phase: Option<ItemPhase>,
     /// Reusable scratch buffer for inflating header / verified blocks (`<= 64 KiB`).
@@ -963,6 +1005,8 @@ impl BamCatStream {
             last_block_was_canonical_eof: false,
             pending_empty_blocks: Vec::new(),
             first_item_header_blocks: Vec::new(),
+            header_empty_blocks: 0,
+            header_inflated_bytes: 0,
             phase: None,
             inflated_scratch: Vec::with_capacity(BGZF_MAX_BLOCK_SIZE),
             first_refs: None,
@@ -995,6 +1039,8 @@ impl BamCatStream {
         self.last_block_was_canonical_eof = false;
         self.pending_empty_blocks.clear();
         self.first_item_header_blocks.clear();
+        self.header_empty_blocks = 0;
+        self.header_inflated_bytes = 0;
         self.phase = Some(ItemPhase::ReadingHeader(Box::new(
             IncrementalHeaderParser::new(next, self.limits, collect_rg, expected_refs),
         )));
@@ -1076,6 +1122,29 @@ impl BamCatStream {
             // Always inflate and fully verify header blocks (DEFLATE + CRC32 + ISIZE).
             let _meta = inflate_bgzf_block(block, &mut self.inflated_scratch)
                 .map_err(|err| map_bgzf_error(item, err))?;
+            if self.inflated_scratch.is_empty() {
+                self.header_empty_blocks += 1;
+                if self.header_empty_blocks > MAX_CONSECUTIVE_EMPTY_BLOCKS {
+                    return Err(Error::InvalidBgzf {
+                        item,
+                        message:
+                            "excessive consecutive empty BGZF blocks before BAM header completion"
+                                .to_string(),
+                    });
+                }
+            } else {
+                self.header_empty_blocks = 0;
+            }
+            self.header_inflated_bytes = self
+                .header_inflated_bytes
+                .checked_add(self.inflated_scratch.len() as u64)
+                .ok_or(Error::Overflow)?;
+            if self.header_inflated_bytes > self.limits.max_decompressed_bytes {
+                return Err(Error::DecompressedTooLarge {
+                    item,
+                    limit: self.limits.max_decompressed_bytes,
+                });
+            }
             if is_first_item {
                 self.first_item_header_blocks.push(block.to_vec());
             }
@@ -1146,6 +1215,12 @@ impl BamCatStream {
         };
 
         if meta.isize == 0 && meta.crc32 == 0 {
+            if self.pending_empty_blocks.len() >= MAX_CONSECUTIVE_EMPTY_BLOCKS {
+                return Err(Error::InvalidBgzf {
+                    item,
+                    message: "excessive consecutive empty BGZF blocks".to_string(),
+                });
+            }
             self.pending_empty_blocks.push(block.to_vec());
             self.last_block_was_canonical_eof = block == BGZF_EOF_BLOCK;
         } else {
@@ -1205,6 +1280,8 @@ impl BamCatStream {
         // are stripped cleanly between concatenated BAMs.
         self.pending_empty_blocks.clear();
         self.first_item_header_blocks.clear();
+        self.header_empty_blocks = 0;
+        self.header_inflated_bytes = 0;
         self.raw_buf.clear();
         self.raw_pos = 0;
         self.blocks_in_item = 0;
@@ -1242,6 +1319,7 @@ fn map_bgzf_error(item: u64, err: BamError) -> Error {
         BamError::HeaderTextTooLarge { limit } => Error::HeaderTextTooLarge { item, limit },
         BamError::TooManyReferences { limit } => Error::TooManyReferences { item, limit },
         BamError::RefNameTooLong { limit } => Error::RefNameTooLong { item, limit },
+        BamError::DecompressedTooLarge { limit } => Error::DecompressedTooLarge { item, limit },
         BamError::InvalidGzip(msg) => Error::InvalidBgzf { item, message: msg },
         other => Error::InvalidBam {
             item,

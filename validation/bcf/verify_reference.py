@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import random
+import os
 import shutil
 import subprocess
 import sys
@@ -287,11 +288,17 @@ def main() -> int:
         action="store_true",
         help="Fail if bcftools is not on PATH (default: skip live bcftools cross-check when absent).",
     )
+    parser.add_argument(
+        "--require-refs",
+        action="store_true",
+        help="Fail if required reference tools are not on PATH (also via MOONWATER_REQUIRE_REFS=1).",
+    )
     args = parser.parse_args()
 
+    require_bcftools = args.require_bcftools or args.require_refs or os.environ.get("MOONWATER_REQUIRE_REFS") == "1"
     bcftools = shutil.which("bcftools")
-    if args.require_bcftools and not bcftools:
-        print("FAIL: --require-bcftools passed, but bcftools not found on PATH", file=sys.stderr)
+    if require_bcftools and not bcftools:
+        print("ERROR: bcftools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs / --require-bcftools)", file=sys.stderr)
         return 1
     if not bcftools:
         print(

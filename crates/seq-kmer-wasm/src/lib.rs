@@ -207,6 +207,7 @@ mod tests {
 
         for cfg in [&dna_canon[..], &dna_strand[..]] {
             let expected = execute_seq_kmer(dna_fa, cfg).unwrap();
+            assert_eq!(run_stream(dna_fa, cfg, b"{}", 1).unwrap(), expected);
             assert_eq!(run_stream(dna_fa, cfg, b"{}", 13).unwrap(), expected);
             assert_eq!(run_stream(dna_fa, cfg, b"{}", 65536).unwrap(), expected);
         }
@@ -217,6 +218,7 @@ mod tests {
 
         for cfg in [&rna_strand[..], &rna_canon[..]] {
             let expected = execute_seq_kmer(rna_fq, cfg).unwrap();
+            assert_eq!(run_stream(rna_fq, cfg, b"{}", 1).unwrap(), expected);
             assert_eq!(run_stream(rna_fq, cfg, b"{}", 13).unwrap(), expected);
             assert_eq!(run_stream(rna_fq, cfg, b"{}", 65536).unwrap(), expected);
         }

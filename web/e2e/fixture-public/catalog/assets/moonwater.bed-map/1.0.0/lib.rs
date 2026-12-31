@@ -46,6 +46,7 @@ use std::sync::{Arc, Mutex};
 
 use moonwater_bedio::{
     normalize_chrom, BedReader, BedRecord, Error as BedIoError, Limits as BedIoLimits,
+    PushBedDecoder, PushBedError,
 };
 
 /// Exact aggregation operation supported by `moonwater.bed-map` v1.0.0.
@@ -1214,15 +1215,20 @@ impl PushBedValues {
         };
 
         if !tail.is_empty() {
-            if self
+            let exceed = self
                 .pending_line
                 .len()
                 .checked_add(tail.len())
-                .is_none_or(|n| n > max_line)
-            {
+                .is_none_or(|n| {
+                    !(n <= max_line
+                        || (max_line < usize::MAX
+                            && n == max_line + 1
+                            && tail.last() == Some(&b'\r')))
+                });
+            if exceed {
                 let take = max_line
                     .saturating_sub(self.pending_line.len())
-                    .saturating_add(1)
+                    .saturating_add(2)
                     .min(tail.len());
                 {
                     let mut buf = self.inbox.lock().expect("bed-map line feed poisoned");
@@ -1516,13 +1522,18 @@ struct ReadyToEmitState {
     min_mismatch: Option<(String, String)>,
 }
 
+struct ReceivingTargetsState {
+    config: Config,
+    threshold: ExactDecimal,
+    limits: Limits,
+    decoder: PushBedDecoder,
+    targets: Vec<TargetRow>,
+    chrom_to_id: HashMap<String, usize>,
+    chrom_trees: Vec<Vec<TargetIndexEntry>>,
+}
+
 enum BedMapStreamPhase {
-    ReceivingTargets {
-        config: Config,
-        threshold: ExactDecimal,
-        limits: Limits,
-        targets_buf: Vec<u8>,
-    },
+    ReceivingTargets(Box<ReceivingTargetsState>),
     StreamingValues(Box<StreamingValuesState>),
     ReadyToEmit(Box<ReadyToEmitState>),
     Poisoned,
@@ -1530,11 +1541,11 @@ enum BedMapStreamPhase {
 
 /// Push-based incremental `moonwater.bed-map` session (`moonwater-stream-v1`).
 ///
-/// Ingests and indexes port `targets` (plain-text BED3+) on [`Self::end_targets`],
-/// then streams port `values` (plain-text BED3+/BED4+) line-by-line during
-/// [`Self::push_values`] updating per-target accumulators in `O(num_targets)` RAM
-/// (for all non-median operations), and emits exact canonical BED4+ output in
-/// [`Self::finish`].
+/// Ingests port `targets` (plain-text BED3+) incrementally via [`PushBedDecoder`],
+/// builds per-chromosome interval trees on [`Self::end_targets`], then streams port
+/// `values` (plain-text BED3+/BED4+) line-by-line during [`Self::push_values`] updating
+/// per-target accumulators in `O(num_targets)` RAM (for all non-median operations),
+/// and emits exact canonical BED4+ output in [`Self::finish`].
 pub struct BedMapStream {
     phase: BedMapStreamPhase,
 }
@@ -1543,55 +1554,169 @@ impl BedMapStream {
     /// Validate `config` and construct a push-streaming `bed-map` session.
     pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
         let threshold = config.validate()?;
+        let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+        let decoder = PushBedDecoder::with_limits(bed_limits);
         Ok(Self {
-            phase: BedMapStreamPhase::ReceivingTargets {
+            phase: BedMapStreamPhase::ReceivingTargets(Box::new(ReceivingTargetsState {
                 config,
                 threshold,
                 limits,
-                targets_buf: Vec::new(),
-            },
+                decoder,
+                targets: Vec::new(),
+                chrom_to_id: HashMap::new(),
+                chrom_trees: Vec::new(),
+            })),
         })
     }
 
     /// Push a chunk of plain-text BED3+ bytes to port `targets`.
     pub fn push_targets(&mut self, chunk: &[u8]) -> Result<(), Error> {
-        match &mut self.phase {
-            BedMapStreamPhase::ReceivingTargets { targets_buf, .. } => {
-                targets_buf.extend_from_slice(chunk);
-                Ok(())
+        let res = match &mut self.phase {
+            BedMapStreamPhase::ReceivingTargets(state) => {
+                let op = state.config.operation;
+                let targets = &mut state.targets;
+                let chrom_to_id = &mut state.chrom_to_id;
+                let chrom_trees = &mut state.chrom_trees;
+                state
+                    .decoder
+                    .push(chunk, &mut |record, raw_line, _line, _idx| {
+                        let idx = targets.len();
+                        targets.push(TargetRow {
+                            raw_line: raw_line.to_vec(),
+                            acc: TargetAccumulator::new(op),
+                        });
+                        let entry = TargetIndexEntry {
+                            start: record.start,
+                            end: record.end,
+                            subtree_max_end: record.end,
+                            target_idx: idx,
+                        };
+                        if let Some(&cid) = chrom_to_id.get(record.chrom.as_str()) {
+                            chrom_trees[cid].push(entry);
+                        } else {
+                            let cid = chrom_trees.len();
+                            chrom_to_id.insert(record.chrom.clone(), cid);
+                            chrom_trees.push(vec![entry]);
+                        }
+                        Ok::<(), Error>(())
+                    })
+                    .map_err(|e| match e {
+                        PushBedError::Decode(source) => Error::BedIo {
+                            port: "targets",
+                            source,
+                        },
+                        PushBedError::Callback(ce) => ce,
+                    })
             }
-            _ => Err(Error::InvalidConfig(
-                "cannot push port `targets` after targets EOF".to_string(),
-            )),
+            BedMapStreamPhase::Poisoned => {
+                return Err(Error::InvalidConfig(
+                    "bed-map stream has already failed".to_string(),
+                ));
+            }
+            _ => {
+                return Err(Error::InvalidConfig(
+                    "cannot push port `targets` after targets EOF".to_string(),
+                ));
+            }
+        };
+        if res.is_err() {
+            self.phase = BedMapStreamPhase::Poisoned;
         }
+        res
     }
 
     /// Signal EOF on port `targets`, build per-chromosome target interval trees,
-    /// drop the raw BED buffer, and prepare to stream port `values`.
+    /// and prepare to stream port `values`.
     pub fn end_targets(&mut self) -> Result<(), Error> {
         let phase = std::mem::replace(&mut self.phase, BedMapStreamPhase::Poisoned);
         match phase {
-            BedMapStreamPhase::ReceivingTargets {
-                config,
-                threshold,
-                limits,
-                targets_buf,
-            } => {
-                let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
-                let acc = TargetAccumulationState::from_targets_reader(
-                    targets_buf.as_slice(),
+            BedMapStreamPhase::ReceivingTargets(state) => {
+                let ReceivingTargetsState {
                     config,
                     threshold,
-                    bed_limits,
-                )?;
-                drop(targets_buf);
-
+                    limits,
+                    mut decoder,
+                    mut targets,
+                    mut chrom_to_id,
+                    mut chrom_trees,
+                } = *state;
+                let op = config.operation;
+                decoder
+                    .finish(&mut |record, raw_line, _line, _idx| {
+                        let idx = targets.len();
+                        targets.push(TargetRow {
+                            raw_line: raw_line.to_vec(),
+                            acc: TargetAccumulator::new(op),
+                        });
+                        let entry = TargetIndexEntry {
+                            start: record.start,
+                            end: record.end,
+                            subtree_max_end: record.end,
+                            target_idx: idx,
+                        };
+                        if let Some(&cid) = chrom_to_id.get(record.chrom.as_str()) {
+                            chrom_trees[cid].push(entry);
+                        } else {
+                            let cid = chrom_trees.len();
+                            chrom_to_id.insert(record.chrom.clone(), cid);
+                            chrom_trees.push(vec![entry]);
+                        }
+                        Ok::<(), Error>(())
+                    })
+                    .map_err(|e| match e {
+                        PushBedError::Decode(source) => Error::BedIo {
+                            port: "targets",
+                            source,
+                        },
+                        PushBedError::Callback(ce) => ce,
+                    })?;
+                for entries in &mut chrom_trees {
+                    entries.sort_unstable_by_key(|e| (e.start, e.end));
+                    build_target_interval_tree(entries);
+                }
+                let check_mismatch = config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
+                    && !targets.is_empty();
+                let mut targets_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
+                if check_mismatch {
+                    for chrom in chrom_to_id.keys() {
+                        let norm = normalize_chrom(chrom);
+                        match targets_norm_to_min_chrom.get_mut(&norm) {
+                            Some(existing) => {
+                                if chrom.as_bytes() < existing.as_bytes() {
+                                    existing.clear();
+                                    existing.push_str(chrom);
+                                }
+                            }
+                            None => {
+                                targets_norm_to_min_chrom.insert(norm, chrom.clone());
+                            }
+                        }
+                    }
+                }
+                let acc = TargetAccumulationState {
+                    config,
+                    threshold,
+                    targets,
+                    chrom_to_id,
+                    chrom_trees,
+                    last_chrom: String::new(),
+                    last_chrom_valid: false,
+                    last_chrom_id: None,
+                    check_mismatch,
+                    targets_norm_to_min_chrom,
+                    shared_exact: !check_mismatch,
+                    min_mismatch: None,
+                };
+                let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
                 self.phase = BedMapStreamPhase::StreamingValues(Box::new(StreamingValuesState {
                     acc,
                     values_feed: PushBedValues::new(bed_limits),
                 }));
                 Ok(())
             }
+            BedMapStreamPhase::Poisoned => Err(Error::InvalidConfig(
+                "bed-map stream has already failed".to_string(),
+            )),
             other => {
                 self.phase = other;
                 Err(Error::InvalidConfig(

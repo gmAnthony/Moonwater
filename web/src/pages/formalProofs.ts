@@ -92,7 +92,7 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
   filename: 'IntervalAlgebra.lean',
   repoPath: 'formal/lean/Moonwater/IntervalAlgebra.lean',
   summary:
-    'Half-open 0-based genomic interval algebra: sweep-line merge canonicity, point membership, idempotency, and coverage measure; sweep-line complement canonicity and set-difference; clamped slop bounds and containment; pairwise intersection symmetry/idempotence/set semantics; fixed-width window tiling; 1-based closed GFF to 0-based half-open BED bijection; additive map aggregation (bed-map); base-count conservation (bed-nuc); chain liftover reverse-strand involution and minMatch monotonicity (bed-liftover); and bounded reservoir subset cardinality (bed-sample).',
+    'Half-open 0-based genomic interval algebra: sweep-line merge canonicity, point membership, idempotency, and coverage measure; sweep-line complement canonicity and set-difference; clamped slop bounds and containment; pairwise intersection symmetry/idempotence/set semantics; fixed-width window tiling; 1-based closed GFF to 0-based half-open BED bijection; additive map aggregation and bounds (bed-map); base-count conservation (bed-nuc); chain liftover reverse-strand involution and minMatch monotonicity (bed-liftover); Algorithm R reservoir sampling invariants (bed-sample); and sweep-line subtraction (bed-subtract).',
   source: intervalAlgebraSource,
   lineCount: countLines(intervalAlgebraSource),
   tools: [
@@ -190,8 +190,13 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
     },
     {
       name: 'bedMap_sum_append',
-      summary: 'Additive interval-map score aggregation distributes over split overlap lists: sumList (xs ++ ys) = sumList xs + sumList ys.',
+      summary: 'Additive interval-map score aggregation distributes over split overlap lists: sumScores (xs ++ ys) = sumScores xs + sumScores ys.',
       axioms: ['propext'],
+    },
+    {
+      name: 'bedMap_agg_bounds',
+      summary: 'If every overlapping bed-map score lies in [lo, hi], then xs.length * lo ≤ sumScores xs ≤ xs.length * hi.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'bedNuc_base_conservation',
@@ -209,9 +214,9 @@ const INTERVAL_ALGEBRA_MODULE: FormalModule = {
       axioms: ['propext', 'Quot.sound'],
     },
     {
-      name: 'bedSample_take_subset_and_bound',
-      summary: 'Bounded subsampling preserves source membership and exact output cardinality min k xs.length.',
-      axioms: ['propext'],
+      name: 'bedSample_reservoir_invariants',
+      summary: 'Algorithm R reservoir sampling emits exact cardinality min k xs.length, exact index-to-source records from xs, and pairwise distinct input indices.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'subtractSorted_canonical',
@@ -532,7 +537,7 @@ const SEQUENCE_TRANSFORMS_MODULE: FormalModule = {
   filename: 'SequenceTransforms.lean',
   repoPath: 'formal/lean/Moonwater/SequenceTransforms.lean',
   summary:
-    'Exact algebraic invariants for record-level transforms: full 16-symbol IUPAC DNA reverse-complement is a length-preserving involution (seq-revcomp), pure record filtering is idempotent and chunk-commuting (seq-filter, vcf-filter), bijective contig renaming is count-preserving and lossless (chrom-rename), Mott trimming preserves window bounds (seq-trim), first-byte sniffing is mutually exclusive (seq-detect), paired-end ID matching is exact (fastq-pair-check), and masking redaction is length-preserving and idempotent (redact).',
+    'Exact algebraic invariants for record-level transforms: full 16-symbol IUPAC DNA reverse-complement is a length-preserving involution (seq-revcomp), pure record filtering is idempotent and chunk-commuting (seq-filter, vcf-filter), bijective contig renaming is count-preserving and lossless (chrom-rename), Mott trimming achieves global maximum prefix score with smallest-cut tie-breaking (seq-trim), multi-byte magic sniffing is offset-0 strict and mutually exclusive (seq-detect), paired-end ID matching is exact (fastq-pair-check), and redaction masking satisfies length preservation, idempotence, and header non-interference (redact).',
   source: sequenceTransformsSource,
   lineCount: countLines(sequenceTransformsSource),
   tools: [
@@ -583,13 +588,13 @@ const SEQUENCE_TRANSFORMS_MODULE: FormalModule = {
     },
     {
       name: 'seqTrim_mott_bounds',
-      summary: 'Mott quality trimming always returns a valid prefix index mottBestEnd deltas ≤ deltas.length with optimal score dominance.',
-      axioms: ['propext', 'Quot.sound'],
+      summary: 'Mott quality trimming (mottScan) selects a cut index ≤ deltas.length achieving a non-negative global maximum prefix sum sumInt (deltas.take cut), strictly beating every smaller cut.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'seqDetect_classify_exclusive',
-      summary: 'First-byte format detection partitions every byte into a unique, mutually exclusive format family.',
-      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+      summary: 'Multi-byte format detection classifies gzip/bzip2/zstd/xz strictly at offset 0, skips leading LF/CR before FASTA/FASTQ/Empty, rejects offset-1 compressed magic, and keeps compressed opening bytes disjoint from FASTA/FASTQ/Empty.',
+      axioms: ['propext', 'Quot.sound'],
     },
     {
       name: 'fastqPairCheck_iff_eq',
@@ -598,7 +603,7 @@ const SEQUENCE_TRANSFORMS_MODULE: FormalModule = {
     },
     {
       name: 'redact_mask_length_and_idempotent',
-      summary: 'Redaction masking preserves exact sequence length and is strictly idempotent.',
+      summary: 'Constant-mask replacement preserves length and is idempotent; record-level redaction satisfies header non-interference (zero PHI-header leakage) and preserves sequence and quality lengths.',
       axioms: ['propext'],
     },
   ],
@@ -609,7 +614,7 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
   filename: 'CodecAndMetrics.lean',
   repoPath: 'formal/lean/Moonwater/CodecAndMetrics.lean',
   summary:
-    'Exact algebraic invariants for concordance metrics, binary codecs, and neural layers: VCF concordance integer F1 bounds (vcf-concordance), diploid genotype concordance symmetry and LOH partition (allele-concordance), lossless invertible VCF↔BCF stream round-trips (vcf-to-bcf, bcf-to-vcf), and exact integer MLP affine dimensions and ReLU non-negativity (mlp-infer).',
+    'Exact algebraic invariants for concordance metrics, binary BCFv2.2 codecs, neural layers, VCF extraction, time slicing, long-read N50/N90, and phase-block NG50: VCF concordance F1/precision/recall bounds (vcf-concordance), diploid genotype symmetry, LOH partition & count monotonicity (allele-concordance), concrete BCFv2.2 §6.3.3 GT bit-packing stream round-trips & INT8 sentinel non-collision (vcf-to-bcf, bcf-to-vcf), MLP affine dimensions, ReLU non-negativity & logit-shift argmax invariance (mlp-infer), VCF→TSV shape (vcf-query), half-open time-slice idempotency, shift invariance & adjacent partition (bam-time-slice), N50/N90 ordering & adaptive-sampling base conservation (bam-longread-qc), and NG50 ≤ N50 dominance & span monotonicity (vcf-phase-stats).',
   source: codecAndMetricsSource,
   lineCount: countLines(codecAndMetricsSource),
   tools: [
@@ -629,28 +634,28 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
   theorems: [
     {
       name: 'vcfConcordance_f1_bounds',
-      summary: 'Exact integer F1 cross-multiplication bound: 2 * TP ≤ 2 * TP + FP + FN, with equality iff FP = 0 ∧ FN = 0.',
-      axioms: ['propext', 'Quot.sound'],
+      summary: 'Exact integer F1/precision/recall bounds: 2 * TP ≤ 2 * TP + FP + FN, equality ↔ (FP = 0 ∧ FN = 0), TP ≤ TP + FP, and TP ≤ TP + FN.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'alleleConcordance_loh_partition',
-      summary: 'Diploid genotype pairs are cleanly partitioned into concordant, LOH-candidate, or discordant states with zero overlap between concordant and LOH.',
-      axioms: ['propext'],
+      summary: 'Every exact match is LOH-compatible, LOH-compatible = ¬oppositeHom at every site, and across any site list exactCount ≤ lohCompatibleCount and lohCompatibleCount + oppositeHomCount = sites.length.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'alleleConcordance_symm',
-      summary: 'Diploid genotype concordance is symmetric: isConcordant g1 g2 = isConcordant g2 g1.',
+      summary: 'Swapping sampleA and sampleB preserves isExactMatch, isLohCompatible, and isOppositeHom identically.',
       axioms: ['propext'],
     },
     {
       name: 'vcf_bcf_stream_roundtrip',
-      summary: 'Under any invertible per-record VCF↔BCF codec, encoding then decoding a VCF stream recovers every record identically.',
-      axioms: ['propext'],
+      summary: 'Concrete BCFv2.2 §6.3.3 GT bit-packing encode→decode recovers every allele stream identically and keeps alleles < 63 strictly below INT8 sentinels (0x80/0x81).',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'bcf_vcf_stream_roundtrip',
-      summary: 'Under any invertible per-record BCF↔VCF codec, decoding then re-encoding a BCF stream recovers every record identically.',
-      axioms: ['propext'],
+      summary: 'Concrete BCFv2.2 §6.3.3 GT bit-packing decode→encode recovers every packed GT code stream identically.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'mlp_relu_nonneg',
@@ -664,7 +669,12 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
     },
     {
       name: 'mlp_reluLayer_nonneg',
-      summary: 'Every element emitted by reluLayer weights bias x is non-negative (0 ≤ y).',
+      summary: 'Every output activation emitted by an affine + ReLU layer is non-negative (0 ≤ y).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mlp_argmax_shift_invariant',
+      summary: 'Shifting every logit by any integer constant leaves first-index argmaxIdx unchanged, and the winning index attains the global maximum while strictly beating every earlier index.',
       axioms: ['propext', 'Quot.sound'],
     },
     {
@@ -688,9 +698,14 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
       axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
-      name: 'longreadQc_read_partition',
-      summary: 'Partitioning eligible long reads into mapped and unmapped sets preserves exact readCount.',
-      axioms: ['propext', 'Quot.sound'],
+      name: 'timeSlice_adjacent_partition',
+      summary: 'Splitting [a, c) at any b (a ≤ b ≤ c) partitions timestamped reads disjointly and without gaps: |[a, b)| + |[b, c)| = |[a, c)|.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'longreadQc_n50_n90_order',
+      summary: 'For any non-empty descending list of positive read lengths, both N50 and N90 exist, belong to the input list, and satisfy N90 ≤ N50.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'longreadQc_adaptive_partition',
@@ -698,9 +713,9 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
       axioms: ['propext', 'Quot.sound'],
     },
     {
-      name: 'vcfPhaseStats_het_conservation',
-      summary: 'Diploid het classification satisfies phasedWithPs + phasedWithoutPs + unphased = totalHetSites.',
-      axioms: ['propext', 'Quot.sound'],
+      name: 'vcfPhaseStats_ng50_le_n50',
+      summary: 'When total phased span ≤ genomeLen, defined NG50 implies defined N50 with NG50 ≤ N50 (both drawn from spans), and shortfall below ceil(genomeLen / 2) returns none.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
     {
       name: 'vcfPhaseStats_blockSpan_nonneg_and_mono',
@@ -745,7 +760,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 100 headline theorems across all 55 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 103 headline theorems across all 55 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -1064,7 +1079,10 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
   },
   'moonwater.bed-map': {
     module: INTERVAL_ALGEBRA_MODULE,
-    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, ['bedMap_sum_append']),
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, [
+      'bedMap_sum_append',
+      'bedMap_agg_bounds',
+    ]),
     toolchain: LEAN_TOOLCHAIN,
   },
   'moonwater.bed-nuc': {
@@ -1082,7 +1100,7 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
   },
   'moonwater.bed-sample': {
     module: INTERVAL_ALGEBRA_MODULE,
-    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, ['bedSample_take_subset_and_bound']),
+    theorems: selectTheorems(INTERVAL_ALGEBRA_MODULE, ['bedSample_reservoir_invariants']),
     toolchain: LEAN_TOOLCHAIN,
   },
   'moonwater.bam-allele-counts': {
@@ -1172,6 +1190,7 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
       'mlp_relu_nonneg',
       'mlp_affine_length',
       'mlp_reluLayer_nonneg',
+      'mlp_argmax_shift_invariant',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },
@@ -1222,13 +1241,14 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
     theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
       'timeSlice_window_idempotent',
       'timeSlice_elapsed_shift_equiv',
+      'timeSlice_adjacent_partition',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },
   'moonwater.bam-longread-qc': {
     module: CODEC_AND_METRICS_MODULE,
     theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
-      'longreadQc_read_partition',
+      'longreadQc_n50_n90_order',
       'longreadQc_adaptive_partition',
     ]),
     toolchain: LEAN_TOOLCHAIN,
@@ -1236,7 +1256,7 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
   'moonwater.vcf-phase-stats': {
     module: CODEC_AND_METRICS_MODULE,
     theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
-      'vcfPhaseStats_het_conservation',
+      'vcfPhaseStats_ng50_le_n50',
       'vcfPhaseStats_blockSpan_nonneg_and_mono',
     ]),
     toolchain: LEAN_TOOLCHAIN,

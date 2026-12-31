@@ -23,6 +23,7 @@ import argparse
 import gzip
 import json
 import random
+import os
 import shutil
 import struct
 import subprocess
@@ -584,11 +585,20 @@ def main() -> int:
         help="Fail if `samtools` is not installed on PATH.",
     )
     parser.add_argument(
+        "--require-refs",
+        action="store_true",
+        help="Fail if required reference tools are not installed on PATH (also via MOONWATER_REQUIRE_REFS=1).",
+    )
+    parser.add_argument(
         "--write-goldens",
         action="store_true",
         help="Write canonical golden fixtures from the independent Python oracle.",
     )
     args = parser.parse_args()
+    require_samtools = args.require_samtools or args.require_refs or os.environ.get("MOONWATER_REQUIRE_REFS") == "1"
+    if require_samtools and shutil.which("samtools") is None:
+        print("ERROR: samtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs / --require-samtools)", file=sys.stderr)
+        return 1
 
     sample_bam = (FIXTURES / "sample.bam").read_bytes()
     targets_bed = (FIXTURES / "targets.bed").read_bytes()

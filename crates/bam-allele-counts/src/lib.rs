@@ -49,7 +49,8 @@ use moonwater_bamio::{
     FLAG_DUPLICATE, FLAG_QC_FAIL, FLAG_SECONDARY, FLAG_SUPPLEMENTARY,
 };
 use moonwater_vcfio::{
-    Error as VcfIoError, ErrorKind as VcfIoErrorKind, Limits as VcfIoLimits, VcfReader, VcfRecord,
+    Error as VcfIoError, ErrorKind as VcfIoErrorKind, Limits as VcfIoLimits, PushVcfDecoder,
+    PushVcfError, VcfReader, VcfRecord,
 };
 
 pub use moonwater_bamio::{
@@ -625,9 +626,12 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
         VcfIoErrorKind::InvalidRef => "invalid_ref",
         VcfIoErrorKind::InvalidAlt => "invalid_alt",
         VcfIoErrorKind::InvalidQual => "invalid_qual",
+        VcfIoErrorKind::InvalidId => "invalid_id",
         VcfIoErrorKind::InvalidFilter => "invalid_filter",
+        VcfIoErrorKind::InvalidField => "invalid_field",
         VcfIoErrorKind::LineTooLong { .. } => "line_too_long",
         VcfIoErrorKind::TooManyRecords { .. } => "too_many_records",
+        VcfIoErrorKind::HeaderTooLarge { .. } => "header_too_large",
         VcfIoErrorKind::AfterError => "after_error",
         _ => "input_error",
     }
@@ -1088,7 +1092,9 @@ enum AlleleCountsStreamPhase {
     ReceivingSites {
         config: Config,
         limits: Limits,
-        sites_buf: Vec<u8>,
+        decoder: Box<PushVcfDecoder>,
+        sites: Vec<SiteSpec>,
+        skipped_non_snp_count: u64,
     },
     StreamingAlignments {
         decoder: Box<PushBamDecoder>,
@@ -1098,14 +1104,16 @@ enum AlleleCountsStreamPhase {
         acc: AlleleCountsAccumulator,
         bgzf_eof_present: bool,
     },
+    Poisoned,
 }
 
 /// Push-based incremental `moonwater.bam-allele-counts` session (`ADR-0013` / `moonwater-stream-v1`).
 ///
-/// Ingests port `sites` (plain-text VCF 4.x) first, indexes retained biallelic SNP sites
-/// on [`Self::end_sites`], then streams port `alignments` (BGZF/gzip BAM) record-by-record
-/// in `O(1)` memory per record via [`PushBamDecoder`], sharing 100% of parsing,
-/// site-indexing, allele counting, and canonical JSON logic with [`compute_allele_counts`].
+/// Ingests port `sites` (plain-text VCF 4.x) incrementally via [`PushVcfDecoder`],
+/// validates and indexes retained biallelic SNP sites on [`Self::end_sites`], then streams
+/// port `alignments` (BGZF/gzip BAM) record-by-record in `O(1)` memory per record via
+/// [`PushBamDecoder`], sharing 100% of parsing, site-indexing, allele counting, and
+/// canonical JSON logic with [`compute_allele_counts`].
 pub struct BamAlleleCountsStream {
     phase: AlleleCountsStreamPhase,
 }
@@ -1114,54 +1122,142 @@ impl BamAlleleCountsStream {
     /// Create a new push-streaming allele-counts session after validating `config`.
     pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
         config.validate()?;
+        let decoder = Box::new(PushVcfDecoder::with_limits(limits.to_vcfio()));
         Ok(Self {
             phase: AlleleCountsStreamPhase::ReceivingSites {
                 config,
                 limits,
-                sites_buf: Vec::new(),
+                decoder,
+                sites: Vec::new(),
+                skipped_non_snp_count: 0,
             },
         })
     }
 
     /// Push a chunk of plain-text VCF 4.x bytes to port `sites`.
     pub fn push_sites(&mut self, chunk: &[u8]) -> Result<(), Error> {
-        match &mut self.phase {
-            AlleleCountsStreamPhase::ReceivingSites { sites_buf, .. } => {
-                sites_buf.extend_from_slice(chunk);
-                Ok(())
+        let res = match &mut self.phase {
+            AlleleCountsStreamPhase::ReceivingSites {
+                config,
+                decoder,
+                sites,
+                skipped_non_snp_count,
+                ..
+            } => {
+                let non_snp_policy = config.non_snp_policy;
+                decoder
+                    .push(chunk, &mut |_hdr, vcf_rec, _raw, line_no, rec_idx| {
+                        let maybe_snp = AcgtBase::from_single_ascii(&vcf_rec.ref_allele)
+                            .zip(AcgtBase::from_single_ascii(&vcf_rec.alt_raw))
+                            .filter(|(r, a)| r != a);
+                        match maybe_snp {
+                            Some((ref_base, alt_base)) => {
+                                sites.push(SiteSpec {
+                                    chrom: vcf_rec.chrom.clone(),
+                                    pos: vcf_rec.pos,
+                                    ref_base,
+                                    alt_base,
+                                });
+                            }
+                            None => match non_snp_policy {
+                                NonSnpPolicy::Reject => {
+                                    return Err(Error::NonSnpSite {
+                                        line: line_no,
+                                        record: rec_idx,
+                                    });
+                                }
+                                NonSnpPolicy::Skip => {
+                                    *skipped_non_snp_count = skipped_non_snp_count
+                                        .checked_add(1)
+                                        .ok_or(Error::Overflow)?;
+                                }
+                            },
+                        }
+                        Ok(())
+                    })
+                    .map_err(|e| match e {
+                        PushVcfError::Decode(ve) => Error::VcfIo(ve),
+                        PushVcfError::Callback(ce) => ce,
+                    })
             }
-            _ => Err(Error::InvalidConfig(
-                "cannot push port `sites` after sites EOF".to_string(),
-            )),
+            AlleleCountsStreamPhase::Poisoned => {
+                return Err(Error::InvalidConfig(
+                    "bam-allele-counts stream has already failed".to_string(),
+                ));
+            }
+            _ => {
+                return Err(Error::InvalidConfig(
+                    "cannot push port `sites` after sites EOF".to_string(),
+                ));
+            }
+        };
+        if res.is_err() {
+            self.phase = AlleleCountsStreamPhase::Poisoned;
         }
+        res
     }
 
-    /// Signal EOF on port `sites`, parse and validate VCF biallelic SNP sites, free
-    /// the raw VCF buffer, and initialize the BAM push decoder.
+    /// Signal EOF on port `sites`, finalize VCF biallelic SNP site validation,
+    /// and initialize the BAM push decoder.
     pub fn end_sites(&mut self) -> Result<(), Error> {
-        let placeholder = AlleleCountsStreamPhase::ReceivingSites {
-            config: Config::default(),
-            limits: Limits::default(),
-            sites_buf: Vec::new(),
-        };
-        let phase = std::mem::replace(&mut self.phase, placeholder);
+        let phase = std::mem::replace(&mut self.phase, AlleleCountsStreamPhase::Poisoned);
         match phase {
             AlleleCountsStreamPhase::ReceivingSites {
                 config,
                 limits,
-                sites_buf,
+                mut decoder,
+                mut sites,
+                mut skipped_non_snp_count,
             } => {
-                let (sites, skipped_non_snp_count) =
-                    parse_sites(sites_buf.as_slice(), &config, &limits)?;
-                drop(sites_buf);
-                let decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
+                let non_snp_policy = config.non_snp_policy;
+                decoder
+                    .finish(&mut |_hdr, vcf_rec, _raw, line_no, rec_idx| {
+                        let maybe_snp = AcgtBase::from_single_ascii(&vcf_rec.ref_allele)
+                            .zip(AcgtBase::from_single_ascii(&vcf_rec.alt_raw))
+                            .filter(|(r, a)| r != a);
+                        match maybe_snp {
+                            Some((ref_base, alt_base)) => {
+                                sites.push(SiteSpec {
+                                    chrom: vcf_rec.chrom.clone(),
+                                    pos: vcf_rec.pos,
+                                    ref_base,
+                                    alt_base,
+                                });
+                            }
+                            None => match non_snp_policy {
+                                NonSnpPolicy::Reject => {
+                                    return Err(Error::NonSnpSite {
+                                        line: line_no,
+                                        record: rec_idx,
+                                    });
+                                }
+                                NonSnpPolicy::Skip => {
+                                    skipped_non_snp_count = skipped_non_snp_count
+                                        .checked_add(1)
+                                        .ok_or(Error::Overflow)?;
+                                }
+                            },
+                        }
+                        Ok(())
+                    })
+                    .map_err(|e| match e {
+                        PushVcfError::Decode(ve) => Error::VcfIo(ve),
+                        PushVcfError::Callback(ce) => ce,
+                    })?;
+                let bam_decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
                     limits.to_bamio(),
                     config.require_bgzf_eof,
                 ));
                 let acc = AlleleCountsAccumulator::new(config, sites, skipped_non_snp_count);
-                self.phase = AlleleCountsStreamPhase::StreamingAlignments { decoder, acc };
+                self.phase = AlleleCountsStreamPhase::StreamingAlignments {
+                    decoder: bam_decoder,
+                    acc,
+                };
                 Ok(())
             }
+            AlleleCountsStreamPhase::Poisoned => Err(Error::InvalidConfig(
+                "bam-allele-counts stream has already failed".to_string(),
+            )),
             other => {
                 self.phase = other;
                 Err(Error::InvalidConfig(
@@ -1192,12 +1288,7 @@ impl BamAlleleCountsStream {
     /// Signal EOF on port `alignments`, verify trailers and `requireBgzfEof`, and
     /// drop the BAM decoder before final summary assembly.
     pub fn end_alignments(&mut self) -> Result<(), Error> {
-        let placeholder = AlleleCountsStreamPhase::ReceivingSites {
-            config: Config::default(),
-            limits: Limits::default(),
-            sites_buf: Vec::new(),
-        };
-        let phase = std::mem::replace(&mut self.phase, placeholder);
+        let phase = std::mem::replace(&mut self.phase, AlleleCountsStreamPhase::Poisoned);
         match phase {
             AlleleCountsStreamPhase::StreamingAlignments {
                 mut decoder,

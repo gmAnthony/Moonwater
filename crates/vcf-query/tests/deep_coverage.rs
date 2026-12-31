@@ -83,3 +83,35 @@ fn crlf_and_missing_trailing_newline_streaming_parity() {
     assert_eq!(count, 1);
     assert_eq!(out, expected);
 }
+
+#[test]
+fn rejects_invalid_utf8_and_header_too_large_and_fuzzes_without_panics() {
+    let mut bad_utf8 =
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\tNOTE=".to_vec();
+    bad_utf8.extend_from_slice(&[0xff, 0xfe]);
+    bad_utf8.push(b'\n');
+    let cfg = parse_config(br#"{"columns":["CHROM","POS","INFO/NOTE"]}"#).unwrap();
+    let err = query_vcf_bytes(&bad_utf8, &cfg, &Limits::default()).unwrap_err();
+    assert_eq!(err.kind_name(), "invalid_utf8");
+    assert_eq!(err.exit_code(), 2);
+
+    let lim = Limits::default().with_max_header_bytes(16);
+    let hdr_err = query_vcf_bytes(SAMPLE_VCF, &cfg, &lim).unwrap_err();
+    assert_eq!(hdr_err.kind_name(), "header_too_large");
+    assert_eq!(hdr_err.exit_code(), 4);
+
+    let mut state: u64 = 0x090E_2100_0001_2026;
+    let mut next_u64 = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    for _ in 0..80 {
+        let mut m = SAMPLE_VCF.to_vec();
+        let idx = (next_u64() as usize) % m.len();
+        m[idx] = (next_u64() & 0xff) as u8;
+        let _ = query_vcf_bytes(&m, &cfg, &Limits::default());
+    }
+}

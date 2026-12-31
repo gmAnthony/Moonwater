@@ -285,7 +285,7 @@ impl<R: BufRead> VcfReader<R> {
 
             // Fallback for a single line spanning buffer refills or EOF without trailing `\n`.
             self.line_buf.clear();
-            let read_any = match self.read_bounded_line() {
+            let read_any = match self.read_bounded_line_inner(false) {
                 Ok(v) => v,
                 Err(LineReadError::Io(e)) => {
                     self.failed = true;
@@ -428,7 +428,31 @@ impl<R: BufRead> VcfReader<R> {
             break fmt_str.to_string();
         };
 
-        let mut header_lines: Vec<Vec<u8>> = vec![self.line_buf.clone()];
+        let mut header_lines: Vec<Vec<u8>> = Vec::new();
+        let mut header_bytes: usize = 0;
+        let first_cost = self.line_buf.len().saturating_add(1);
+        if self.limits.max_header_lines == 0 {
+            self.failed = true;
+            return Err(Error::new(
+                ErrorKind::HeaderTooLarge {
+                    limit: self.limits.max_header_lines,
+                },
+                Some(self.line_number),
+                None,
+            ));
+        }
+        if first_cost > self.limits.max_header_bytes {
+            self.failed = true;
+            return Err(Error::new(
+                ErrorKind::HeaderTooLarge {
+                    limit: self.limits.max_header_bytes,
+                },
+                Some(self.line_number),
+                None,
+            ));
+        }
+        header_bytes += first_cost;
+        header_lines.push(self.line_buf.clone());
         let mut meta_line_count: u64 = 1;
 
         // 2. Consume `##...` meta-information lines until `#CHROM\t...`.
@@ -466,11 +490,67 @@ impl<R: BufRead> VcfReader<R> {
                 ));
             }
             if self.line_buf.starts_with(b"##") {
+                if header_lines.len() >= self.limits.max_header_lines {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_lines,
+                        },
+                        Some(self.line_number),
+                        None,
+                    ));
+                }
+                let line_cost = self.line_buf.len().saturating_add(1);
+                let Some(next_bytes) = header_bytes.checked_add(line_cost) else {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_bytes,
+                        },
+                        Some(self.line_number),
+                        None,
+                    ));
+                };
+                if next_bytes > self.limits.max_header_bytes {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_bytes,
+                        },
+                        Some(self.line_number),
+                        None,
+                    ));
+                }
+                header_bytes = next_bytes;
                 meta_line_count += 1;
                 header_lines.push(self.line_buf.clone());
                 continue;
             }
             if self.line_buf.starts_with(b"#") {
+                if header_lines.len() >= self.limits.max_header_lines {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_lines,
+                        },
+                        Some(self.line_number),
+                        None,
+                    ));
+                }
+                let line_cost = self.line_buf.len().saturating_add(1);
+                if header_bytes
+                    .checked_add(line_cost)
+                    .is_none_or(|b| b > self.limits.max_header_bytes)
+                {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_bytes,
+                        },
+                        Some(self.line_number),
+                        None,
+                    ));
+                }
                 let (column_count, samples) = parse_column_header(&self.line_buf).map_err(|k| {
                     self.failed = true;
                     Error::new(k, Some(self.line_number), None)
@@ -496,6 +576,10 @@ impl<R: BufRead> VcfReader<R> {
     }
 
     fn read_bounded_line(&mut self) -> Result<bool, LineReadError> {
+        self.read_bounded_line_inner(true)
+    }
+
+    fn read_bounded_line_inner(&mut self, strip_cr: bool) -> Result<bool, LineReadError> {
         let mut any = false;
         let cap = self.limits.max_line_bytes;
 
@@ -505,19 +589,29 @@ impl<R: BufRead> VcfReader<R> {
             let slice = &self.prefix[self.prefix_pos..self.prefix_len];
             let newline = slice.iter().position(|&b| b == b'\n');
             let take = newline.unwrap_or(slice.len());
-            if take > cap {
-                return Err(LineReadError::TooLong);
-            }
-            self.line_buf.extend_from_slice(&slice[..take]);
-            match newline {
-                Some(i) => {
-                    self.prefix_pos += i + 1;
+            if let Some(i) = newline {
+                let trailing_cr = i > 0 && slice[i - 1] == b'\r';
+                let eff_len = i - usize::from(trailing_cr);
+                if eff_len > cap {
+                    return Err(LineReadError::TooLong);
+                }
+                self.line_buf.extend_from_slice(&slice[..i]);
+                self.prefix_pos += i + 1;
+                if strip_cr {
                     strip_trailing_cr(&mut self.line_buf);
-                    return Ok(true);
                 }
-                None => {
-                    self.prefix_pos = self.prefix_len;
+                return Ok(true);
+            } else {
+                let allowed = take <= cap
+                    || (cap < usize::MAX
+                        && take == cap + 1
+                        && take > 0
+                        && slice[take - 1] == b'\r');
+                if !allowed {
+                    return Err(LineReadError::TooLong);
                 }
+                self.line_buf.extend_from_slice(&slice[..take]);
+                self.prefix_pos = self.prefix_len;
             }
         }
 
@@ -532,24 +626,42 @@ impl<R: BufRead> VcfReader<R> {
             any = true;
             let newline = find_newline(buf);
             let take = newline.unwrap_or(buf.len());
-            let new_len = self
-                .line_buf
-                .len()
-                .checked_add(take)
-                .ok_or(LineReadError::TooLong)?;
-            if new_len > cap {
-                return Err(LineReadError::TooLong);
-            }
-            self.line_buf.extend_from_slice(&buf[..take]);
-            match newline {
-                Some(i) => {
-                    self.inner.consume(i + 1);
-                    break;
+            if let Some(i) = newline {
+                let trailing_cr = (i > 0 && buf[i - 1] == b'\r')
+                    || (i == 0 && self.line_buf.last() == Some(&b'\r'));
+                let eff_len = self
+                    .line_buf
+                    .len()
+                    .checked_add(i)
+                    .ok_or(LineReadError::TooLong)?
+                    - usize::from(trailing_cr);
+                if eff_len > cap {
+                    return Err(LineReadError::TooLong);
                 }
-                None => self.inner.consume(take),
+                self.line_buf.extend_from_slice(&buf[..i]);
+                self.inner.consume(i + 1);
+                break;
+            } else {
+                let new_len = self
+                    .line_buf
+                    .len()
+                    .checked_add(take)
+                    .ok_or(LineReadError::TooLong)?;
+                let allowed = new_len <= cap
+                    || (cap < usize::MAX
+                        && new_len == cap + 1
+                        && take > 0
+                        && buf[take - 1] == b'\r');
+                if !allowed {
+                    return Err(LineReadError::TooLong);
+                }
+                self.line_buf.extend_from_slice(&buf[..take]);
+                self.inner.consume(take);
             }
         }
-        strip_trailing_cr(&mut self.line_buf);
+        if strip_cr {
+            strip_trailing_cr(&mut self.line_buf);
+        }
         Ok(true)
     }
 }
@@ -607,12 +719,16 @@ pub(crate) fn parse_column_header(line: &[u8]) -> Result<(usize, Vec<String>), E
         return Err(ErrorKind::InvalidHeader);
     }
     let mut samples = Vec::with_capacity(cols.len() - 9);
+    let mut seen = std::collections::HashSet::with_capacity(cols.len() - 9);
     for &raw in &cols[9..] {
         if raw.is_empty() {
             return Err(ErrorKind::InvalidHeader);
         }
         let s = std::str::from_utf8(raw).map_err(|_| ErrorKind::InvalidHeader)?;
         if s.chars().any(char::is_control) {
+            return Err(ErrorKind::InvalidHeader);
+        }
+        if !seen.insert(s) {
             return Err(ErrorKind::InvalidHeader);
         }
         samples.push(s.to_string());
@@ -789,7 +905,9 @@ fn scan_chunk_newlines_autovec64(
         while mask != 0 {
             let nl_idx = offset + mask.trailing_zeros() as usize;
             let rel_nl = nl_idx - pos;
-            if rel_nl > max_line {
+            let trailing_cr = rel_nl > 0 && buf[nl_idx - 1] == b'\r';
+            let eff_len = rel_nl - usize::from(trailing_cr);
+            if eff_len > max_line {
                 if count > 0 {
                     return Ok((pos, count, true));
                 }
@@ -809,7 +927,9 @@ fn scan_chunk_newlines_autovec64(
         if b == b'\n' {
             let nl_idx = offset + i;
             let rel_nl = nl_idx - pos;
-            if rel_nl > max_line {
+            let trailing_cr = rel_nl > 0 && buf[nl_idx - 1] == b'\r';
+            let eff_len = rel_nl - usize::from(trailing_cr);
+            if eff_len > max_line {
                 if count > 0 {
                     return Ok((pos, count, true));
                 }
@@ -840,7 +960,9 @@ fn scan_chunk_newlines_swar(
         let Some(rel_nl) = find_byte_swar(&buf[pos..], NL_SPLAT, b'\n') else {
             break;
         };
-        if rel_nl > max_line {
+        let trailing_cr = rel_nl > 0 && buf[pos + rel_nl - 1] == b'\r';
+        let eff_len = rel_nl - usize::from(trailing_cr);
+        if eff_len > max_line {
             if count > 0 {
                 return Ok((pos, count, true));
             }
@@ -937,15 +1059,20 @@ fn parse_vcf_line(line: &[u8], expected_cols: usize) -> Result<ParsedVcfLine<'_>
 
     let chrom = &line[..tabs[0]];
     let pos_raw = &line[tabs[0] + 1..tabs[1]];
+    let id = &line[tabs[1] + 1..tabs[2]];
     let ref_allele = &line[tabs[2] + 1..tabs[3]];
     let alt_raw = &line[tabs[3] + 1..tabs[4]];
     let qual = &line[tabs[4] + 1..tabs[5]];
     let filter = &line[tabs[5] + 1..tabs[6]];
+    let tail = &line[tabs[6] + 1..];
 
     if !is_valid_ascii_token(chrom) {
         return Err(ErrorKind::InvalidChrom);
     }
     let pos = parse_u64_positive(pos_raw).ok_or(ErrorKind::InvalidPos)?;
+    if !is_valid_ascii_token(id) {
+        return Err(ErrorKind::InvalidId);
+    }
     if !is_valid_ascii_token(ref_allele) {
         return Err(ErrorKind::InvalidRef);
     }
@@ -957,6 +1084,18 @@ fn parse_vcf_line(line: &[u8], expected_cols: usize) -> Result<ParsedVcfLine<'_>
     }
     if !is_valid_ascii_token(filter) {
         return Err(ErrorKind::InvalidFilter);
+    }
+    for (offset, col) in tail.split(|&b| b == b'\t').enumerate() {
+        if col.is_empty() {
+            return Err(ErrorKind::InvalidField);
+        }
+        if offset == 1 {
+            if !is_valid_ascii_token(col) {
+                return Err(ErrorKind::InvalidField);
+            }
+        } else if col.iter().any(|&b| b < 0x20 || b == 0x7F) {
+            return Err(ErrorKind::InvalidField);
+        }
     }
 
     Ok(ParsedVcfLine {
@@ -1167,5 +1306,50 @@ mod swar_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn read_raw_chunk_slow_fallback_preserves_double_cr() {
+        let vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t30\tPASS\t.\r\r\n";
+        let mut reader = VcfReader::with_limits(
+            std::io::BufReader::with_capacity(4, &vcf[..]),
+            Limits::default(),
+        )
+        .unwrap();
+        let mut chunk = Vec::new();
+        let meta = reader
+            .read_raw_chunk(1024, &mut chunk)
+            .unwrap()
+            .expect("chunk emitted");
+        assert_eq!(meta.2, 1);
+        assert!(
+            chunk.ends_with(b"\r\r\n"),
+            "expected slow boundary fallback to preserve double CR, got {:?}",
+            String::from_utf8_lossy(&chunk)
+        );
+
+        let mut fast_reader = VcfReader::with_limits(
+            std::io::BufReader::with_capacity(4096, &vcf[..]),
+            Limits::default(),
+        )
+        .unwrap();
+        let mut fast_chunk = Vec::new();
+        fast_reader
+            .read_raw_chunk(1024, &mut fast_chunk)
+            .unwrap()
+            .expect("fast chunk emitted");
+        assert_eq!(chunk, fast_chunk);
+
+        let mut line = chunk.strip_suffix(b"\n").unwrap();
+        if line.last() == Some(&b'\r') {
+            line = &line[..line.len() - 1];
+        }
+        let mut rec = VcfRecord::default();
+        let mut direct_rec = VcfRecord::default();
+        let chunk_res = parse_record_line(line, 8, meta.0, meta.1, &mut rec);
+        let mut direct_reader = VcfReader::new(&vcf[..]).unwrap();
+        let direct_res = direct_reader.read_record(&mut direct_rec);
+        assert_eq!(chunk_res.is_ok(), direct_res.is_ok());
+        assert_eq!(line, direct_reader.last_line());
     }
 }

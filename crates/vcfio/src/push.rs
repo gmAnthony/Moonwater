@@ -59,6 +59,7 @@ enum Phase {
     MetaOrChrom {
         file_format: String,
         meta_line_count: u64,
+        header_bytes: usize,
         header_lines: Vec<Vec<u8>>,
     },
     /// Validated header present; parsing variant data records.
@@ -246,37 +247,50 @@ impl PushVcfDecoder {
 
         while !input.is_empty() {
             let nl = find_newline(input);
-            let take = nl.unwrap_or(input.len());
-            let new_len = self
-                .line_buf
-                .len()
-                .checked_add(take)
-                .ok_or_else(|| self.line_too_long_err())?;
-            if new_len > cap {
-                return Err(self.line_too_long_err().into());
-            }
-
-            if nl.is_some() && self.line_buf.is_empty() {
-                // Fast zero-copy path for a complete line wholly inside `input`.
-                let mut line = &input[..take];
-                if line.last() == Some(&b'\r') {
-                    line = &line[..line.len() - 1];
+            if let Some(i) = nl {
+                let trailing_cr = (i > 0 && input[i - 1] == b'\r')
+                    || (i == 0 && self.line_buf.last() == Some(&b'\r'));
+                let eff_len = self
+                    .line_buf
+                    .len()
+                    .checked_add(i)
+                    .ok_or_else(|| self.line_too_long_err())?
+                    - usize::from(trailing_cr);
+                if eff_len > cap {
+                    return Err(self.line_too_long_err().into());
                 }
-                input = &input[take + 1..];
-                self.process_line_slice(line, on_record)?;
+                if self.line_buf.is_empty() {
+                    // Fast zero-copy path for a complete line wholly inside `input`.
+                    let mut line = &input[..i];
+                    if line.last() == Some(&b'\r') {
+                        line = &line[..line.len() - 1];
+                    }
+                    input = &input[i + 1..];
+                    self.process_line_slice(line, on_record)?;
+                } else {
+                    self.line_buf.extend_from_slice(&input[..i]);
+                    input = &input[i + 1..];
+                    strip_trailing_cr(&mut self.line_buf);
+                    self.process_complete_line(on_record)?;
+                    self.line_buf.clear();
+                }
             } else {
-                self.line_buf.extend_from_slice(&input[..take]);
-                match nl {
-                    Some(i) => {
-                        input = &input[i + 1..];
-                        strip_trailing_cr(&mut self.line_buf);
-                        self.process_complete_line(on_record)?;
-                        self.line_buf.clear();
-                    }
-                    None => {
-                        break;
-                    }
+                let take = input.len();
+                let new_len = self
+                    .line_buf
+                    .len()
+                    .checked_add(take)
+                    .ok_or_else(|| self.line_too_long_err())?;
+                let allowed = new_len <= cap
+                    || (cap < usize::MAX
+                        && new_len == cap + 1
+                        && take > 0
+                        && input[take - 1] == b'\r');
+                if !allowed {
+                    return Err(self.line_too_long_err().into());
                 }
+                self.line_buf.extend_from_slice(input);
+                break;
             }
         }
         Ok(())
@@ -333,12 +347,34 @@ impl PushVcfDecoder {
                         Error::new(ErrorKind::MissingFileFormat, Some(line_no), None).into(),
                     );
                 }
+                if self.limits.max_header_lines == 0 {
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_lines,
+                        },
+                        Some(line_no),
+                        None,
+                    )
+                    .into());
+                }
+                let first_cost = line.len().saturating_add(1);
+                if first_cost > self.limits.max_header_bytes {
+                    return Err(Error::new(
+                        ErrorKind::HeaderTooLarge {
+                            limit: self.limits.max_header_bytes,
+                        },
+                        Some(line_no),
+                        None,
+                    )
+                    .into());
+                }
                 let fmt_str = std::str::from_utf8(fmt)
                     .expect("validated printable ASCII fileformat is valid UTF-8")
                     .to_string();
                 self.phase = Phase::MetaOrChrom {
                     file_format: fmt_str,
                     meta_line_count: 1,
+                    header_bytes: first_cost,
                     header_lines: vec![line.to_vec()],
                 };
                 Ok(())
@@ -346,17 +382,74 @@ impl PushVcfDecoder {
             Phase::MetaOrChrom {
                 file_format,
                 meta_line_count,
+                header_bytes,
                 header_lines,
             } => {
                 if line.is_empty() {
                     return Err(Error::new(ErrorKind::EmptyLine, Some(line_no), None).into());
                 }
                 if line.starts_with(b"##") {
+                    if header_lines.len() >= self.limits.max_header_lines {
+                        return Err(Error::new(
+                            ErrorKind::HeaderTooLarge {
+                                limit: self.limits.max_header_lines,
+                            },
+                            Some(line_no),
+                            None,
+                        )
+                        .into());
+                    }
+                    let line_cost = line.len().saturating_add(1);
+                    let Some(next_bytes) = header_bytes.checked_add(line_cost) else {
+                        return Err(Error::new(
+                            ErrorKind::HeaderTooLarge {
+                                limit: self.limits.max_header_bytes,
+                            },
+                            Some(line_no),
+                            None,
+                        )
+                        .into());
+                    };
+                    if next_bytes > self.limits.max_header_bytes {
+                        return Err(Error::new(
+                            ErrorKind::HeaderTooLarge {
+                                limit: self.limits.max_header_bytes,
+                            },
+                            Some(line_no),
+                            None,
+                        )
+                        .into());
+                    }
+                    *header_bytes = next_bytes;
                     *meta_line_count += 1;
                     header_lines.push(line.to_vec());
                     return Ok(());
                 }
                 if line.starts_with(b"#") {
+                    if header_lines.len() >= self.limits.max_header_lines {
+                        return Err(Error::new(
+                            ErrorKind::HeaderTooLarge {
+                                limit: self.limits.max_header_lines,
+                            },
+                            Some(line_no),
+                            None,
+                        )
+                        .into());
+                    }
+                    let line_cost = line.len().saturating_add(1);
+                    if header_bytes
+                        .checked_add(line_cost)
+                        .is_none_or(|b| b > self.limits.max_header_bytes)
+                    {
+                        return Err(Error::new(
+                            ErrorKind::HeaderTooLarge {
+                                limit: self.limits.max_header_bytes,
+                            },
+                            Some(line_no),
+                            None,
+                        )
+                        .into());
+                    }
                     let (column_count, samples) = parse_column_header(line)
                         .map_err(|k| Error::new(k, Some(line_no), None))?;
                     let sample_count = samples.len();

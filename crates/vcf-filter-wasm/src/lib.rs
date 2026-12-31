@@ -95,6 +95,9 @@ fn map_error(err: Error) -> AbiError {
             VcfIoErrorKind::TooManyRecords { .. } => {
                 AbiError::limit("too_many_records", vcf_err.to_string())
             }
+            VcfIoErrorKind::HeaderTooLarge { .. } => {
+                AbiError::limit("header_too_large", vcf_err.to_string())
+            }
             kind => AbiError::input(
                 vcfio_kind_name(kind),
                 vcf_err.to_string(),
@@ -118,11 +121,14 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
         VcfIoErrorKind::InvalidChrom => "invalid_chrom",
         VcfIoErrorKind::InvalidPos => "invalid_pos",
         VcfIoErrorKind::InvalidRef => "invalid_ref",
+        VcfIoErrorKind::InvalidId => "invalid_id",
         VcfIoErrorKind::InvalidAlt => "invalid_alt",
         VcfIoErrorKind::InvalidQual => "invalid_qual",
         VcfIoErrorKind::InvalidFilter => "invalid_filter",
+        VcfIoErrorKind::InvalidField => "invalid_field",
         VcfIoErrorKind::LineTooLong { .. } => "line_too_long",
         VcfIoErrorKind::TooManyRecords { .. } => "too_many_records",
+        VcfIoErrorKind::HeaderTooLarge { .. } => "header_too_large",
         VcfIoErrorKind::AfterError => "after_error",
         VcfIoErrorKind::Io => "io_error",
         _ => "input_error",
@@ -230,10 +236,16 @@ mod tests {
                       chr1\t20\trs2\tC\tT\t29.9999999999999999\tPASS\t.\n\
                       chr2\t30\trs3\tG\tA\t50\tPASS\t.";
         let single = execute_vcf_filter(input, cfg).unwrap();
+        let (out_1, push_1) = run_stream(input, cfg, b"{}", 1).unwrap();
         let (out_13, push_13) = run_stream(input, cfg, b"{}", 13).unwrap();
         let (out_64k, push_64k) = run_stream(input, cfg, b"{}", 65536).unwrap();
+        assert_eq!(out_1, single);
         assert_eq!(out_13, single);
         assert_eq!(out_64k, single);
+        assert!(
+            push_1 > 0,
+            "vcf-filter must emit header/records during push (1B)"
+        );
         assert!(
             push_13 > 0,
             "vcf-filter must emit header/records during push"

@@ -6,8 +6,10 @@ use moonwater_bedio::{write_bed3, write_record, BedReader, BedRecord, ErrorKind,
 fn parses_bed3_and_bed6_with_comments_ucsc_headers_blank_lines_and_crlf() {
     let input = b"\r\n# header comment\r\ntrack name=\"demo\" description=\"test\"\n\
                   track\tname=tab_track\r\n\
+                  track\n\
                   browser position chr1:1-1000\n\
                   browser\thide all\n\
+                  browser\r\n\
                   \n\
                   chr1\t10\t20\r\n\
                   chr1\t30\t45\tpeak1\t100\t+\n\
@@ -32,8 +34,8 @@ fn parses_bed3_and_bed6_with_comments_ucsc_headers_blank_lines_and_crlf() {
     );
     assert_eq!(reader.records_read(), 4);
     assert_eq!(reader.blank_lines_skipped(), 2);
-    assert_eq!(reader.header_or_comment_lines_skipped(), 5);
-    assert_eq!(reader.lines_read(), 11);
+    assert_eq!(reader.header_or_comment_lines_skipped(), 7);
+    assert_eq!(reader.lines_read(), 13);
 }
 
 #[test]

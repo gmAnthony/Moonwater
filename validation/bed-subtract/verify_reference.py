@@ -7,6 +7,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import random
+import os
 import shutil
 import subprocess
 import sys
@@ -121,6 +122,10 @@ def run_tool(b_bytes: bytes, a_bytes: bytes, cfg: dict) -> bytes:
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs and shutil.which("bedtools") is None:
+        print("ERROR: bedtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)", file=sys.stderr)
+        return 1
     a_text = (FIXTURES / "targets-a.bed").read_text(encoding="utf-8")
     b_text = (FIXTURES / "mask-b.bed").read_text(encoding="utf-8")
 

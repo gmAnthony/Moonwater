@@ -10,6 +10,7 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -66,6 +67,19 @@ def parse_csi_header(csi_bytes: bytes) -> dict:
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs:
+        missing = []
+        if shutil.which("bgzip") is None:
+            missing.append("bgzip")
+        if shutil.which("tabix") is None:
+            missing.append("tabix")
+        if missing:
+            print(
+                f"ERROR: {', '.join(missing)} not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)",
+                file=sys.stderr,
+            )
+            return 1
     subprocess.run(
         ["cargo", "build", "-p", "moonwater-tabix-index", "--quiet"],
         cwd=ROOT,
@@ -111,9 +125,13 @@ def main() -> int:
                     for _ in range(rng.randint(8, 25)):
                         pos += rng.randint(50, 8000)
                         if preset == "vcf":
-                            if rng.random() < 0.15:
+                            r = rng.random()
+                            if r < 0.15:
                                 end_p = pos + rng.randint(500, 5000)
                                 lines.append(f"{chrom}\t{pos}\t.\tA\t<DEL>\t50\tPASS\tEND={end_p}")
+                            elif r < 0.30:
+                                end_p = pos + rng.randint(500, 5000)
+                                lines.append(f"{chrom}\t{pos}\t.\tA\t.\t50\tPASS\tEND={end_p}")
                             else:
                                 ref = "A" * rng.randint(1, 5)
                                 lines.append(f"{chrom}\t{pos}\t.\t{ref}\tG\t50\tPASS\t.")

@@ -210,6 +210,7 @@ pub enum Error {
     NoSamplesForFormatColumn,
     UnknownSample { index: usize },
     UndeclaredTag { section: &'static str, tag: String },
+    InvalidUtf8 { line: u64, record: u64 },
     Io(io::Error),
 }
 
@@ -229,12 +230,15 @@ impl Error {
                 | VcfErrorKind::ColumnCountMismatch { .. }
                 | VcfErrorKind::InvalidChrom
                 | VcfErrorKind::InvalidPos
+                | VcfErrorKind::InvalidId
                 | VcfErrorKind::InvalidRef
                 | VcfErrorKind::InvalidAlt
                 | VcfErrorKind::InvalidQual
-                | VcfErrorKind::InvalidFilter => "invalid_record",
+                | VcfErrorKind::InvalidFilter
+                | VcfErrorKind::InvalidField => "invalid_record",
                 VcfErrorKind::LineTooLong { .. } => "line_too_long",
                 VcfErrorKind::TooManyRecords { .. } => "too_many_records",
+                VcfErrorKind::HeaderTooLarge { .. } => "header_too_large",
                 VcfErrorKind::AfterError => "after_error",
                 VcfErrorKind::Io => "io_error",
                 _ => "invalid_record",
@@ -242,6 +246,7 @@ impl Error {
             Self::NoSamplesForFormatColumn => "no_samples_for_format_column",
             Self::UnknownSample { .. } => "unknown_sample",
             Self::UndeclaredTag { .. } => "undeclared_tag",
+            Self::InvalidUtf8 { .. } => "invalid_utf8",
             Self::Io(_) => "io_error",
         }
     }
@@ -252,12 +257,15 @@ impl Error {
             Self::InvalidConfig(_) => 3,
             Self::VcfIo(e) => match e.kind() {
                 VcfErrorKind::Io => 1,
-                VcfErrorKind::LineTooLong { .. } | VcfErrorKind::TooManyRecords { .. } => 4,
+                VcfErrorKind::LineTooLong { .. }
+                | VcfErrorKind::TooManyRecords { .. }
+                | VcfErrorKind::HeaderTooLarge { .. } => 4,
                 _ => 2,
             },
             Self::NoSamplesForFormatColumn
             | Self::UnknownSample { .. }
-            | Self::UndeclaredTag { .. } => 2,
+            | Self::UndeclaredTag { .. }
+            | Self::InvalidUtf8 { .. } => 2,
         }
     }
 
@@ -271,6 +279,7 @@ impl Error {
 
     pub fn line(&self) -> Option<u64> {
         match self {
+            Self::InvalidUtf8 { line, .. } => Some(*line),
             Self::VcfIo(e) => e.line(),
             _ => None,
         }
@@ -278,6 +287,7 @@ impl Error {
 
     pub fn record(&self) -> Option<u64> {
         match self {
+            Self::InvalidUtf8 { record, .. } => Some(*record),
             Self::VcfIo(e) => e.record_index(),
             _ => None,
         }
@@ -300,6 +310,10 @@ impl fmt::Display for Error {
             Self::UndeclaredTag { section, tag } => write!(
                 f,
                 "requested {section} tag `{tag}` is not declared in VCF header (`allowUndeclaredTags=false`)"
+            ),
+            Self::InvalidUtf8 { line, record } => write!(
+                f,
+                "invalid UTF-8 bytes in VCF data record (line {line}) (record {record})"
             ),
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
@@ -819,10 +833,14 @@ fn emit_record_rows(
     config: &Config,
     meta: &HeaderMeta,
     raw_line: &[u8],
+    line_no: u64,
+    rec_idx: u64,
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
-    let line = std::str::from_utf8(raw_line)
-        .map_err(|_| Error::Io(io::Error::new(io::ErrorKind::InvalidData, "invalid utf-8")))?;
+    let line = std::str::from_utf8(raw_line).map_err(|_| Error::InvalidUtf8 {
+        line: line_no,
+        record: rec_idx,
+    })?;
     let cols: Vec<&str> = line.split('\t').collect();
     // vcfio already validated >= 8 columns and matching header column count
     let chrom = cols[0];
@@ -942,7 +960,7 @@ impl VcfQueryStream {
         let records_emitted = &mut self.records_emitted;
 
         self.decoder
-            .push(chunk, &mut |hdr, _rec, raw_line, _line_no, _rec_idx| {
+            .push(chunk, &mut |hdr, _rec, raw_line, line_no, rec_idx| {
                 if meta_slot.is_none() {
                     let meta = build_header_meta(hdr, config)?;
                     if !*header_emitted {
@@ -952,7 +970,7 @@ impl VcfQueryStream {
                     *meta_slot = Some(meta);
                 }
                 let meta = meta_slot.as_ref().unwrap();
-                emit_record_rows(config, meta, raw_line, out)?;
+                emit_record_rows(config, meta, raw_line, line_no, rec_idx, out)?;
                 *records_emitted += 1;
                 Ok(())
             })
@@ -972,7 +990,7 @@ impl VcfQueryStream {
 
         let hdr = self
             .decoder
-            .finish(&mut |hdr, _rec, raw_line, _line_no, _rec_idx| {
+            .finish(&mut |hdr, _rec, raw_line, line_no, rec_idx| {
                 if meta_slot.is_none() {
                     let meta = build_header_meta(hdr, config)?;
                     if !*header_emitted {
@@ -982,7 +1000,7 @@ impl VcfQueryStream {
                     *meta_slot = Some(meta);
                 }
                 let meta = meta_slot.as_ref().unwrap();
-                emit_record_rows(config, meta, raw_line, out)?;
+                emit_record_rows(config, meta, raw_line, line_no, rec_idx, out)?;
                 *records_emitted += 1;
                 Ok(())
             })

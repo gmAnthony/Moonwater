@@ -12,7 +12,7 @@ Subcommands / Modes (explicit opt-in only; never downloads automatically):
                                 byte/record guardrails) into --out-dir and write
                                 MANIFEST.sha256 + CORPUS_METADATA.json.
   --verify <DIR>                Verify every file in <DIR> against MANIFEST.sha256 and
-                                validate format headers (VCF/BED/GFF3/FASTQ/FASTA/.chrom.sizes).
+                                validate format headers (VCF/BED/GFF3/FASTQ/FASTA/.chrom.sizes/chain/BCF/BAM).
   --generate-scale-corpus <DIR> Deterministically generate an offline, zero-PHI,
                                 real-world-scale stress corpus (GIAB-CMRG-shaped VCF+BED+FASTA,
                                 ClinVar-shaped INFO-rich VCF, GENCODE-shaped hierarchical GFF3,
@@ -30,8 +30,10 @@ import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import zlib
@@ -42,6 +44,11 @@ SUITE_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = SUITE_DIR / "public_corpus.json"
 DEFAULT_SEED = 20261210
 USER_AGENT = "Moonwater-Differential-Corpus/1.2.0 (https://moonwater.dev)"
+BGZF_EOF_BLOCK = bytes([
+    0x1F, 0x8B, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x06, 0x00,
+    0x42, 0x43, 0x02, 0x00, 0x1B, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+])
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +419,286 @@ def _stream_download_fastq(
     return records, f"stdlib-stream (max_records={max_records})"
 
 
+def _make_bgzf_block(plain: bytes) -> bytes:
+    comp = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
+    cdata = comp.compress(plain) + comp.flush()
+    total_len = 18 + len(cdata) + 8
+    header = bytearray([
+        0x1F, 0x8B, 0x08, 0x04, 0, 0, 0, 0, 0, 0xFF, 6, 0, ord("B"), ord("C"), 2, 0, 0, 0,
+    ])
+    struct.pack_into("<H", header, 16, total_len - 1)
+    trailer = struct.pack("<II", zlib.crc32(plain) & 0xFFFFFFFF, len(plain))
+    return bytes(header) + cdata + trailer
+
+
+def _write_bgzf_framed(fh: Any, raw_bytes: bytes, block_size: int = 65536) -> None:
+    for off in range(0, len(raw_bytes), block_size):
+        fh.write(_make_bgzf_block(raw_bytes[off : off + block_size]))
+    fh.write(BGZF_EOF_BLOCK)
+
+
+def _iter_bgzf_blocks(
+    url: str,
+    *,
+    max_download_bytes: int,
+    timeout_seconds: int = 60,
+) -> Iterator[tuple[bytes, bytes]]:
+    """Yield `(raw_block_bytes, inflated_plain_bytes)` for complete BGZF blocks."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    downloaded = 0
+    buf = bytearray()
+    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        eof_upstream = False
+        while True:
+            while len(buf) >= 12:
+                if buf[0] != 0x1F or buf[1] != 0x8B or (buf[3] & 0x04) == 0:
+                    raise RuntimeError(f"Stream from {url} is not valid BGZF")
+                xlen = struct.unpack_from("<H", buf, 10)[0]
+                hdr_end = 12 + xlen
+                if len(buf) < hdr_end:
+                    break
+                bsize: int | None = None
+                pos = 12
+                while pos + 4 <= hdr_end:
+                    si1, si2, slen = buf[pos], buf[pos + 1], struct.unpack_from("<H", buf, pos + 2)[0]
+                    pos += 4
+                    if si1 == 66 and si2 == 67 and slen == 2 and pos + 2 <= hdr_end:
+                        bsize = struct.unpack_from("<H", buf, pos)[0] + 1
+                        break
+                    pos += slen
+                if bsize is None or bsize < hdr_end + 8:
+                    raise RuntimeError(f"BGZF block from {url} missing valid BC/BSIZE subfield")
+                if len(buf) < bsize:
+                    break
+                raw_block = bytes(buf[:bsize])
+                del buf[:bsize]
+                cdata = raw_block[hdr_end:-8]
+                plain = zlib.decompress(cdata, wbits=-15)
+                yield raw_block, plain
+
+            remaining = max_download_bytes - downloaded
+            if remaining <= 0 or eof_upstream:
+                break
+            chunk = resp.read(min(65536, remaining))
+            if not chunk:
+                eof_upstream = True
+                continue
+            downloaded += len(chunk)
+            buf.extend(chunk)
+
+
+def _stream_download_chain(
+    url: str,
+    dest: Path,
+    *,
+    compressed: bool,
+    max_records: int,
+    max_download_bytes: int,
+    region: str | None,
+) -> tuple[int, str]:
+    parsed_region = parse_region(region)
+    records = 0
+    keep_block = False
+    pending_block: list[bytes] = []
+
+    def flush_block(fh: Any) -> bool:
+        nonlocal records
+        if not pending_block:
+            return False
+        if keep_block:
+            for ln in pending_block:
+                fh.write(ln)
+            records += 1
+        pending_block.clear()
+        return records >= max_records
+
+    with dest.open("wb") as fh:
+        for line in iter_stream_lines(
+            url, compressed=compressed, max_download_bytes=max_download_bytes
+        ):
+            if line.startswith(b"#") and not pending_block:
+                fh.write(line)
+                continue
+            if line.startswith(b"chain "):
+                if flush_block(fh):
+                    break
+                parts = line.split()
+                if len(parts) < 12:
+                    raise RuntimeError(f"Malformed chain header from {url}: {line[:80]!r}")
+                keep_block = True
+                if parsed_region is not None:
+                    r_chr, r_start, r_end = parsed_region
+                    t_name = parts[2].decode("utf-8", errors="replace")
+                    t_start = int(parts[5])
+                    t_end = int(parts[6])
+                    if t_name != r_chr:
+                        keep_block = False
+                    elif r_start is not None and t_end <= r_start - 1:
+                        keep_block = False
+                    elif r_end is not None and t_start >= r_end:
+                        keep_block = False
+                pending_block.append(line if line.endswith(b"\n") else line + b"\n")
+            elif pending_block:
+                pending_block.append(line if line.endswith(b"\n") else line + b"\n")
+                if not line.strip():
+                    if flush_block(fh):
+                        break
+        else:
+            flush_block(fh)
+    if records == 0:
+        raise RuntimeError(f"Zero complete chain blocks downloaded from {url}")
+    method = f"stdlib-stream (max_records={max_records}" + (f", region={region})" if region else ")")
+    return records, method
+
+
+def _stream_download_bcf(
+    url: str,
+    dest: Path,
+    *,
+    compressed: bool,
+    max_records: int,
+    max_download_bytes: int,
+    region: str | None,
+    timeout_seconds: int,
+) -> tuple[int, str]:
+    # Peek first block / bytes to distinguish native BCFv2.2 from upstream BGZF VCF.
+    if compressed:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            peek_raw = resp.read(65536)
+        try:
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            peek_plain = decomp.decompress(peek_raw)
+        except zlib.error:
+            peek_plain = b""
+    else:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            peek_plain = resp.read(64)
+
+    if peek_plain.startswith(b"BCF\x02\x02"):
+        if compressed:
+            written = 0
+            with dest.open("wb") as fh:
+                saw_eof = False
+                for raw_block, plain in _iter_bgzf_blocks(
+                    url, max_download_bytes=max_download_bytes, timeout_seconds=timeout_seconds
+                ):
+                    fh.write(raw_block)
+                    if not plain and raw_block == BGZF_EOF_BLOCK:
+                        saw_eof = True
+                    else:
+                        written += len(plain)
+                if not saw_eof:
+                    fh.write(BGZF_EOF_BLOCK)
+            return written, f"bgzf-stream-bcf (max_download_bytes={max_download_bytes})"
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            raw = resp.read(max_download_bytes)
+        with dest.open("wb") as fh:
+            _write_bgzf_framed(fh, raw)
+        return len(raw), f"raw-bcf-to-bgzf (max_download_bytes={max_download_bytes})"
+
+    # Upstream is VCF/VCF.gz (e.g. 1000g-grch38-chr22-bcf): slice up to max_records & 24 samples, convert to BCFv2.2.
+    with tempfile.TemporaryDirectory(prefix="mw-bcf-conv-") as tmp:
+        tmp_vcf = Path(tmp) / "slice.vcf"
+        tmp_sub = Path(tmp) / "slice_24s.vcf"
+        records, vcf_method = _stream_download_vcf(
+            url,
+            tmp_vcf,
+            compressed=compressed,
+            max_records=max_records,
+            max_download_bytes=max_download_bytes,
+            region=region,
+        )
+        with tmp_vcf.open("rb") as src, tmp_sub.open("wb") as out:
+            for line in src:
+                if line.startswith(b"##"):
+                    out.write(line)
+                    continue
+                cols = line.rstrip(b"\r\n").split(b"\t")
+                if len(cols) > 9 + 24:
+                    cols = cols[: 9 + 24]
+                out.write(b"\t".join(cols) + b"\n")
+        repo_root = SUITE_DIR.parents[1]
+        mw_candidates = [
+            repo_root / "target" / "release" / "moonwater",
+            repo_root / "target" / "debug" / "moonwater",
+        ]
+        mw_bin = next((p for p in mw_candidates if p.is_file() and os.access(p, os.X_OK)), None)
+        if mw_bin is None:
+            mw_which = shutil.which("moonwater")
+            mw_bin = Path(mw_which) if mw_which else None
+        if mw_bin is not None:
+            conv = subprocess.run(
+                [str(mw_bin), "run", "moonwater.vcf-to-bcf", "--config", "{}", "--input", str(tmp_sub), "--output", str(dest)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if conv.returncode != 0:
+                raise RuntimeError(f"moonwater vcf-to-bcf failed: {conv.stderr.decode('utf-8', errors='replace')}")
+            return records, f"{vcf_method} + moonwater.vcf-to-bcf"
+        bcftools = shutil.which("bcftools")
+        if bcftools is not None:
+            conv = subprocess.run(
+                [bcftools, "view", "-Ob", "-o", str(dest), str(tmp_sub)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if conv.returncode != 0:
+                raise RuntimeError(f"bcftools view -Ob failed: {conv.stderr.decode('utf-8', errors='replace')}")
+            return records, f"{vcf_method} + bcftools view -Ob"
+        raise RuntimeError(
+            "Converting upstream VCF to BCFv2.2 requires either `moonwater` or `bcftools` on PATH"
+        )
+
+
+def _stream_download_bam(
+    url: str,
+    dest: Path,
+    *,
+    max_records: int,
+    max_download_bytes: int,
+    timeout_seconds: int = 60,
+) -> tuple[int, str]:
+    plain = bytearray()
+    for _, block_plain in _iter_bgzf_blocks(
+        url, max_download_bytes=max_download_bytes, timeout_seconds=timeout_seconds
+    ):
+        plain.extend(block_plain)
+    if len(plain) < 12 or plain[:4] != b"BAM\x01":
+        raise RuntimeError(f"Downloaded BAM from {url} missing BAM\\x01 magic")
+
+    pos = 4
+    l_text = struct.unpack_from("<I", plain, pos)[0]
+    pos += 4 + l_text
+    if pos + 4 > len(plain):
+        raise RuntimeError(f"Truncated BAM header from {url}")
+    n_ref = struct.unpack_from("<I", plain, pos)[0]
+    pos += 4
+    for _ in range(n_ref):
+        if pos + 4 > len(plain):
+            raise RuntimeError(f"Truncated BAM ref dict from {url}")
+        l_name = struct.unpack_from("<I", plain, pos)[0]
+        pos += 4 + l_name + 4
+        if pos > len(plain):
+            raise RuntimeError(f"Truncated BAM ref entry from {url}")
+
+    records = 0
+    while records < max_records and pos + 4 <= len(plain):
+        block_size = struct.unpack_from("<I", plain, pos)[0]
+        if pos + 4 + block_size > len(plain):
+            break
+        pos += 4 + block_size
+        records += 1
+
+    with dest.open("wb") as fh:
+        _write_bgzf_framed(fh, bytes(plain[:pos]))
+    return records, f"bgzf-stream-bam (max_records={max_records})"
+
+
 def cmd_download(
     manifest: dict[str, Any],
     out_dir: Path,
@@ -528,6 +815,42 @@ def cmd_download(
                 else:
                     rec_info = c1
                 written_files.extend(local_files[:2])
+            elif fmt == "chain":
+                dest = out_dir / local_files[0]
+                rec_count, method = _stream_download_chain(
+                    ds["url"],
+                    dest,
+                    compressed=compressed,
+                    max_records=max_records,
+                    max_download_bytes=max_download_bytes,
+                    region=region,
+                )
+                written_files.append(local_files[0])
+                rec_info = rec_count
+            elif fmt == "bcf":
+                dest = out_dir / local_files[0]
+                rec_count, method = _stream_download_bcf(
+                    ds["url"],
+                    dest,
+                    compressed=compressed,
+                    max_records=max_records,
+                    max_download_bytes=max_download_bytes,
+                    region=region,
+                    timeout_seconds=timeout_seconds,
+                )
+                written_files.append(local_files[0])
+                rec_info = rec_count
+            elif fmt == "bam":
+                dest = out_dir / local_files[0]
+                rec_count, method = _stream_download_bam(
+                    ds["url"],
+                    dest,
+                    max_records=max_records,
+                    max_download_bytes=max_download_bytes,
+                    timeout_seconds=timeout_seconds,
+                )
+                written_files.append(local_files[0])
+                rec_info = rec_count
             else:
                 raise ValueError(f"Unsupported dataset format {fmt!r}")
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -1313,6 +1636,56 @@ def _check_format_header(path: Path) -> tuple[bool, str]:
         if len(cols) != 2 or not cols[1].isdigit() or int(cols[1]) <= 0:
             return False, f"Invalid .chrom.sizes row: {lines[0][:60]!r}"
         return True, ".chrom.sizes header verified"
+
+    if name.endswith(".chain"):
+        for ln in lines:
+            s = ln.strip()
+            if not s or s.startswith("#"):
+                continue
+            if not s.startswith("chain "):
+                return False, f"CHAIN first data line missing 'chain ' prefix (saw {s[:40]!r})"
+            cols = s.split()
+            if len(cols) < 12:
+                return False, f"CHAIN header has fewer than 12 tokens ({len(cols)}): {s[:60]!r}"
+            try:
+                _score = int(cols[1])
+                t_size = int(cols[3])
+                t_start = int(cols[5])
+                t_end = int(cols[6])
+            except ValueError:
+                return False, f"CHAIN header has non-integer coordinates: {s[:60]!r}"
+            if not (0 <= t_start < t_end <= t_size):
+                return False, (
+                    f"CHAIN invalid target coordinates "
+                    f"(tStart={t_start}, tEnd={t_end}, tSize={t_size})"
+                )
+            return True, "UCSC chain header verified"
+        return False, "CHAIN contains no data records in first 64 KiB"
+
+    if name.endswith(".bcf"):
+        if sample.startswith(b"\x1f\x8b"):
+            try:
+                decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                plain = decomp.decompress(sample)
+            except zlib.error as exc:
+                return False, f"BCF gzip/BGZF decompression failed: {exc}"
+        else:
+            plain = sample
+        if not plain.startswith(b"BCF\x02\x02"):
+            return False, f"BCF missing BCF\\x02\\x02 magic (saw {plain[:8]!r})"
+        return True, "BCFv2.2 header verified"
+
+    if name.endswith(".bam"):
+        if sample[:4] != b"\x1f\x8b\x08\x04":
+            return False, f"BAM missing BGZF magic \\x1f\\x8b\\x08\\x04 (saw {sample[:4]!r})"
+        try:
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            plain = decomp.decompress(sample)
+        except zlib.error as exc:
+            return False, f"BAM BGZF decompression failed: {exc}"
+        if not plain.startswith(b"BAM\x01"):
+            return False, f"BAM missing BAM\\x01 magic (saw {plain[:8]!r})"
+        return True, "BAM/BGZF header verified"
 
     return True, "generic file present"
 

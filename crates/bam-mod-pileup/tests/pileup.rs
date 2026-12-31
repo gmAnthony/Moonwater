@@ -389,3 +389,61 @@ fn fails_closed_phi_safely_on_malformed_mm_ml_and_limits() {
     assert_eq!(eof_err.exit_code(), 2);
     assert_eq!(eof_err.kind_name(), "missing_bgzf_eof");
 }
+
+#[test]
+fn huge_cigar_match_finishes_fast_and_clamps_to_l_seq() {
+    // l_seq = 4 ("CGAT"), CIGAR = 268435455M ((268435455 << 4) | 0).
+    let cigar_op: u32 = 268_435_455u32 << 4;
+    let mut aux = aux_z(*b"MM", b"C+m.,0;");
+    aux.extend_from_slice(&aux_bc(*b"ML", &[240u8]));
+    let rec = build_record(0, 10, b"r_huge\0", 60, &[cigar_op], 0, b"CGAT", &aux);
+    let bam = gzip_raw_bam(&build_raw_bam(b"", &[(b"chr1\0", 1000)], &[rec]), true);
+
+    let t0 = std::time::Instant::now();
+    let res = pileup(bam.as_slice(), &Config::default(), Limits::default()).unwrap();
+    assert!(
+        t0.elapsed().as_secs() < 5,
+        "oversized CIGAR took too long: {:?}",
+        t0.elapsed()
+    );
+    assert_eq!(res.sites.len(), 1);
+    assert_eq!(res.sites[0].start, 10);
+    assert_eq!(res.sites[0].mod_count, 1);
+}
+
+#[test]
+fn duplex_plus_and_minus_calls_at_same_position_are_independent() {
+    // Explicit duplex tags: C+m? on pos 5 (mod=240) and G-m? on pos 6 (unmod=10).
+    let mut aux = aux_z(*b"MM", b"C+m?,0;G-m?,0;");
+    aux.extend_from_slice(&aux_bc(*b"ML", &[240u8, 10u8]));
+    let rec = build_record(0, 5, b"r_dup\0", 60, &[2 << 4], 0, b"CG", &aux);
+    let bam = gzip_raw_bam(&build_raw_bam(b"", &[(b"chr1\0", 100)], &[rec]), true);
+
+    let res = pileup(bam.as_slice(), &Config::default(), Limits::default()).unwrap();
+    assert_eq!(res.sites.len(), 2);
+    let plus = res
+        .sites
+        .iter()
+        .find(|s| s.start == 5 && s.strand == moonwater_bam_mod_pileup::Strand::Plus)
+        .unwrap();
+    let minus = res
+        .sites
+        .iter()
+        .find(|s| s.start == 6 && s.strand == moonwater_bam_mod_pileup::Strand::Minus)
+        .unwrap();
+    assert_eq!((plus.mod_count, plus.unmod_count), (1, 0));
+    assert_eq!((minus.mod_count, minus.unmod_count), (0, 1));
+
+    // Implicit duplex tags: verify + and - strand probability buffers remain isolated.
+    let mut aux2 = aux_z(*b"MM", b"C+m.,0;G-m.,0;");
+    aux2.extend_from_slice(&aux_bc(*b"ML", &[240u8, 250u8]));
+    let rec2 = build_record(0, 0, b"r_dup2\0", 60, &[4 << 4], 0, b"CCGG", &aux2);
+    let bam2 = gzip_raw_bam(&build_raw_bam(b"", &[(b"chr1\0", 100)], &[rec2]), true);
+    let res2 = pileup(bam2.as_slice(), &Config::default(), Limits::default()).unwrap();
+    // C@0 (+, mod=1), C@1 (+, unmod=1), G@2 (-, mod=1), G@3 (-, unmod=1)
+    assert_eq!(res2.sites.len(), 4);
+    assert_eq!(res2.sites[0].mod_count, 1);
+    assert_eq!(res2.sites[1].unmod_count, 1);
+    assert_eq!(res2.sites[2].mod_count, 1);
+    assert_eq!(res2.sites[3].unmod_count, 1);
+}

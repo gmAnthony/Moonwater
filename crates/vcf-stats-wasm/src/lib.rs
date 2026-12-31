@@ -90,6 +90,9 @@ fn map_error(err: Error) -> AbiError {
             VcfIoErrorKind::TooManyRecords { .. } => {
                 AbiError::limit("too_many_records", vcf_err.to_string())
             }
+            VcfIoErrorKind::HeaderTooLarge { .. } => {
+                AbiError::limit("header_too_large", vcf_err.to_string())
+            }
             kind => AbiError::input(
                 vcfio_kind_name(kind),
                 vcf_err.to_string(),
@@ -113,11 +116,14 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
         VcfIoErrorKind::InvalidChrom => "invalid_chrom",
         VcfIoErrorKind::InvalidPos => "invalid_pos",
         VcfIoErrorKind::InvalidRef => "invalid_ref",
+        VcfIoErrorKind::InvalidId => "invalid_id",
         VcfIoErrorKind::InvalidAlt => "invalid_alt",
         VcfIoErrorKind::InvalidQual => "invalid_qual",
         VcfIoErrorKind::InvalidFilter => "invalid_filter",
+        VcfIoErrorKind::InvalidField => "invalid_field",
         VcfIoErrorKind::LineTooLong { .. } => "line_too_long",
         VcfIoErrorKind::TooManyRecords { .. } => "too_many_records",
+        VcfIoErrorKind::HeaderTooLarge { .. } => "header_too_large",
         VcfIoErrorKind::AfterError => "after_error",
         VcfIoErrorKind::Io => "io_error",
         _ => "input_error",
@@ -214,6 +220,7 @@ mod tests {
                       chr2\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t1/1\r\n\
                       chr1\t20\t.\tC\tA,CT\t40\tLowQual\t.\tGT\t1/2\t0/0";
         let single = execute_vcf_stats(input, b"{}").unwrap();
+        assert_eq!(run_stream(input, b"{}", b"{}", 1).unwrap(), single);
         assert_eq!(run_stream(input, b"{}", b"{}", 13).unwrap(), single);
         assert_eq!(run_stream(input, b"{}", b"{}", 65536).unwrap(), single);
 

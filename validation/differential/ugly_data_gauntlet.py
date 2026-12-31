@@ -6,19 +6,26 @@ messy clinical and LMIC field-data hazards—head-to-head against live `samtools
 `bcftools`, `bedtools`, and `bgzip`/`gzip`—and optionally renders a Markdown
 scorecard (`--report-md`).
 
-Hazards exercised (24 cases across 5 categories):
+Hazards exercised (38 cases across 7 categories):
   1. Windows CRLF (\\r\\n) exports & missing trailing newlines (FASTA, FASTQ,
      BED3+, VCF 4.2, GFF3, .chrom.sizes)
   2. Power-cut truncated BGZF/gzip streams, missing 28-byte BGZF EOF markers,
      corrupted CRC32 payloads, and concatenated multi-member gzip FASTQs
   3. Real-world variant caller quirks (Clair3/DRAGEN/GATK headers, missing QUAL,
      spanning deletions `*`, symbolic `<DEL>`/`<NON_REF>`, unnormalized
-     homopolymer indels vs `bcftools norm`, `chr1` vs `1` contig mismatches)
+     homopolymer indels vs `bcftools norm`, `chr1` vs `1` contig mismatches,
+     duplicate `#CHROM` sample IDs, `vcf-phase-stats` PS/GT validation)
   4. Real `samtools view -b` alignment & Nanopore Dorado BAM quirks (secondary/
      supplementary/QC-fail/duplicate flags, MAPQ 4 vs 5 boundary, `samtools
-     flagstat`/`idxstats`/`depth -J` parity, `MM`/`ML` & legacy `Mm`/`Ml` tags)
+     flagstat`/`idxstats`/`depth -J` parity, `MM`/`ML` & legacy `Mm`/`Ml` tags,
+     duplex `C+m`/`G-m` over long CIGAR spans)
   5. Clinic pre-flight traps (swapped/truncated R1/R2 mates, UTF-8 BOM / Excel
-     corrupted BEDs, PHI-sentinel redaction verified parseable by `bcftools`)
+     corrupted BEDs, PHI-sentinel redaction across VCF/FASTQ/concat verified
+     parseable by `bcftools`)
+  6. Resource limits & binary DoS integrity (exact LF/CRLF line/record caps,
+     corrupt/truncated BCF2, `bam-cat` negative header lengths, decompression
+     bombs, >1024 consecutive empty BGZF blocks, VCF header bombs, multi-port
+     auxiliary-input `--max-records` enforcement)
 
 Zero external Python dependencies (Python 3.10+ stdlib only).
 """
@@ -33,9 +40,11 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from typing import Callable
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -85,6 +94,26 @@ def sam_to_bam(sam_text: str, out_bam: pathlib.Path) -> None:
     proc = run(["samtools", "view", "-bS", "-o", str(out_bam), "-"], stdin_bytes=sam_text.encode("utf-8"))
     if proc.returncode != 0:
         raise RuntimeError(f"samtools view failed: {proc.stderr.decode('utf-8', errors='replace')}")
+
+
+BGZF_EOF_BLOCK = bytes.fromhex(
+    "1f8b08040000000000ff0600424302001b0003000000000000000000"
+)
+
+
+def bgzf_wrap(payload: bytes) -> bytes:
+    """Wrap raw bytes into a valid single-block BGZF stream (pure Python stdlib)."""
+    comp = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
+    cdata = comp.compress(payload) + comp.flush()
+    bsize = 18 + len(cdata) + 8 - 1
+    header = struct.pack(
+        "<BBBBIBBHBBHH",
+        0x1F, 0x8B, 0x08, 0x04, 0, 0x00, 0xFF, 6,
+        ord("B"), ord("C"), 2, bsize,
+    )
+    crc = zlib.crc32(payload) & 0xFFFFFFFF
+    trailer = struct.pack("<II", crc, len(payload) & 0xFFFFFFFF)
+    return header + cdata + trailer
 
 
 def parse_samtools_flagstat(text: str) -> dict[str, tuple[int, int]]:
@@ -744,6 +773,353 @@ def run_gauntlet(mw: pathlib.Path, require_refs: bool) -> list[CaseResult]:
         return "400-record CRLF FASTQ produces bit-for-bit identical output across --threads 1 and --threads 4"
 
     check("UG-28", "CRLF & EOF", "Multi-threaded (--threads 1 == 4) determinism on CRLF FASTQ", "contract", c28_multithread_ugly_input_determinism)
+
+    # =========================================================================
+    # Category 7: Wave 2 Adversarial Parsers, PHI Redaction & DoS Limits
+    # =========================================================================
+
+    def c29_duplicate_vcf_sample_ids_rejected(tmp: pathlib.Path) -> str:
+        dup_vcf = (
+            "##fileformat=VCFv4.2\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS1\n"
+            "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t1/1\n"
+        ).encode("utf-8")
+        vf_cfg = '{"passOnly":false,"biallelicOnly":false,"variantType":"all","minQual":0,"missingQualPolicy":"keep","chrom":""}'
+        for tool_id, cfg in (
+            ("moonwater.vcf-stats@1.0.0", "{}"),
+            ("moonwater.vcf-filter@1.0.0", vf_cfg),
+            ("moonwater.vcf-query@0.1.0", '{"columns":["CHROM","POS"]}'),
+        ):
+            p = run([str(mw), "run", tool_id, "--config", cfg], stdin_bytes=dup_vcf)
+            assert p.returncode == 2, f"{tool_id}: expected rc=2, got {p.returncode}: {p.stderr.decode()}"
+            assert p.stdout == b"", f"{tool_id}: expected 0 stdout bytes, got {len(p.stdout)}"
+            err = json.loads(p.stderr.decode("utf-8"))
+            assert err["kind"] == "invalid_header", f"{tool_id}: unexpected kind {err}"
+        return "Duplicate #CHROM sample IDs rejected (exit 2, invalid_header, 0 stdout) across vcf-stats/filter/query"
+
+    check("UG-29", "VCF Quirks", "Duplicate #CHROM sample IDs rejected across VCF tools", "contract", c29_duplicate_vcf_sample_ids_rejected)
+
+    def c30_fasta_index_invalid_sequence_bytes(tmp: pathlib.Path) -> str:
+        for label, raw in (
+            ("space", b">c1\nAC GT\n"),
+            ("nul", b">c1\nAC\x00GT\n"),
+        ):
+            p = run([str(mw), "run", "moonwater.fasta-index@0.1.0", "--config", "{}"], stdin_bytes=raw)
+            assert p.returncode == 2, f"{label}: expected rc=2, got {p.returncode}: {p.stderr.decode()}"
+            assert p.stdout == b"", f"{label}: expected 0 stdout bytes, got {len(p.stdout)}"
+            err_text = p.stderr.decode("utf-8")
+            err = json.loads(err_text)
+            assert err["kind"] == "invalid_sequence_byte", f"{label}: unexpected kind {err}"
+            assert "AC GT" not in err_text and "c1" not in err_text, f"{label}: PHI/seq echoed in {err_text}"
+        return "Embedded space and NUL byte in FASTA rejected (exit 2, invalid_sequence_byte, 0 stdout, PHI-safe)"
+
+    check("UG-30", "FASTA Quirks", "FASTA embedded space and NUL/control bytes rejected PHI-safely", "contract", c30_fasta_index_invalid_sequence_bytes)
+
+    def c31_vcf_phase_stats_ps_and_gt_validation(tmp: pathlib.Path) -> str:
+        base_hdr = (
+            "##fileformat=VCFv4.2\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        )
+        ok_vcf = (
+            base_hdr
+            + "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT:PS\t0/0:bad\n"
+            + "chr1\t20\t.\tC\tT\t50\tPASS\t.\tGT:PS\t0/1:bad\n"
+            + "chr1\t30\t.\tG\tA\t50\tPASS\t.\tGT:PS\t0|1:30\n"
+        ).encode("utf-8")
+        p_ok = run([str(mw), "run", "moonwater.vcf-phase-stats@0.1.0", "--config", "{}"], stdin_bytes=ok_vcf)
+        assert p_ok.returncode == 0, p_ok.stderr.decode()
+
+        # "+1" in GT is not a valid ASCII digit allele, so it must NOT be classified as a phased het site.
+        p_gt = run(
+            [str(mw), "run", "moonwater.vcf-phase-stats@0.1.0", "--config", "{}"],
+            stdin_bytes=(base_hdr + "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT:PS\t+1|0:10\n").encode("utf-8"),
+        )
+        assert p_gt.returncode == 0, f"plus_gt: expected rc=0, got {p_gt.returncode}: {p_gt.stderr.decode()}"
+        gt_rep = json.loads(p_gt.stdout.decode("utf-8"))
+        assert gt_rep["totalHetSites"] == 0 and gt_rep["phasedHetSites"] == 0, gt_rep
+
+        # "+1" in FORMAT/PS on a phased het site must fail closed with exit 2 and 0 stdout.
+        p_ps = run(
+            [str(mw), "run", "moonwater.vcf-phase-stats@0.1.0", "--config", "{}"],
+            stdin_bytes=(base_hdr + "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT:PS\t0|1:+1\n").encode("utf-8"),
+        )
+        assert p_ps.returncode == 2, f"plus_ps: expected rc=2, got {p_ps.returncode}: {p_ps.stderr.decode()}"
+        assert p_ps.stdout == b"", f"plus_ps: expected 0 stdout bytes, got {len(p_ps.stdout)}"
+        assert json.loads(p_ps.stderr.decode("utf-8"))["kind"] == "invalid_ps_value"
+        return "Non-numeric PS ignored on hom/unphased sites; '+1' in GT excluded from het sites (0); '+1' in PS rejected (exit 2, 0 stdout)"
+
+    check("UG-31", "VCF Quirks", "vcf-phase-stats FORMAT/PS gating & signed '+1' rejection", "contract", c31_vcf_phase_stats_ps_and_gt_validation)
+
+    def c32_exact_lf_crlf_line_and_record_limits(tmp: pathlib.Path) -> str:
+        cases = [
+            (
+                "moonwater.vcf-stats@1.0.0",
+                "{}",
+                "--max-line-bytes",
+                b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t50\tPASS\t.\n",
+            ),
+            (
+                "moonwater.bed-stats@1.0.0",
+                "{}",
+                "--max-line-bytes",
+                b"chr1\t10\t20\tfeature_name\n",
+            ),
+            (
+                "moonwater.gff-stats@1.0.0",
+                '{"format":"gff3"}',
+                "--max-line-bytes",
+                b"##gff-version 3\nchr1\tsrc\texon\t1\t10\t.\t+\t.\tID=e1\n",
+            ),
+            (
+                "moonwater.fasta-index@0.1.0",
+                "{}",
+                "--max-line-bytes",
+                b">chr1\nACGTACGTACGT\n",
+            ),
+        ]
+        for tool_id, cfg, flag, lf_data in cases:
+            max_content = max(len(ln) for ln in lf_data.splitlines())
+            for eol_name, data in (("LF", lf_data), ("CRLF", lf_data.replace(b"\n", b"\r\n"))):
+                p_ok = run([str(mw), "run", tool_id, "--config", cfg, flag, str(max_content)], stdin_bytes=data)
+                assert p_ok.returncode == 0, f"{tool_id} {eol_name} exact={max_content}: rc={p_ok.returncode} {p_ok.stderr.decode()}"
+                p_lim = run([str(mw), "run", tool_id, "--config", cfg, flag, str(max_content - 1)], stdin_bytes=data)
+                assert p_lim.returncode == 4, f"{tool_id} {eol_name} exact-1={max_content-1}: rc={p_lim.returncode} {p_lim.stderr.decode()}"
+                assert p_lim.stdout == b"", f"{tool_id} {eol_name}: expected 0 stdout bytes on limit"
+
+        fa_lf = b">r1\nACGTACGTACGT\n"
+        seq_cap = len(b"r1") + len(b"ACGTACGTACGT")
+        for eol_name, data in (("LF", fa_lf), ("CRLF", fa_lf.replace(b"\n", b"\r\n"))):
+            p_ok = run(
+                [str(mw), "run", "moonwater.seq-stats@1.0.0", "--config", '{"format":"fasta"}', "--max-record-bytes", str(seq_cap)],
+                stdin_bytes=data,
+            )
+            assert p_ok.returncode == 0, f"seq-stats {eol_name} exact={seq_cap}: rc={p_ok.returncode} {p_ok.stderr.decode()}"
+            p_lim = run(
+                [str(mw), "run", "moonwater.seq-stats@1.0.0", "--config", '{"format":"fasta"}', "--max-record-bytes", str(seq_cap - 1)],
+                stdin_bytes=data,
+            )
+            assert p_lim.returncode == 4, f"seq-stats {eol_name} exact-1={seq_cap-1}: rc={p_lim.returncode} {p_lim.stderr.decode()}"
+            assert p_lim.stdout == b"", f"seq-stats {eol_name}: expected 0 stdout bytes on limit"
+
+        return "Exact LF/CRLF line-byte & record-byte cap parity verified across 5 tools (cap=0, cap-1=4, 0 stdout)"
+
+    check("UG-32", "Resource Limits", "Exact LF vs CRLF max-line-bytes / max-record-bytes boundary parity", "contract", c32_exact_lf_crlf_line_and_record_limits)
+
+    def c33_phi_redaction_vcf_filter_and_concat(tmp: pathlib.Path) -> str:
+        # 1. vcf-filter invalid_qual
+        sentinel_qual = "PATIENT_XYZ_999"
+        bad_qual = (
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            f"chr1\t10\t.\tA\tG\t{sentinel_qual}\tPASS\t.\n"
+        ).encode("utf-8")
+        vf_cfg = '{"passOnly":false,"biallelicOnly":false,"variantType":"all","minQual":0,"missingQualPolicy":"keep","chrom":""}'
+        # vcf-filter is O(1)-streaming and may emit the VCF header before validating record 0.
+        p_f = run([str(mw), "run", "moonwater.vcf-filter@1.0.0", "--config", vf_cfg], stdin_bytes=bad_qual)
+        assert p_f.returncode == 2, f"vcf-filter rc={p_f.returncode}: {p_f.stderr.decode()}"
+        f_out = p_f.stdout.decode("utf-8")
+        f_err = p_f.stderr.decode("utf-8")
+        assert json.loads(f_err)["kind"] == "invalid_qual", f_err
+        assert sentinel_qual not in f_out and sentinel_qual not in f_err, f"PHI leaked: {f_out!r} / {f_err!r}"
+
+        # 2. vcf-concat sample_header_mismatch, header_definition_conflict, overlapping_shards
+        def write_shard(name: str, text: str) -> pathlib.Path:
+            p = tmp / name
+            p.write_text(text, encoding="utf-8")
+            return p
+
+        s_sample = "SECRET_SAMPLE_777"
+        s_info = "SECRET_INFO_888"
+        s_chrom = "SECRET_CHROM_666"
+        concat_cases = [
+            (
+                "sample_header_mismatch",
+                s_sample,
+                write_shard("sh_a1.vcf", "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+                write_shard("sh_a2.vcf", f"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{s_sample}\nchr1\t20\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+            ),
+            (
+                "header_definition_conflict",
+                s_info,
+                write_shard("sh_b1.vcf", f'##fileformat=VCFv4.2\n##INFO=<ID={s_info},Number=1,Type=Integer,Description="d">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t50\tPASS\t.\n'),
+                write_shard("sh_b2.vcf", f'##fileformat=VCFv4.2\n##INFO=<ID={s_info},Number=1,Type=String,Description="d">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t20\t.\tA\tG\t50\tPASS\t.\n'),
+            ),
+            (
+                "overlapping_shards",
+                s_chrom,
+                write_shard("sh_c1.vcf", f"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n{s_chrom}\t50\t.\tA\tG\t50\tPASS\t.\n"),
+                write_shard("sh_c2.vcf", f"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n{s_chrom}\t40\t.\tC\tT\t50\tPASS\t.\n"),
+            ),
+        ]
+        # vcf-concat streams shard #1's header before validating shard #2.
+        for exp_kind, sentinel, sh1, sh2 in concat_cases:
+            p_c = run([
+                str(mw), "run", "moonwater.vcf-concat@0.1.0", "--config", "{}",
+                "--input-port", f"variants={sh1}",
+                "--input-port", f"variants={sh2}",
+            ])
+            assert p_c.returncode == 2, f"vcf-concat {exp_kind}: rc={p_c.returncode}: {p_c.stderr.decode()}"
+            c_out = p_c.stdout.decode("utf-8")
+            c_err = p_c.stderr.decode("utf-8")
+            assert json.loads(c_err)["kind"] == exp_kind, f"{exp_kind}: got {c_err}"
+            assert sentinel not in c_err, f"PHI leaked to stderr in vcf-concat {exp_kind}: {c_err!r}"
+            if exp_kind == "sample_header_mismatch":
+                assert sentinel not in c_out, f"shard #2 sentinel leaked to stdout in {exp_kind}: {c_out!r}"
+        return "Zero PHI sentinels leaked across vcf-filter (invalid_qual) and vcf-concat (3 error kinds)"
+
+    check("UG-33", "Clinic Traps", "PHI redaction in vcf-filter invalid_qual and vcf-concat errors", "contract", c33_phi_redaction_vcf_filter_and_concat)
+
+    def c34_corrupt_and_truncated_bcf2(tmp: pathlib.Path) -> str:
+        # 1. Valid BGZF block with bad BCF magic
+        bad_magic = tmp / "bad_magic.bcf"
+        bad_magic.write_bytes(bgzf_wrap(b"NOT_BCF\x00") + BGZF_EOF_BLOCK)
+        p_mw_bad = run([str(mw), "run", "moonwater.bcf-to-vcf@1.0.0", "--config", "{}", "--input", str(bad_magic)])
+        p_bc_bad = run(["bcftools", "view", str(bad_magic)])
+        assert p_mw_bad.returncode == 2 and p_mw_bad.stdout == b"", f"bad magic: rc={p_mw_bad.returncode} stdout={len(p_mw_bad.stdout)}"
+        assert p_bc_bad.returncode != 0, "expected bcftools view to reject bad BCF magic"
+
+        # 2. Real BCF2 truncated mid-BGZF payload block (past the 28-byte EOF block)
+        vcf_in = tmp / "in.vcf"
+        vcf_in.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=1000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t10\t.\tA\tG\t50\tPASS\t.\n"
+            "chr1\t20\t.\tC\tT\t50\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        good_bcf = tmp / "good.bcf"
+        run(["bcftools", "view", "-O", "b", "-o", str(good_bcf), str(vcf_in)], check=True)
+        raw_bcf = good_bcf.read_bytes()
+        trunc_bcf = tmp / "trunc.bcf"
+        trunc_bcf.write_bytes(raw_bcf[: max(1, len(raw_bcf) - 35)])
+        p_mw_tr = run([str(mw), "run", "moonwater.bcf-to-vcf@1.0.0", "--config", "{}", "--input", str(trunc_bcf)])
+        p_bc_tr = run(["bcftools", "view", str(trunc_bcf)])
+        assert p_mw_tr.returncode == 2, f"truncated BCF: expected rc=2, got {p_mw_tr.returncode}: {p_mw_tr.stderr.decode()}"
+        assert p_bc_tr.returncode != 0, "expected bcftools view to reject truncated BCF2"
+        return "Bad BCF magic (exit 2, 0 stdout) and mid-BGZF truncated BCF2 (exit 2) match bcftools non-zero rejection"
+
+    check("UG-34", "Binary Integrity", "Corrupt BCF magic & mid-BGZF truncated BCF2 vs bcftools", "bcftools", c34_corrupt_and_truncated_bcf2, needs=(has_bcftools,))
+
+    def c35_duplex_mm_ml_long_cigar_span(tmp: pathlib.Path) -> str:
+        # First 10M maps [10,20) with C at 15 (+); 5000N skips [20,5020); second 10M maps [5020,5030) with G at 5025 (-).
+        sam = "\n".join([
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:10000",
+            "duplex1\t0\tchr1\t11\t60\t10M5000N10M\t*\t0\t0\tAAAAACAAAAAAAAAGAAAA\tIIIIIIIIIIIIIIIIIIII\tMM:Z:C+m.,0;G-m.,0;\tML:B:C,240,235",
+        ]) + "\n"
+        bam = tmp / "duplex.bam"
+        sam_to_bam(sam, bam)
+        run(["samtools", "quickcheck", str(bam)], check=True)
+        p_mw = run([str(mw), "run", "moonwater.bam-mod-pileup@1.0.0", "--config", "{}", "--input", str(bam)])
+        assert p_mw.returncode == 0, p_mw.stderr.decode()
+        rows = [ln.split("\t") for ln in p_mw.stdout.decode("utf-8").splitlines() if ln.strip()]
+        assert len(rows) == 2, f"expected 2 duplex rows, got {rows}"
+        assert (rows[0][0], rows[0][1], rows[0][2], rows[0][4], rows[0][5], rows[0][7]) == ("chr1", "15", "16", "1", "1", "+"), rows[0]
+        assert (rows[1][0], rows[1][1], rows[1][2], rows[1][4], rows[1][5], rows[1][7]) == ("chr1", "5025", "5026", "1", "1", "-"), rows[1]
+        return "Duplex MM:Z:C+m.,0;G-m.,0; over 10M5000N10M emitted exact + (15) and - (5025) sites (samtools quickcheck OK)"
+
+    check("UG-35", "BAM & Nanopore", "Duplex C+m/G-m modification tags across long CIGAR N-skip", "samtools", c35_duplex_mm_ml_long_cigar_span, needs=(has_samtools,))
+
+    def c36_bam_cat_dos_and_header_rejections(tmp: pathlib.Path) -> str:
+        # 1. Negative signed l_text (-1) and negative signed n_ref (-1)
+        neg_ltext = tmp / "neg_ltext.bam"
+        neg_ltext.write_bytes(bgzf_wrap(b"BAM\x01" + struct.pack("<i", -1)) + BGZF_EOF_BLOCK)
+        neg_nref = tmp / "neg_nref.bam"
+        neg_nref.write_bytes(bgzf_wrap(b"BAM\x01" + struct.pack("<ii", 0, -1)) + BGZF_EOF_BLOCK)
+        for label, bad_path in (("neg_l_text", neg_ltext), ("neg_n_ref", neg_nref)):
+            p = run([
+                str(mw), "run", "moonwater.bam-cat@1.0.0", "--config", "{}",
+                "--input-port", f"alignments={bad_path}",
+            ])
+            assert p.returncode == 2 and p.stdout == b"", f"{label}: rc={p.returncode} {p.stderr.decode()}"
+
+        # 2. Tight --max-decompressed-bytes header bomb
+        valid_bam_payload = b"BAM\x01" + struct.pack("<i", 256) + (b"@HD\tVN:1.6\n" + b" " * 245) + struct.pack("<i", 0)
+        bomb_bam = tmp / "bomb.bam"
+        bomb_bam.write_bytes(bgzf_wrap(valid_bam_payload) + BGZF_EOF_BLOCK)
+        p_bomb = run([
+            str(mw), "run", "moonwater.bam-cat@1.0.0", "--config", "{}",
+            "--max-decompressed-bytes", "64",
+            "--input-port", f"alignments={bomb_bam}",
+        ])
+        assert p_bomb.returncode == 4 and p_bomb.stdout == b"", f"bomb: rc={p_bomb.returncode} {p_bomb.stderr.decode()}"
+        assert json.loads(p_bomb.stderr.decode("utf-8"))["kind"] == "decompressed_too_large"
+
+        # 3. 1026 consecutive empty 28-byte BGZF blocks
+        empty_spam = tmp / "empty_spam.bam"
+        empty_spam.write_bytes(BGZF_EOF_BLOCK * 1026)
+        p_spam = run([
+            str(mw), "run", "moonwater.bam-cat@1.0.0", "--config", "{}",
+            "--input-port", f"alignments={empty_spam}",
+        ])
+        assert p_spam.returncode == 2 and p_spam.stdout == b"", f"empty_spam: rc={p_spam.returncode} {p_spam.stderr.decode()}"
+        return "bam-cat rejected negative l_text/n_ref (exit 2), header bomb (exit 4), and 1026 empty BGZF blocks (exit 2), 0 stdout"
+
+    check("UG-36", "Binary Integrity", "bam-cat negative header lengths, decompression bomb & empty BGZF spam", "contract", c36_bam_cat_dos_and_header_rejections)
+
+    def c37_vcf_header_bomb(tmp: pathlib.Path) -> str:
+        bomb_vcf = (
+            "##fileformat=VCFv4.2\n"
+            + "##comment=" + ("A" * 400) + "\n"
+            + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            + "chr1\t10\t.\tA\tG\t50\tPASS\t.\n"
+        ).encode("utf-8")
+        p_stats = run([str(mw), "run", "moonwater.vcf-stats@1.0.0", "--config", "{}", "--max-line-bytes", "256"], stdin_bytes=bomb_vcf)
+        assert p_stats.returncode == 4 and p_stats.stdout == b"", f"vcf-stats bomb: rc={p_stats.returncode}"
+
+        sh = tmp / "bomb.vcf"
+        sh.write_bytes(bomb_vcf)
+        p_cat = run([
+            str(mw), "run", "moonwater.vcf-concat@0.1.0", "--config", "{}",
+            "--max-line-bytes", "256",
+            "--input-port", f"variants={sh}",
+        ])
+        assert p_cat.returncode == 4 and p_cat.stdout == b"", f"vcf-concat bomb: rc={p_cat.returncode}: {p_cat.stderr.decode()}"
+        return "400-byte VCF ## header line rejected at --max-line-bytes 256 (exit 4, 0 stdout) in vcf-stats and vcf-concat"
+
+    check("UG-37", "Resource Limits", "VCF header bomb rejected by vcf-stats and vcf-concat", "contract", c37_vcf_header_bomb)
+
+    def c38_multi_port_aux_max_records(tmp: pathlib.Path) -> str:
+        bam_fixture = REPO_ROOT / "crates/bam-index/fixtures/sample.bam"
+        bed2 = tmp / "aux2.bed"
+        bed2.write_text("chr1\t0\t10\nchr1\t20\t30\n", encoding="utf-8")
+        bed1 = tmp / "val1.bed"
+        bed1.write_text("chr1\t0\t10\tn1\t1\n", encoding="utf-8")
+        vcf2 = tmp / "sites2.vcf"
+        vcf2.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t10\t.\tA\tG\t50\tPASS\t.\n"
+            "chr1\t20\t.\tC\tT\t50\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        vcf1 = tmp / "var1.vcf"
+        vcf1.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t5\t.\tA\tG\t50\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        for tool_id, cfg, ports in (
+            ("moonwater.bam-depth@1.0.0", "{}", [("alignments", bam_fixture), ("targets", bed2)]),
+            ("moonwater.bam-allele-counts@1.0.0", "{}", [("alignments", bam_fixture), ("sites", vcf2)]),
+            ("moonwater.bed-map@1.0.0", '{"valueColumn":5,"operation":"sum"}', [("targets", bed2), ("values", bed1)]),
+            ("moonwater.vcf-bed-intersect@1.0.0", '{"mode":"keep","chromMismatchPolicy":"reject","useSvEnd":false}', [("regions", bed2), ("variants", vcf1)]),
+        ):
+            cmd = [str(mw), "run", tool_id, "--config", cfg, "--max-records", "1"]
+            for pn, pp in ports:
+                cmd += ["--input-port", f"{pn}={pp}"]
+            p = run(cmd)
+            assert p.returncode == 4 and p.stdout == b"", (
+                f"{tool_id}: expected rc=4, 0 stdout; got rc={p.returncode}, stdout={len(p.stdout)}, stderr={p.stderr.decode()}"
+            )
+        return "Auxiliary-port --max-records 1 enforced (exit 4, 0 stdout) across bam-depth, bam-allele-counts, bed-map, vcf-bed-intersect"
+
+    check("UG-38", "Resource Limits", "Multi-port auxiliary-input --max-records enforcement", "contract", c38_multi_port_aux_max_records)
 
     return results
 

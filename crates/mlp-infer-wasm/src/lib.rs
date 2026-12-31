@@ -239,6 +239,10 @@ mod tests {
             let out_64k = run_stream(model, features, cfg, b"{}", 65_536).expect(label);
             assert_eq!(out_13, single, "{label}: 13B stream mismatch");
             assert_eq!(out_64k, single, "{label}: 64KiB stream mismatch");
+            if label == "tsv" {
+                let out_1 = run_stream(model, features, cfg, b"{}", 1).expect(label);
+                assert_eq!(out_1, single, "{label}: 1B stream mismatch");
+            }
         }
     }
 

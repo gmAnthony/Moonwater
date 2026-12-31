@@ -527,7 +527,7 @@ pub fn reg2bin(beg: u64, end: u64, min_shift: u32, depth: u32) -> u32 {
 }
 
 #[inline]
-fn bin_first_window(bin: u32, depth: u32) -> usize {
+fn bin_first_window(bin: u32, depth: u32) -> u64 {
     let b = u64::from(bin);
     let mut first_at_level = 0u64;
     for l in 0..=depth {
@@ -535,7 +535,7 @@ fn bin_first_window(bin: u32, depth: u32) -> usize {
         let next_level_start = first_at_level + count_at_level;
         if b < next_level_start {
             let idx_in_level = b - first_at_level;
-            return (idx_in_level << (3 * (depth - l))) as usize;
+            return idx_in_level << (3 * (depth - l));
         }
         first_at_level = next_level_start;
     }
@@ -546,6 +546,9 @@ fn bin_first_window(bin: u32, depth: u32) -> usize {
 struct RefIndexBuilder {
     bins: BTreeMap<u32, Vec<Chunk>>,
     ioffset: Vec<Option<VirtualOffset>>,
+    /// Prefix-maximum `(max_w_end, first_voffset)` frontier used for CSI `loffset`
+    /// without allocating a dense `ioffset` vector over large `u64` coordinate spaces.
+    csi_frontiers: Vec<(u64, VirtualOffset)>,
     first_voffset: Option<VirtualOffset>,
     last_voffset: VirtualOffset,
     record_count: u64,
@@ -553,42 +556,72 @@ struct RefIndexBuilder {
 }
 
 impl RefIndexBuilder {
-    fn push_record(&mut self, beg: u64, end: u64, chunk: Chunk, min_shift: u32, depth: u32) {
+    fn push_record(
+        &mut self,
+        beg: u64,
+        end: u64,
+        chunk: Chunk,
+        min_shift: u32,
+        depth: u32,
+        build_linear_index: bool,
+    ) -> usize {
         if self.first_voffset.is_none() {
             self.first_voffset = Some(chunk.start);
         }
         self.last_voffset = chunk.end;
         self.record_count += 1;
 
+        let mut delta_bytes = 0usize;
         let bin = reg2bin(beg, end, min_shift, depth);
+        let is_new_bin = !self.bins.contains_key(&bin);
         let entry = self.bins.entry(bin).or_default();
+        if is_new_bin {
+            delta_bytes = delta_bytes.saturating_add(16);
+        }
         if self.last_bin == Some(bin) {
             if let Some(last) = entry.last_mut() {
                 last.end = chunk.end;
             } else {
                 entry.push(chunk);
+                delta_bytes = delta_bytes.saturating_add(16);
             }
         } else if let Some(last) = entry.last_mut() {
             if last.end == chunk.start || last.end.coffset() == chunk.start.coffset() {
                 last.end = chunk.end;
             } else {
                 entry.push(chunk);
+                delta_bytes = delta_bytes.saturating_add(16);
             }
         } else {
             entry.push(chunk);
+            delta_bytes = delta_bytes.saturating_add(16);
         }
         self.last_bin = Some(bin);
 
-        let w_start = (beg >> min_shift) as usize;
-        let w_end = (end.saturating_sub(1) >> min_shift) as usize;
-        if self.ioffset.len() <= w_end {
-            self.ioffset.resize(w_end + 1, None);
-        }
-        for slot in &mut self.ioffset[w_start..=w_end] {
-            if slot.is_none() {
-                *slot = Some(chunk.start);
+        if build_linear_index {
+            let w_start = (beg >> min_shift) as usize;
+            let w_end = (end.saturating_sub(1) >> min_shift) as usize;
+            if self.ioffset.len() <= w_end {
+                let added = (w_end + 1) - self.ioffset.len();
+                self.ioffset.resize(w_end + 1, None);
+                delta_bytes = delta_bytes.saturating_add(added.saturating_mul(8));
+            }
+            for slot in &mut self.ioffset[w_start..=w_end] {
+                if slot.is_none() {
+                    *slot = Some(chunk.start);
+                }
+            }
+        } else {
+            let w_end_u64 = end.saturating_sub(1) >> min_shift;
+            if self
+                .csi_frontiers
+                .last()
+                .is_none_or(|&(max_we, _)| w_end_u64 > max_we)
+            {
+                self.csi_frontiers.push((w_end_u64, chunk.start));
             }
         }
+        delta_bytes
     }
 
     fn finalize_linear_index(&mut self) {
@@ -600,6 +633,14 @@ impl RefIndexBuilder {
                 self.ioffset[i] = self.ioffset[i + 1];
             }
         }
+    }
+
+    fn csi_loffset(&self, first_w: u64) -> VirtualOffset {
+        let idx = self.csi_frontiers.partition_point(|&(we, _)| we < first_w);
+        self.csi_frontiers
+            .get(idx)
+            .map(|&(_, vo)| vo)
+            .unwrap_or(VirtualOffset(0))
     }
 }
 
@@ -631,6 +672,7 @@ pub struct TabixIndexStream {
     finished_chroms: HashSet<String>,
     current_chrom: Option<String>,
     last_beg: u64,
+    estimated_index_bytes: usize,
 
     failed: bool,
     finished: bool,
@@ -658,6 +700,7 @@ impl TabixIndexStream {
             finished_chroms: HashSet::new(),
             current_chrom: None,
             last_beg: 0,
+            estimated_index_bytes: 0,
             failed: false,
             finished: false,
         })
@@ -841,7 +884,7 @@ impl TabixIndexStream {
                         line: line_no,
                         record: rec_idx,
                         message: format!(
-                            "contig `{chrom}` moved backward from 0-based start {} to {beg}",
+                            "contig moved backward from 0-based start {} to {beg}",
                             self.last_beg
                         ),
                     });
@@ -853,9 +896,8 @@ impl TabixIndexStream {
                     return Err(Error::UnsortedRecords {
                         line: line_no,
                         record: rec_idx,
-                        message: format!(
-                            "contig `{chrom}` reappeared after another contig had already started"
-                        ),
+                        message: "contig reappeared after another contig had already started"
+                            .into(),
                     });
                 }
                 if self.ref_names.len() >= self.limits.max_references {
@@ -868,6 +910,9 @@ impl TabixIndexStream {
                 }
                 self.ref_names.push(chrom.to_string());
                 self.ref_builders.push(RefIndexBuilder::default());
+                self.estimated_index_bytes = self
+                    .estimated_index_bytes
+                    .saturating_add(chrom.len().saturating_add(16));
                 self.last_beg = beg;
             }
             None => {
@@ -877,12 +922,15 @@ impl TabixIndexStream {
                 self.current_chrom = Some(chrom.to_string());
                 self.ref_names.push(chrom.to_string());
                 self.ref_builders.push(RefIndexBuilder::default());
+                self.estimated_index_bytes = self
+                    .estimated_index_bytes
+                    .saturating_add(chrom.len().saturating_add(16));
                 self.last_beg = beg;
             }
         }
 
         let builder = self.ref_builders.last_mut().expect("active ref builder");
-        builder.push_record(
+        let delta = builder.push_record(
             beg,
             end,
             Chunk {
@@ -891,7 +939,14 @@ impl TabixIndexStream {
             },
             self.config.min_shift,
             self.config.depth,
+            self.config.index_format == IndexFormat::Tbi,
         );
+        self.estimated_index_bytes = self.estimated_index_bytes.saturating_add(delta);
+        if self.estimated_index_bytes > self.limits.max_index_bytes {
+            return Err(Error::IndexTooLarge {
+                limit: self.limits.max_index_bytes,
+            });
+        }
         self.record_index += 1;
         Ok(())
     }
@@ -1056,12 +1111,7 @@ impl TabixIndexStream {
             buf.extend_from_slice(&n_bin.to_le_bytes());
             for (&bin_id, chunks) in &r.bins {
                 let first_w = bin_first_window(bin_id, self.config.depth);
-                let loffset = r
-                    .ioffset
-                    .get(first_w)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(VirtualOffset(0));
+                let loffset = r.csi_loffset(first_w);
                 buf.extend_from_slice(&bin_id.to_le_bytes());
                 buf.extend_from_slice(&loffset.raw().to_le_bytes());
                 let n_chunk = i32::try_from(chunks.len())
@@ -1137,7 +1187,7 @@ fn parse_record_coords(
             validate_chrom(chrom, line_no, rec_idx)?;
             let pos: u64 = pos_s
                 .parse()
-                .map_err(|_| err(format!("invalid VCF POS `{pos_s}`")))?;
+                .map_err(|_| err("invalid VCF POS integer".into()))?;
             if pos == 0 {
                 return Err(err("VCF POS must be >= 1".into()));
             }
@@ -1148,14 +1198,14 @@ fn parse_record_coords(
             let is_symbolic = alt_a
                 .split(',')
                 .any(|a| a.len() >= 3 && a.starts_with('<') && a.ends_with('>'));
-            let end = if is_symbolic {
+            let end = if is_symbolic || alt_a == "." {
                 if let Some(end_val) = find_info_end(info) {
                     let end_1based: u64 = end_val
                         .parse()
-                        .map_err(|_| err(format!("invalid VCF INFO/END `{end_val}`")))?;
+                        .map_err(|_| err("invalid VCF INFO/END integer".into()))?;
                     if end_1based < pos {
                         return Err(err(format!(
-                            "symbolic VCF INFO/END ({end_1based}) is less than POS ({pos})"
+                            "VCF INFO/END ({end_1based}) is less than POS ({pos})"
                         )));
                     }
                     end_1based
@@ -1182,10 +1232,10 @@ fn parse_record_coords(
             validate_chrom(chrom, line_no, rec_idx)?;
             let beg: u64 = start_s
                 .parse()
-                .map_err(|_| err(format!("invalid BED start `{start_s}`")))?;
+                .map_err(|_| err("invalid BED start integer".into()))?;
             let end: u64 = end_s
                 .parse()
-                .map_err(|_| err(format!("invalid BED end `{end_s}`")))?;
+                .map_err(|_| err("invalid BED end integer".into()))?;
             if end <= beg {
                 return Err(err(format!(
                     "BED interval must have end > start (got [{beg}, {end}))"
@@ -1212,10 +1262,10 @@ fn parse_record_coords(
             validate_chrom(chrom, line_no, rec_idx)?;
             let start: u64 = start_s
                 .parse()
-                .map_err(|_| err(format!("invalid GFF start `{start_s}`")))?;
+                .map_err(|_| err("invalid GFF start integer".into()))?;
             let end: u64 = end_s
                 .parse()
-                .map_err(|_| err(format!("invalid GFF end `{end_s}`")))?;
+                .map_err(|_| err("invalid GFF end integer".into()))?;
             if start == 0 || end < start {
                 return Err(err(format!(
                     "GFF interval must have 1 <= start <= end (got {start}..={end})"
@@ -1235,7 +1285,7 @@ fn validate_chrom(chrom: &str, line_no: u64, rec_idx: u64) -> Result<(), Error> 
         return Err(Error::InvalidRecord {
             line: line_no,
             record: rec_idx,
-            message: format!("invalid sequence/contig name `{chrom}`"),
+            message: "invalid sequence/contig name".into(),
         });
     }
     Ok(())
@@ -1289,6 +1339,8 @@ pub fn index_reader<R: Read, W: Write>(
 // Minimal strict zero-dependency JSON parser for Config
 // ---------------------------------------------------------------------------
 
+const MAX_JSON_DEPTH: usize = 64;
+
 enum JsonValue {
     Bool(bool),
     U32(u32),
@@ -1322,6 +1374,7 @@ impl JsonValue {
 struct JsonParser<'a> {
     src: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -1329,6 +1382,7 @@ impl<'a> JsonParser<'a> {
         Self {
             src: s.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -1355,21 +1409,39 @@ impl<'a> JsonParser<'a> {
         Ok(())
     }
 
+    fn enter_container(&mut self) -> Result<(), Error> {
+        self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(Error::InvalidConfig(format!(
+                "JSON nesting exceeds maximum depth {MAX_JSON_DEPTH}"
+            )));
+        }
+        Ok(())
+    }
+
     fn parse_object(&mut self) -> Result<Vec<(String, JsonValue)>, Error> {
         self.skip_ws();
         if self.peek() != Some(b'{') {
             return Err(Error::InvalidConfig("config must be a JSON object".into()));
         }
+        self.enter_container()?;
         self.pos += 1;
         self.skip_ws();
         let mut entries = Vec::new();
+        let mut seen = HashSet::new();
         if self.peek() == Some(b'}') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(entries);
         }
         loop {
             self.skip_ws();
             let key = self.parse_string()?;
+            if !seen.insert(key.clone()) {
+                return Err(Error::InvalidConfig(format!(
+                    "duplicate config key `{key}`"
+                )));
+            }
             self.skip_ws();
             if self.peek() != Some(b':') {
                 return Err(Error::InvalidConfig("expected ':' after object key".into()));
@@ -1391,6 +1463,7 @@ impl<'a> JsonParser<'a> {
                 }
             }
         }
+        self.depth -= 1;
         Ok(entries)
     }
 
@@ -1428,36 +1501,93 @@ impl<'a> JsonParser<'a> {
 
     fn parse_number(&mut self) -> Result<JsonValue, Error> {
         let start = self.pos;
-        if self.peek() == Some(b'-') {
+        let is_neg = if self.peek() == Some(b'-') {
             self.pos += 1;
+            true
+        } else {
+            false
+        };
+
+        let int_start = self.pos;
+        match self.peek() {
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err(Error::InvalidConfig(
+                        "leading zeros not allowed in JSON number".into(),
+                    ));
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(Error::InvalidConfig("invalid JSON number".into())),
         }
-        while let Some(b'0'..=b'9') = self.peek() {
+        if self.pos == int_start {
+            return Err(Error::InvalidConfig("invalid JSON number".into()));
+        }
+
+        let mut is_float = false;
+        if self.peek() == Some(b'.') {
+            is_float = true;
             self.pos += 1;
-        }
-        let is_float = matches!(self.peek(), Some(b'.' | b'e' | b'E'));
-        if is_float {
-            while let Some(b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-') = self.peek() {
+            let frac_start = self.pos;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
                 self.pos += 1;
             }
+            if self.pos == frac_start {
+                return Err(Error::InvalidConfig("invalid JSON fraction".into()));
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return Err(Error::InvalidConfig("invalid JSON exponent".into()));
+            }
+        }
+        if is_float || is_neg {
             return Ok(JsonValue::Other);
         }
         let raw = std::str::from_utf8(&self.src[start..self.pos])
             .map_err(|_| Error::InvalidConfig("invalid JSON number".into()))?;
-        if raw.is_empty() || raw == "-" {
-            return Err(Error::InvalidConfig("invalid JSON number".into()));
-        }
-        if raw.starts_with('-') {
-            return Ok(JsonValue::Other);
-        }
-        if raw.len() > 1 && raw.starts_with('0') {
-            return Err(Error::InvalidConfig(
-                "leading zeros not allowed in JSON integer".into(),
-            ));
-        }
         match raw.parse::<u32>() {
             Ok(n) => Ok(JsonValue::U32(n)),
             Err(_) => Ok(JsonValue::Other),
         }
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, Error> {
+        if self.pos + 4 > self.src.len() {
+            return Err(Error::InvalidConfig("truncated \\uXXXX escape".into()));
+        }
+        let mut v: u16 = 0;
+        for _ in 0..4 {
+            let b = self.src[self.pos];
+            self.pos += 1;
+            let d = match b {
+                b'0'..=b'9' => u16::from(b - b'0'),
+                b'a'..=b'f' => u16::from(b - b'a') + 10,
+                b'A'..=b'F' => u16::from(b - b'A') + 10,
+                _ => {
+                    return Err(Error::InvalidConfig(
+                        "invalid hex digit in \\u escape".into(),
+                    ))
+                }
+            };
+            v = (v << 4) | d;
+        }
+        Ok(v)
     }
 
     fn parse_string(&mut self) -> Result<String, Error> {
@@ -1466,12 +1596,22 @@ impl<'a> JsonParser<'a> {
         }
         self.pos += 1;
         let mut out = String::new();
+        let mut span_start = self.pos;
         while self.pos < self.src.len() {
             let b = self.src[self.pos];
-            self.pos += 1;
             match b {
-                b'"' => return Ok(out),
+                b'"' => {
+                    let seg = std::str::from_utf8(&self.src[span_start..self.pos])
+                        .map_err(|_| Error::InvalidConfig("invalid UTF-8 in JSON string".into()))?;
+                    out.push_str(seg);
+                    self.pos += 1;
+                    return Ok(out);
+                }
                 b'\\' => {
+                    let seg = std::str::from_utf8(&self.src[span_start..self.pos])
+                        .map_err(|_| Error::InvalidConfig("invalid UTF-8 in JSON string".into()))?;
+                    out.push_str(seg);
+                    self.pos += 1;
                     if self.pos >= self.src.len() {
                         return Err(Error::InvalidConfig("unterminated escape".into()));
                     }
@@ -1486,30 +1626,69 @@ impl<'a> JsonParser<'a> {
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
+                        b'u' => {
+                            let u1 = self.parse_hex4()?;
+                            if (0xD800..=0xDBFF).contains(&u1) {
+                                if self.pos + 2 > self.src.len()
+                                    || self.src[self.pos] != b'\\'
+                                    || self.src[self.pos + 1] != b'u'
+                                {
+                                    return Err(Error::InvalidConfig(
+                                        "unpaired UTF-16 high surrogate in JSON string".into(),
+                                    ));
+                                }
+                                self.pos += 2;
+                                let u2 = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&u2) {
+                                    return Err(Error::InvalidConfig(
+                                        "invalid UTF-16 low surrogate in JSON string".into(),
+                                    ));
+                                }
+                                let code = 0x1_0000
+                                    + (((u32::from(u1) - 0xD800) << 10) | (u32::from(u2) - 0xDC00));
+                                let ch = char::from_u32(code).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode scalar value".into())
+                                })?;
+                                out.push(ch);
+                            } else if (0xDC00..=0xDFFF).contains(&u1) {
+                                return Err(Error::InvalidConfig(
+                                    "unpaired UTF-16 low surrogate in JSON string".into(),
+                                ));
+                            } else {
+                                let ch = char::from_u32(u32::from(u1)).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode scalar value".into())
+                                })?;
+                                out.push(ch);
+                            }
+                        }
                         _ => {
-                            return Err(Error::InvalidConfig(format!(
-                                "invalid escape sequence `\\{}`",
-                                esc as char
-                            )))
+                            return Err(Error::InvalidConfig(
+                                "invalid escape sequence in JSON string".into(),
+                            ))
                         }
                     }
+                    span_start = self.pos;
                 }
                 0x00..=0x1F => {
                     return Err(Error::InvalidConfig(
                         "unescaped control character in JSON string".into(),
                     ))
                 }
-                _ => out.push(b as char),
+                _ => {
+                    self.pos += 1;
+                }
             }
         }
         Err(Error::InvalidConfig("unterminated JSON string".into()))
     }
 
     fn skip_array(&mut self) -> Result<(), Error> {
+        self.enter_container()?;
         self.pos += 1;
         self.skip_ws();
         if self.peek() == Some(b']') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(());
         }
         loop {
@@ -1519,11 +1698,13 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b']') => {
                     self.pos += 1;
-                    return Ok(());
+                    break;
                 }
                 _ => return Err(Error::InvalidConfig("invalid JSON array".into())),
             }
         }
+        self.depth -= 1;
+        Ok(())
     }
 }
 

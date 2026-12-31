@@ -149,11 +149,12 @@ def assert_fused_unfused_match(
         else:
             cand_err = parse_adr0010_error(cand.stderr, f"{suite}/{case_label}/fused-{threads}T")
             assert ref_err is not None
-            if cand_err["exitCode"] != ref_err["exitCode"]:
-                raise AssertionError(
-                    f"ADR-0010 exitCode DIVERGENCE in {suite}/{case_label} (fused {threads}T):\n"
-                    f"  unfused={ref_err!r}\n  fused={cand_err!r}"
-                )
+            for field in ("exitCode", "kind", "step", "tool", "port", "line", "record"):
+                if cand_err.get(field) != ref_err.get(field):
+                    raise AssertionError(
+                        f"ADR-0010 {field} DIVERGENCE in {suite}/{case_label} (fused {threads}T):\n"
+                        f"  unfused={ref_err!r}\n  fused={cand_err!r}"
+                    )
     return ref.returncode, (ref_err["kind"] if ref_err else None)
 
 
@@ -434,6 +435,92 @@ def fuzz_bam_fanout(cli: Path, work: Path, rng: random.Random, cases: int) -> di
     return stats
 
 
+def verify_vcf_post_filter_multistage_parity(cli: Path, work: Path) -> None:
+    """Verify >256 KiB filter->normalize->stats matches unfused 1T == fused 1T == fused 4T on post-filter (line, record)."""
+    recipe_path = work / "vcf_post_filter_parity.json"
+    recipe_path.write_text(
+        json.dumps(
+            {
+                "ref": {"id": "test.vcf-filter-norm-stats", "version": "0.1.0"},
+                "inputs": [
+                    {"name": "variants", "toStep": "filt", "toPort": "variants"},
+                    {"name": "reference", "toStep": "norm", "toPort": "reference"},
+                ],
+                "steps": [
+                    {
+                        "id": "filt",
+                        "tool": {"id": "moonwater.vcf-filter", "version": "1.0.0"},
+                        "config": {
+                            "biallelicOnly": False,
+                            "chrom": "",
+                            "minQual": 20,
+                            "missingQualPolicy": "drop",
+                            "passOnly": True,
+                            "variantType": "all",
+                        },
+                    },
+                    {
+                        "id": "norm",
+                        "tool": {"id": "moonwater.vcf-normalize", "version": "1.0.0"},
+                        "config": {
+                            "chromMismatchPolicy": "reject",
+                            "refMismatchPolicy": "reject",
+                        },
+                    },
+                    {
+                        "id": "stats",
+                        "tool": {"id": "moonwater.vcf-stats", "version": "1.0.0"},
+                        "config": {},
+                    },
+                ],
+                "edges": [
+                    {"fromStep": "filt", "fromPort": "filtered", "toStep": "norm", "toPort": "variants"},
+                    {"fromStep": "norm", "fromPort": "normalized", "toStep": "stats", "toPort": "variants"},
+                ],
+                "scientificValidation": "not-provided",
+            }
+        ),
+        encoding="utf-8",
+    )
+    fused, unfused = compile_pair(cli, recipe_path, work, "vcf_post_filter")
+    seq = "ACGT" * 4000
+    ref_fa = work / "parity_ref.fa"
+    ref_fa.write_text(f">chr1\n{seq}\n", encoding="ascii")
+
+    lines = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=16000>",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+    ]
+    pad_info = "NOTE=" + ("A" * 52)
+    idx = 0
+    total_bytes = sum(len(x) + 1 for x in lines)
+    while total_bytes < 300 * 1024:
+        pos = (idx % 15000) + 1
+        ref_base = seq[pos - 1]
+        alt_base = "G" if ref_base == "A" else "A"
+        qual, flt = ("5", "LowQual") if idx % 3 == 0 else ("50", "PASS")
+        rec = f"chr1\t{pos}\t.\t{ref_base}\t{alt_base}\t{qual}\t{flt}\t{pad_info}"
+        lines.append(rec)
+        total_bytes += len(rec) + 1
+        idx += 1
+    bad_pos = 100
+    wrong_ref = "C" if seq[bad_pos - 1] == "A" else "A"
+    lines.append(f"chr1\t{bad_pos}\t.\t{wrong_ref}\tG\t50\tPASS\t{pad_info}")
+
+    vcf_p = work / "parity_big.vcf"
+    vcf_p.write_text("\n".join(lines) + "\n", encoding="ascii")
+    rc, kind = assert_fused_unfused_match(
+        suite="VcfPostFilterParity",
+        case_label="filter_norm_stats_300k_ref_mismatch",
+        unfused_bin=unfused,
+        fused_bin=fused,
+        args=["--input-port", f"variants={vcf_p}", "--input-port", f"reference={ref_fa}"],
+    )
+    if rc == 0 or kind != "ref_mismatch":
+        raise AssertionError(f"Expected ref_mismatch failure, got rc={rc}, kind={kind!r}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seeded malformed-input differential fuzzer for Phase E fusion.")
     parser.add_argument("--seed", type=int, default=20261227, help="Deterministic PRNG seed")
@@ -449,10 +536,12 @@ def main() -> int:
         seq_stats = fuzz_seq_filter_fanout(cli, work, rng, args.cases)
         vcf_stats = fuzz_vcf_pipeline(cli, work, rng, args.cases)
         bam_stats = fuzz_bam_fanout(cli, work, rng, args.cases)
+        verify_vcf_post_filter_multistage_parity(cli, work)
 
     print(
         f"PASS Phase E fusion differential fuzzing (seed={args.seed}, cases/family={args.cases}): "
-        f"SeqFilterFanout={seq_stats}, VcfPipeline={vcf_stats}, BamFanout={bam_stats}"
+        f"SeqFilterFanout={seq_stats}, VcfPipeline={vcf_stats}, BamFanout={bam_stats}, "
+        "VcfPostFilterParity=ok"
     )
     return 0
 

@@ -30,7 +30,7 @@ jobs:
   differential:
     name: Live Differential, Fuzzing & Reference Oracles
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,6 +124,8 @@ jobs:
             --require-all-refs
 
       - name: Run all auto-discovered reference oracles with live incumbents on PATH
+        env:
+          MOONWATER_REQUIRE_REFS: "1"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -134,3 +136,33 @@ jobs:
             python3 "${script}"
             echo "::endgroup::"
           done
+
+      - name: Run real-corpus scaled differential check
+        run: |
+          python3 validation/differential/run_real_corpus.py \
+            --mode scale \
+            --scale-divisor 4 \
+            --require-all-refs \
+            --moonwater-bin "$PWD/target/debug/moonwater"
+
+      - name: Run pipeline fusion differential fuzzer
+        run: |
+          python3 validation/differential/fuzz_fusion.py \
+            --cli-bin "$PWD/target/debug/moonwater" \
+            --cases 20
+
+      - name: Setup Node.js for @moonwater/wasm MLP equivalence
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Run live PyTorch + WASM numerical equivalence (--require-torch)
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          web/node_modules/.bin/tsc -p packages/moonwater-wasm/tsconfig.json
+          python3 validation/mlp-infer/verify_pytorch_equivalence.py \
+            --cli-bin "$PWD/target/debug/moonwater" \
+            --require-torch

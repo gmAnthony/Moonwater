@@ -632,8 +632,9 @@ pub fn slice<R: Read, W: Write>(
     let mut rec = BamRecordBuf::new();
     let mut record_index: u64 = 0;
     while bam_reader.next_record(&mut rec)? {
+        let idx = record_index;
         record_index += 1;
-        if record_passes(&rec, record_index, window, config.missing_tag_policy)? {
+        if record_passes(&rec, idx, window, config.missing_tag_policy)? {
             bam_writer.write_record(&rec)?;
         }
     }
@@ -715,8 +716,9 @@ impl BamTimeSliceStream {
 
         let mut on_rec = |header: &BamHeader, rec: &BamRecordBuf| -> Result<(), Error> {
             let state = Self::ensure_writer(writer_state, header, prepared, compression_level)?;
+            let idx = *record_index;
             *record_index += 1;
-            if record_passes(rec, *record_index, state.window, missing_policy)? {
+            if record_passes(rec, idx, state.window, missing_policy)? {
                 state.writer.write_record(rec)?;
                 let inner = state.writer.inner_mut();
                 if !inner.is_empty() {
@@ -740,8 +742,9 @@ impl BamTimeSliceStream {
 
         let mut on_rec = |header: &BamHeader, rec: &BamRecordBuf| -> Result<(), Error> {
             let state = Self::ensure_writer(writer_state, header, prepared, compression_level)?;
+            let idx = *record_index;
             *record_index += 1;
-            if record_passes(rec, *record_index, state.window, missing_policy)? {
+            if record_passes(rec, idx, state.window, missing_policy)? {
                 state.writer.write_record(rec)?;
                 let inner = state.writer.inner_mut();
                 if !inner.is_empty() {
@@ -1165,7 +1168,7 @@ mod tests {
         // Default reject
         let err = slice_to_vec(bam.as_slice(), &Config::default(), Limits::default()).unwrap_err();
         assert_eq!(err.kind_name(), "missing_st_tag");
-        assert_eq!(err.record_index(), Some(2));
+        assert_eq!(err.record_index(), Some(1));
         assert_eq!(err.exit_code(), 2);
 
         // Drop

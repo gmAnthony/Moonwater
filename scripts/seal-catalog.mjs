@@ -134,7 +134,7 @@ async function runMoonwaterAbiV2(wasm, namedInputs, config) {
   return { status, output };
 }
 
-async function runMoonwaterStreamV2(wasm, namedInputs, config) {
+async function runMoonwaterStreamV2(wasm, namedInputs, config, chunkSize = 65536) {
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const exports = instance.exports;
   if (exports.mw_stream_abi_version() !== 2) {
@@ -173,7 +173,6 @@ async function runMoonwaterStreamV2(wasm, namedInputs, config) {
       const items = spec.variadic ? (Array.isArray(raw) ? raw : [raw]) : [raw];
       for (const item of items) {
         const bytes = Buffer.isBuffer(item) ? item : Buffer.from(item);
-        const chunkSize = 65536;
         for (let offset = 0; offset < bytes.length; offset += chunkSize) {
           const slice = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
           const chunkPtr = exports.mw_alloc(slice.length);
@@ -189,6 +188,86 @@ async function runMoonwaterStreamV2(wasm, namedInputs, config) {
           if (itemStatus !== 0) return { status: itemStatus, output: readOut() };
           const emitted = readOut();
           if (emitted.length > 0) outChunks.push(emitted);
+        }
+      }
+      const endPortStatus = exports.mw_stream_end_port(portPtr, portBytes.length);
+      if (endPortStatus !== 0) return { status: endPortStatus, output: readOut() };
+      const emitted = readOut();
+      if (emitted.length > 0) outChunks.push(emitted);
+    } finally {
+      exports.mw_dealloc(portPtr, portBytes.length);
+    }
+  }
+  const finishStatus = exports.mw_stream_finish();
+  if (finishStatus !== 0) return { status: finishStatus, output: readOut() };
+  const emitted = readOut();
+  if (emitted.length > 0) outChunks.push(emitted);
+  return { status: 0, output: Buffer.concat(outChunks) };
+}
+
+async function runMoonwaterStreamV1(wasm, inputsByPort, config, chunkSize = 17) {
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const exports = instance.exports;
+  if (exports.mw_stream_abi_version() !== 1) {
+    throw new Error(`unexpected mw_stream_abi_version ${exports.mw_stream_abi_version()} (expected 1)`);
+  }
+  const readOut = () => {
+    const outLen = exports.mw_output_len();
+    return outLen > 0
+      ? Buffer.from(new Uint8Array(exports.memory.buffer, exports.mw_output_ptr(), outLen))
+      : Buffer.alloc(0);
+  };
+  if (exports.mw_stream_port_order() !== 0) {
+    throw new Error(`mw_stream_port_order failed: ${readOut().toString('utf8')}`);
+  }
+  const portOrder = JSON.parse(readOut().toString('utf8'));
+  const configBytes = Buffer.from(canonicalJson(config));
+  const metaBytes = Buffer.from('{}');
+  const configPtr = exports.mw_alloc(configBytes.length);
+  const metaPtr = exports.mw_alloc(metaBytes.length);
+  if (configBytes.length > 0) new Uint8Array(exports.memory.buffer, configPtr, configBytes.length).set(configBytes);
+  if (metaBytes.length > 0) new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.length).set(metaBytes);
+  const beginStatus = exports.mw_stream_begin(configPtr, configBytes.length, metaPtr, metaBytes.length);
+  if (metaBytes.length > 0) exports.mw_dealloc(metaPtr, metaBytes.length);
+  if (configBytes.length > 0) exports.mw_dealloc(configPtr, configBytes.length);
+  if (beginStatus !== 0) {
+    return { status: beginStatus, output: readOut() };
+  }
+
+  const outChunks = [];
+  const pushAndDrain = (portPtr, portLen, slice) => {
+    if (slice.length === 0) {
+      const pushStatus = exports.mw_stream_push(portPtr, portLen, 0, 0);
+      if (pushStatus !== 0) return { status: pushStatus, output: readOut() };
+      const emitted = readOut();
+      if (emitted.length > 0) outChunks.push(emitted);
+      return null;
+    }
+    const chunkPtr = exports.mw_alloc(slice.length);
+    new Uint8Array(exports.memory.buffer, chunkPtr, slice.length).set(slice);
+    const pushStatus = exports.mw_stream_push(portPtr, portLen, chunkPtr, slice.length);
+    exports.mw_dealloc(chunkPtr, slice.length);
+    if (pushStatus !== 0) return { status: pushStatus, output: readOut() };
+    const emitted = readOut();
+    if (emitted.length > 0) outChunks.push(emitted);
+    return null;
+  };
+
+  for (const portName of portOrder) {
+    const portBytes = Buffer.from(portName, 'utf8');
+    const portPtr = exports.mw_alloc(portBytes.length);
+    new Uint8Array(exports.memory.buffer, portPtr, portBytes.length).set(portBytes);
+    try {
+      const raw = inputsByPort[portName];
+      const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+      if (bytes.length === 0) {
+        const err = pushAndDrain(portPtr, portBytes.length, Buffer.alloc(0));
+        if (err) return err;
+      } else {
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          const slice = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
+          const err = pushAndDrain(portPtr, portBytes.length, slice);
+          if (err) return err;
         }
       }
       const endPortStatus = exports.mw_stream_end_port(portPtr, portBytes.length);
@@ -400,11 +479,23 @@ for (const { crateDir, manifest } of discoveredTools) {
   });
 
   let wasmBytes = null;
+  let wasmHasStreamAbi = false;
+  let wasmStreamAbiVersion = null;
   let wasmAssetRecord = null;
   const artifactIds = [];
   if (manifest.wasmArtifact) {
     const wa = manifest.wasmArtifact;
     wasmBytes = readFileSync(join(root, wa.wasmPath));
+    const wasmModule = new WebAssembly.Module(wasmBytes);
+    const wasmImports = WebAssembly.Module.imports(wasmModule);
+    if (wasmImports.length !== 0) {
+      throw new Error(`${ref.id}@${ref.version}: sealed WASM must have 0 host imports, found ${wasmImports.length}`);
+    }
+    wasmHasStreamAbi = WebAssembly.Module.exports(wasmModule).some((e) => e.name === 'mw_stream_abi_version');
+    if (wasmHasStreamAbi) {
+      const probeInst = new WebAssembly.Instance(wasmModule, {});
+      wasmStreamAbiVersion = probeInst.exports.mw_stream_abi_version();
+    }
     wasmAssetRecord = add(asset(
       `${assetPrefix}/${wa.assetName}`,
       wasmBytes,
@@ -527,7 +618,7 @@ for (const { crateDir, manifest } of discoveredTools) {
     ) {
       const resolvedConfig = { ...manifest.tool.resolvedDefaults, ...ex.config };
       const run = wasmInterface === 'moonwater-stream-v2'
-        ? await runMoonwaterStreamV2(wasmBytes, inputBytesByPort, resolvedConfig)
+        ? await runMoonwaterStreamV2(wasmBytes, inputBytesByPort, resolvedConfig, 65536)
         : wasmInterface === 'moonwater-abi-v2'
           ? await runMoonwaterAbiV2(wasmBytes, inputBytesByPort, resolvedConfig)
           : await runMoonwaterAbiV1(wasmBytes, inputBytes, resolvedConfig);
@@ -544,6 +635,51 @@ for (const { crateDir, manifest } of discoveredTools) {
           }
         } else if (!run.output.equals(expectedBytes)) {
           throw new Error(`${ex.id}: WASM output bytes diverged from golden (${run.output.length}B vs ${expectedBytes.length}B)`);
+        }
+      }
+      // Dual-ABI verification: also exercise moonwater-stream-v1 (or small-chunk stream-v2) at 17 B chunks.
+      if (
+        (wasmInterface === 'moonwater-abi-v1' || wasmInterface === 'moonwater-abi-v2')
+        && wasmHasStreamAbi
+        && wasmStreamAbiVersion === 1
+      ) {
+        const streamInputs = isMultiInput
+          ? inputBytesByPort
+          : { [manifest.tool.inputs[0].name]: inputBytes };
+        const streamRun = await runMoonwaterStreamV1(wasmBytes, streamInputs, resolvedConfig, 17);
+        if (streamRun.status !== wantStatus) {
+          throw new Error(
+            `${ex.id}: dual-ABI stream-v1 status ${streamRun.status} != expected ${wantStatus} (${streamRun.output.toString()})`,
+          );
+        }
+        if (wantStatus === 0) {
+          if (!streamRun.output.equals(run.output)) {
+            throw new Error(
+              `${ex.id}: dual-ABI stream-v1 (17 B) output diverged from mw_execute (${streamRun.output.length}B vs ${run.output.length}B)`,
+            );
+          }
+        } else {
+          let abiErr = null;
+          let streamErr = null;
+          try { abiErr = JSON.parse(run.output.toString('utf8')); } catch { /* non-JSON */ }
+          try { streamErr = JSON.parse(streamRun.output.toString('utf8')); } catch { /* non-JSON */ }
+          if (abiErr?.kind && streamErr?.kind && streamErr.kind !== abiErr.kind) {
+            throw new Error(
+              `${ex.id}: dual-ABI stream-v1 error kind ${streamErr.kind} != mw_execute ${abiErr.kind}`,
+            );
+          }
+        }
+      } else if (wasmInterface === 'moonwater-stream-v2') {
+        const smallChunkRun = await runMoonwaterStreamV2(wasmBytes, inputBytesByPort, resolvedConfig, 17);
+        if (smallChunkRun.status !== wantStatus) {
+          throw new Error(
+            `${ex.id}: stream-v2 (17 B) status ${smallChunkRun.status} != expected ${wantStatus} (${smallChunkRun.output.toString()})`,
+          );
+        }
+        if (wantStatus === 0 && !smallChunkRun.output.equals(run.output)) {
+          throw new Error(
+            `${ex.id}: stream-v2 (17 B) output diverged from 64 KiB run (${smallChunkRun.output.length}B vs ${run.output.length}B)`,
+          );
         }
       }
     }

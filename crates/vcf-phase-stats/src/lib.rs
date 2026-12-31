@@ -99,6 +99,7 @@ pub enum Error {
     AmbiguousSample { sample_count: usize },
     UnknownSample,
     InvalidPsValue { line: u64, record: u64 },
+    InvalidUtf8 { line: u64, record: u64 },
     VcfIo(moonwater_vcfio::Error),
     Io(io::Error),
 }
@@ -111,6 +112,7 @@ impl Error {
             Self::AmbiguousSample { .. } => "ambiguous_sample",
             Self::UnknownSample => "unknown_sample",
             Self::InvalidPsValue { .. } => "invalid_ps_value",
+            Self::InvalidUtf8 { .. } => "invalid_utf8",
             Self::VcfIo(e) => match e.kind() {
                 VcfErrorKind::CompressedInput => "compressed_input",
                 VcfErrorKind::EmptyInput => "empty_input",
@@ -119,6 +121,7 @@ impl Error {
                 | VcfErrorKind::InvalidHeader => "invalid_header",
                 VcfErrorKind::LineTooLong { .. } => "line_too_long",
                 VcfErrorKind::TooManyRecords { .. } => "too_many_records",
+                VcfErrorKind::HeaderTooLarge { .. } => "header_too_large",
                 VcfErrorKind::Io => "io_error",
                 _ => "invalid_record",
             },
@@ -130,10 +133,15 @@ impl Error {
         match self {
             Self::Io(_) => 1,
             Self::InvalidConfig(_) | Self::AmbiguousSample { .. } => 3,
-            Self::MissingSample | Self::UnknownSample | Self::InvalidPsValue { .. } => 2,
+            Self::MissingSample
+            | Self::UnknownSample
+            | Self::InvalidPsValue { .. }
+            | Self::InvalidUtf8 { .. } => 2,
             Self::VcfIo(e) => match e.kind() {
                 VcfErrorKind::Io => 1,
-                VcfErrorKind::LineTooLong { .. } | VcfErrorKind::TooManyRecords { .. } => 4,
+                VcfErrorKind::LineTooLong { .. }
+                | VcfErrorKind::TooManyRecords { .. }
+                | VcfErrorKind::HeaderTooLarge { .. } => 4,
                 _ => 2,
             },
         }
@@ -149,7 +157,7 @@ impl Error {
 
     pub fn line(&self) -> Option<u64> {
         match self {
-            Self::InvalidPsValue { line, .. } => Some(*line),
+            Self::InvalidPsValue { line, .. } | Self::InvalidUtf8 { line, .. } => Some(*line),
             Self::VcfIo(e) => e.line(),
             _ => None,
         }
@@ -157,7 +165,7 @@ impl Error {
 
     pub fn record(&self) -> Option<u64> {
         match self {
-            Self::InvalidPsValue { record, .. } => Some(*record),
+            Self::InvalidPsValue { record, .. } | Self::InvalidUtf8 { record, .. } => Some(*record),
             Self::VcfIo(e) => e.record_index(),
             _ => None,
         }
@@ -181,6 +189,10 @@ impl fmt::Display for Error {
             Self::InvalidPsValue { line, record } => write!(
                 f,
                 "line {line} (record {record}): invalid non-integer FORMAT/PS value"
+            ),
+            Self::InvalidUtf8 { line, record } => write!(
+                f,
+                "line {line} (record {record}): invalid UTF-8 bytes in VCF data record"
             ),
             Self::VcfIo(e) => write!(f, "{e}"),
             Self::Io(e) => write!(f, "I/O error: {e}"),
@@ -430,6 +442,20 @@ enum HetStatus {
     Phased,
 }
 
+fn parse_ascii_u32(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u32>().ok()
+}
+
+fn parse_ascii_u64(s: &str) -> Option<u64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u64>().ok()
+}
+
 fn classify_diploid_gt(gt: &str) -> HetStatus {
     if gt.is_empty() || gt == "." {
         return HetStatus::Other;
@@ -452,7 +478,7 @@ fn classify_diploid_gt(gt: &str) -> HetStatus {
     };
     let left = &gt[..idx];
     let right = &gt[idx + 1..];
-    let (Ok(a), Ok(b)) = (left.parse::<u32>(), right.parse::<u32>()) else {
+    let (Some(a), Some(b)) = (parse_ascii_u32(left), parse_ascii_u32(right)) else {
         return HetStatus::Other;
     };
     if a == b {
@@ -529,8 +555,10 @@ impl PhaseState {
         line_no: u64,
         rec_idx: u64,
     ) -> Result<(), Error> {
-        let line = std::str::from_utf8(raw_line)
-            .map_err(|_| Error::Io(io::Error::new(io::ErrorKind::InvalidData, "invalid utf-8")))?;
+        let line = std::str::from_utf8(raw_line).map_err(|_| Error::InvalidUtf8 {
+            line: line_no,
+            record: rec_idx,
+        })?;
         let mut iter = line.split('\t');
         let chrom = iter.next().unwrap_or("");
         let pos_str = iter.next().unwrap_or("");
@@ -618,7 +646,7 @@ impl PhaseState {
                 let parsed_ps: Option<u64> = match ps_val {
                     None | Some("") | Some(".") => None,
                     Some(raw_ps) => {
-                        let v = raw_ps.parse::<u64>().map_err(|_| Error::InvalidPsValue {
+                        let v = parse_ascii_u64(raw_ps).ok_or(Error::InvalidPsValue {
                             line: line_no,
                             record: rec_idx,
                         })?;
@@ -922,6 +950,25 @@ impl<'a> JsonParser<'a> {
         }
     }
 
+    fn parse_hex4(&mut self) -> Result<u16, Error> {
+        if self.pos + 4 > self.bytes.len() {
+            return Err(Error::InvalidConfig(
+                "incomplete \\u escape in JSON string".to_string(),
+            ));
+        }
+        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+            .map_err(|_| Error::InvalidConfig("invalid \\u escape in JSON string".to_string()))?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::InvalidConfig(
+                "invalid hex digit in \\u escape".to_string(),
+            ));
+        }
+        let code = u16::from_str_radix(hex, 16)
+            .map_err(|_| Error::InvalidConfig("invalid hex digit in \\u escape".to_string()))?;
+        self.pos += 4;
+        Ok(code)
+    }
+
     fn parse_string(&mut self) -> Result<String, Error> {
         self.skip_ws();
         self.expect_byte(b'"')?;
@@ -948,6 +995,37 @@ impl<'a> JsonParser<'a> {
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
+                        b'u' => {
+                            let hi = self.parse_hex4()?;
+                            let ch = if (0xD800..=0xDBFF).contains(&hi) {
+                                if !self.bytes[self.pos..].starts_with(b"\\u") {
+                                    return Err(Error::InvalidConfig(
+                                        "unpaired UTF-16 high surrogate in JSON string".to_string(),
+                                    ));
+                                }
+                                self.pos += 2;
+                                let lo = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&lo) {
+                                    return Err(Error::InvalidConfig(
+                                        "invalid UTF-16 low surrogate in JSON string".to_string(),
+                                    ));
+                                }
+                                let code = 0x10000
+                                    + (((u32::from(hi) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                                char::from_u32(code).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode codepoint".to_string())
+                                })?
+                            } else if (0xDC00..=0xDFFF).contains(&hi) {
+                                return Err(Error::InvalidConfig(
+                                    "unexpected UTF-16 low surrogate in JSON string".to_string(),
+                                ));
+                            } else {
+                                char::from_u32(u32::from(hi)).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode codepoint".to_string())
+                                })?
+                            };
+                            out.push(ch);
+                        }
                         _ => {
                             return Err(Error::InvalidConfig(
                                 "unsupported escape sequence in JSON string".to_string(),

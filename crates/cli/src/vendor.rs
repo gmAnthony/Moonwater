@@ -158,6 +158,10 @@ const BEDIO_SOURCES: &[EmbeddedSource] = &[
         contents: include_str!("../../bedio/src/genome.rs"),
     },
     EmbeddedSource {
+        rel_path: "src/push.rs",
+        contents: include_str!("../../bedio/src/push.rs"),
+    },
+    EmbeddedSource {
         rel_path: "src/reader.rs",
         contents: include_str!("../../bedio/src/reader.rs"),
     },

@@ -391,6 +391,10 @@ mod tests {
             assert_eq!(s_full, expected, "{label}: full mismatch");
             assert_eq!(s_13, expected, "{label}: 13B mismatch");
             assert_eq!(s_64k, expected, "{label}: 64KiB mismatch");
+            if label == "default" {
+                let s_1 = run_stream(bed, bam, cfg, b"{}", 1).expect(label);
+                assert_eq!(s_1, expected, "{label}: 1B mismatch");
+            }
         }
     }
 

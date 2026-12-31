@@ -12,7 +12,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -20,7 +20,7 @@
       "name": "bam-allele-counts",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 16,
+      "unitTests": 17,
       "oracle": "validation/bam-allele-counts/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -48,7 +48,7 @@
       "name": "bam-cat",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 8,
+      "unitTests": 11,
       "oracle": "validation/bam-cat/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -62,12 +62,12 @@
       "name": "bam-chimeric",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 15,
+      "unitTests": 16,
       "oracle": "validation/bam-chimeric/verify_reference.py",
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -76,7 +76,7 @@
       "name": "bam-depth",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 16,
+      "unitTests": 17,
       "oracle": "validation/bam-depth/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -95,7 +95,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -104,7 +104,7 @@
       "name": "bam-index",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 13,
+      "unitTests": 15,
       "oracle": "validation/bam-index/verify_reference.py",
       "crossCheck": [
         "samtools"
@@ -118,13 +118,13 @@
       "name": "bam-longread-qc",
       "domain": "alignments",
       "maturity": "experimental",
-      "unitTests": 3,
+      "unitTests": 7,
       "oracle": "validation/bam-longread-qc/verify_reference.py",
       "crossCheck": [
         "samtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -132,7 +132,7 @@
       "name": "bam-mod-pileup",
       "domain": "alignments",
       "maturity": "released",
-      "unitTests": 14,
+      "unitTests": 16,
       "oracle": "validation/bam-mod-pileup/verify_reference.py",
       "crossCheck": [
         "modkit"
@@ -151,7 +151,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -174,13 +174,13 @@
       "name": "bam-time-slice",
       "domain": "alignments",
       "maturity": "experimental",
-      "unitTests": 5,
+      "unitTests": 8,
       "oracle": "validation/bam-time-slice/verify_reference.py",
       "crossCheck": [
         "samtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -193,7 +193,7 @@
       "crossCheck": [
         "samtools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -207,7 +207,7 @@
       "crossCheck": [
         "bcftools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -244,7 +244,7 @@
       "name": "bed-liftover",
       "domain": "intervals",
       "maturity": "released",
-      "unitTests": 13,
+      "unitTests": 14,
       "oracle": "validation/bed-liftover/verify_reference.py",
       "crossCheck": [
         "CrossMap"
@@ -258,7 +258,7 @@
       "name": "bed-map",
       "domain": "intervals",
       "maturity": "released",
-      "unitTests": 10,
+      "unitTests": 11,
       "oracle": "validation/bed-map/verify_reference.py",
       "crossCheck": [
         "bedtools"
@@ -306,7 +306,7 @@
         "bedtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -342,13 +342,13 @@
       "name": "bed-subtract",
       "domain": "intervals",
       "maturity": "experimental",
-      "unitTests": 13,
+      "unitTests": 14,
       "oracle": "validation/bed-subtract/verify_reference.py",
       "crossCheck": [
         "bedtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -391,7 +391,7 @@
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -399,13 +399,13 @@
       "name": "fasta-index",
       "domain": "sequence",
       "maturity": "experimental",
-      "unitTests": 11,
+      "unitTests": 15,
       "oracle": "validation/fasta-index/verify_reference.py",
       "crossCheck": [
         "samtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -419,7 +419,7 @@
         "seqkit"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -433,7 +433,7 @@
         "gffread"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -461,7 +461,7 @@
         "bgzip",
         "gzip"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     },
@@ -482,7 +482,7 @@
       "name": "mlp-infer",
       "domain": "inference",
       "maturity": "released",
-      "unitTests": 21,
+      "unitTests": 22,
       "oracle": "validation/mlp-infer/verify_reference.py",
       "crossCheck": [
         "torch"
@@ -546,7 +546,7 @@
         "seqkit"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -574,7 +574,7 @@
         "jellyfish"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -631,7 +631,7 @@
         "fastp"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -639,14 +639,14 @@
       "name": "tabix-index",
       "domain": "variants",
       "maturity": "experimental",
-      "unitTests": 6,
+      "unitTests": 9,
       "oracle": "validation/tabix-index/verify_reference.py",
       "crossCheck": [
         "bgzip",
         "tabix"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -654,7 +654,7 @@
       "name": "vcf-bed-intersect",
       "domain": "variants",
       "maturity": "released",
-      "unitTests": 18,
+      "unitTests": 19,
       "oracle": "validation/vcf-bed-intersect/verify_reference.py",
       "crossCheck": [
         "bcftools"
@@ -668,13 +668,13 @@
       "name": "vcf-concat",
       "domain": "variants",
       "maturity": "experimental",
-      "unitTests": 9,
+      "unitTests": 10,
       "oracle": "validation/vcf-concat/verify_reference.py",
       "crossCheck": [
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -682,13 +682,13 @@
       "name": "vcf-concordance",
       "domain": "variants",
       "maturity": "released",
-      "unitTests": 19,
+      "unitTests": 20,
       "oracle": "validation/vcf-concordance/verify_reference.py",
       "crossCheck": [
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -696,7 +696,7 @@
       "name": "vcf-filter",
       "domain": "variants",
       "maturity": "released",
-      "unitTests": 15,
+      "unitTests": 16,
       "oracle": "validation/vcf-filter/verify_reference.py",
       "crossCheck": [
         "bcftools"
@@ -724,13 +724,13 @@
       "name": "vcf-phase-stats",
       "domain": "variants",
       "maturity": "experimental",
-      "unitTests": 3,
+      "unitTests": 7,
       "oracle": "validation/vcf-phase-stats/verify_reference.py",
       "crossCheck": [
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -738,13 +738,13 @@
       "name": "vcf-query",
       "domain": "variants",
       "maturity": "experimental",
-      "unitTests": 9,
+      "unitTests": 11,
       "oracle": "validation/vcf-query/verify_reference.py",
       "crossCheck": [
         "bcftools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -771,7 +771,7 @@
       "crossCheck": [
         "bcftools"
       ],
-      "inDifferentialSuite": false,
+      "inDifferentialSuite": true,
       "fuzzed": true,
       "proved": true
     }

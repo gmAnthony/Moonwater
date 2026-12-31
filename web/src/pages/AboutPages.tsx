@@ -480,7 +480,7 @@ export function ValidationAboutPage() {
           <p className="text-sm text-muted-foreground">
             Layers 1 through 2b are shipped and reproducible from the repository. Unit tests, oracles and proofs run in CI
             on every change; the differential and fuzzing suites need samtools, bcftools, bedtools and seqkit installed and
-            are run by hand, most recently on 2026-12-28. Layer 3 is owned by the laboratory or clinical study.
+            are run by hand, most recently on 2026-12-30. Layer 3 is owned by the laboratory or clinical study.
           </p>
         </div>
 
@@ -739,7 +739,7 @@ python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`
                 </li>
                 <li>
                   <a href={githubBlobUrl('validation/differential/ugly_data_gauntlet.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
-                    <InlineCode>validation/differential/ugly_data_gauntlet.py</InlineCode> (28 clinic hazards) <ExternalLink className="size-3.5" />
+                    <InlineCode>validation/differential/ugly_data_gauntlet.py</InlineCode> (38 clinic hazards) <ExternalLink className="size-3.5" />
                   </a>
                 </li>
                 <li>

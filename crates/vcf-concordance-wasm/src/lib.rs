@@ -133,6 +133,9 @@ fn map_error(err: Error) -> AbiError {
             VcfIoErrorKind::TooManyRecords { .. } => {
                 AbiError::limit("too_many_records", format!("port `{port}`: {source}"))
             }
+            VcfIoErrorKind::HeaderTooLarge { .. } => {
+                AbiError::limit("header_too_large", format!("port `{port}`: {source}"))
+            }
             kind => AbiError::input(
                 vcfio_kind_name(kind),
                 format!("port `{port}`: {source}"),
@@ -155,12 +158,15 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
         VcfIoErrorKind::ColumnCountMismatch { .. } => "column_count_mismatch",
         VcfIoErrorKind::InvalidChrom => "invalid_chrom",
         VcfIoErrorKind::InvalidPos => "invalid_pos",
+        VcfIoErrorKind::InvalidId => "invalid_id",
         VcfIoErrorKind::InvalidRef => "invalid_ref",
         VcfIoErrorKind::InvalidAlt => "invalid_alt",
         VcfIoErrorKind::InvalidQual => "invalid_qual",
         VcfIoErrorKind::InvalidFilter => "invalid_filter",
+        VcfIoErrorKind::InvalidField => "invalid_field",
         VcfIoErrorKind::LineTooLong { .. } => "line_too_long",
         VcfIoErrorKind::TooManyRecords { .. } => "too_many_records",
+        VcfIoErrorKind::HeaderTooLarge { .. } => "header_too_large",
         VcfIoErrorKind::AfterError => "after_error",
         VcfIoErrorKind::Io => "io_error",
         _ => "input_error",

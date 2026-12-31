@@ -138,4 +138,59 @@ mod tests {
             assert_eq!(got, expected, "chunk_sz={chunk_sz}");
         }
     }
+
+    #[test]
+    fn maps_config_input_limit_and_port_order_errors() {
+        use moonwater_wasm_abi::{STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT};
+
+        assert_eq!(
+            execute_vcf_query(SAMPLE, b"{\"bad\":1}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_vcf_query(b"\x1f\x8b\x08\x00\x00\x00", b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+        let mut bad_utf8 =
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\tN=".to_vec();
+        bad_utf8.extend_from_slice(&[0xff, 0xfe]);
+        bad_utf8.push(b'\n');
+        assert_eq!(
+            execute_vcf_query(&bad_utf8, br#"{"columns":["CHROM","INFO/N"]}"#)
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+        assert_eq!(
+            execute_vcf_query(
+                SAMPLE,
+                br#"{"columns":["INFO/MISSING"],"allowUndeclaredTags":false}"#
+            )
+            .unwrap_err()
+            .status,
+            STATUS_INPUT
+        );
+
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                br#"{"maxRecords":1}"#,
+                begin_vcf_query_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"variants", SAMPLE), STATUS_LIMIT);
+
+        assert_eq!(
+            stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_vcf_query_stream),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+    }
 }

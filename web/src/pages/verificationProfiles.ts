@@ -30,10 +30,10 @@ export const VERIFICATION_COUNTS = {
   releasedTools: 44,
   experimentalTools: 11,
   streamingTools: 45,
-  differentialStressChecks: 63,
-  differentialFuzzChecks: 510,
-  differentialFuzzedTools: 31,
-  leanTheorems: 100,
+  differentialStressChecks: 97,
+  differentialFuzzChecks: 14500,
+  differentialFuzzedTools: 48,
+  leanTheorems: 103,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -42,7 +42,7 @@ export const STANDARDS_TRACEABILITY: readonly StandardTraceabilityRow[] = [
     standard: 'hts-specs (SAMv1, VCF 4.x, BGZF, SAMtags MM/ML)',
     body: 'GA4GH',
     scope: 'BAM stats/depth/allele-counts/mod-pileup, VCF stats/filter/intersect/normalize/concordance, BGZF framing',
-    verificationMethod: 'Component goldens, 63/63 live differential checks vs samtools 1.19.2 / bcftools 1.19 / bgzip 1.19, and randomized differential fuzzing',
+    verificationMethod: 'Component goldens, 97/97 live differential checks vs samtools 1.19.2 / bcftools 1.19 / bgzip 1.19 / tabix 1.19, and randomized differential fuzzing',
     statusLabel: 'Tier 2 verified',
     statusKind: 'pass',
     href: '/about/validation/differential',
@@ -103,6 +103,11 @@ export const STANDARDS_TRACEABILITY: readonly StandardTraceabilityRow[] = [
 const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   'moonwater.allele-concordance': {
     standards: ['Moonwater exact-allele-counts-v1', 'Exact u128 rational LOH-aware concordance'],
+    differential: {
+      reference: 'bcftools gtcheck 1.19',
+      summary: 'Exact informative/match site counts & randomized differential fuzzing vs bcftools gtcheck 1.19',
+      fuzzed: true,
+    },
     oracle: 'Independent pure-Python Fraction oracle + LOH/swap/insufficient/chrom-mismatch goldens + native/WASM byte parity',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -297,6 +302,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.bed-sample': {
     standards: ['UCSC BED3+', 'Deterministic SplitMix64'],
+    differential: {
+      reference: 'bedtools sample v2.31.1',
+      summary: 'Subset cardinality, distinct membership & deterministic repeatability verified with randomized fuzzing vs bedtools sample v2.31.1',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -327,8 +337,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['UCSC BED3+', 'Half-open [start, end)', 'Exact u128 union minOverlapFraction (ADR-0033)'],
     differential: {
       reference: 'bedtools subtract v2.31.1',
-      summary: 'Exact byte-for-byte trim and remove_entire parity vs bedtools subtract v2.31.1 across goldens and 25 randomized suites',
-      fuzzed: false,
+      summary: 'Exact byte-for-byte trim and remove_entire parity & randomized fuzzing vs bedtools subtract v2.31.1',
+      fuzzed: true,
     },
     oracle: 'Independent Python exact-rational oracle (validation/bed-subtract/verify_reference.py) + live bedtools subtract & moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -358,6 +368,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.chrom-rename': {
     standards: ['UCSC BED / VCF / GFF3', 'Contig alias map'],
+    differential: {
+      reference: 'bcftools annotate --rename-chrs 1.19',
+      summary: 'VCF contig header & record renaming verified with randomized fuzzing vs bcftools annotate 1.19',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -366,8 +381,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH SAMtools .fai TSV', 'NCBI FASTA'],
     differential: {
       reference: 'samtools faidx 1.19.2',
-      summary: 'Exact byte-for-byte 5-column .fai parity vs samtools faidx 1.19.2 across LF/CRLF goldens and 20 randomized references',
-      fuzzed: false,
+      summary: 'Exact byte-for-byte 5-column .fai parity & randomized LF/CRLF fuzzing vs samtools faidx 1.19.2',
+      fuzzed: true,
     },
     oracle: 'Independent Python .fai oracle (validation/fasta-index/verify_reference.py) + live samtools faidx & moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -375,12 +390,22 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.fastq-pair-check': {
     standards: ['Cock et al. (2010) FASTQ'],
+    differential: {
+      reference: 'seqkit pair v2.3.0',
+      summary: 'Casava 1.8 mate-pair synchronization & mismatch detection verified with randomized fuzzing vs seqkit pair v2.3.0',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.gff-stats': {
     standards: ['Sequence Ontology GFF3', 'Ensembl GTF2'],
+    differential: {
+      reference: 'gffread -E 0.12.7',
+      summary: 'GTF exon/CDS feature counts and contig inventory verified with randomized fuzzing vs gffread -E 0.12.7',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: false,
     zeroHostImports: true,
@@ -437,6 +462,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.seq-detect': {
     standards: ['NCBI FASTA', 'Cock et al. (2010) FASTQ'],
+    differential: {
+      reference: 'seqkit stats -T v2.3.0',
+      summary: 'FASTA/FASTQ format sniffing verified with randomized fuzzing vs seqkit stats -T v2.3.0',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: false,
     zeroHostImports: true,
@@ -454,6 +484,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.seq-kmer': {
     standards: ['NCBI FASTA', 'Cock et al. (2010) FASTQ'],
+    differential: {
+      reference: 'jellyfish 2.3.1',
+      summary: 'Canonical k-mer counts (k=3,5,7, skipping ambiguous bases) verified with randomized fuzzing vs jellyfish 2.3.1',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -493,6 +528,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.seq-trim': {
     standards: ['Mott quality trimming', 'Cock et al. (2010) FASTQ'],
+    differential: {
+      reference: 'cutadapt 4.4 & fastp 0.23.4',
+      summary: '3\'-adapter/Mott Q20 trimming and poly-G tail removal verified byte-for-byte with randomized fuzzing vs cutadapt 4.4 & fastp 0.23.4',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -501,8 +541,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH Tabix v1 (.tbi)', 'CSIv1 (.csi)', 'BGZF Virtual Offsets (ADR-0033)'],
     differential: {
       reference: 'htslib tabix 1.19',
-      summary: 'Exact .tbi/.csi header parity & 270/270 live tabix region-query round-trips across VCF, BED, and GFF vs htslib tabix 1.19',
-      fuzzed: false,
+      summary: 'Exact .tbi/.csi header parity & randomized live tabix region-query round-trips verified vs htslib tabix 1.19',
+      fuzzed: true,
     },
     oracle: 'Independent Python TBI/CSI verifier (validation/tabix-index/verify_reference.py) + live tabix 1.19 query equivalence & moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -523,8 +563,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH VCF 4.x', 'moonwater-stream-v2 variadic ports (ADR-0026/ADR-0033)'],
     differential: {
       reference: 'bcftools concat 1.19',
-      summary: 'Exact byte-for-byte multi-shard concatenation parity vs bcftools concat 1.19 across goldens and 20 randomized suites',
-      fuzzed: false,
+      summary: 'Exact byte-for-byte multi-shard concatenation parity & randomized fuzzing vs bcftools concat 1.19',
+      fuzzed: true,
     },
     oracle: 'Independent Python shard oracle (validation/vcf-concat/verify_reference.py) + live bcftools concat 1.19 & moonwater-stream-v2 parity',
     streamingInvariant: true,
@@ -532,6 +572,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.vcf-concordance': {
     standards: ['GA4GH VCF 4.x', 'Exact site/genotype set metrics'],
+    differential: {
+      reference: 'bcftools isec -c none 1.19',
+      summary: 'Exact-allele TP/FP/FN counts verified with randomized fuzzing vs bcftools isec -c none 1.19',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference verifier + GIAB/clinical proof-point integration',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -562,8 +607,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH VCF 4.x', 'Explicit structured TSV column selectors (ADR-0033)'],
     differential: {
       reference: 'bcftools query 1.19',
-      summary: 'Exact long/wide TSV extraction parity vs bcftools query 1.19 across goldens and 20 randomized multi-sample suites',
-      fuzzed: false,
+      summary: 'Exact long/wide TSV extraction parity & randomized multi-sample fuzzing vs bcftools query 1.19',
+      fuzzed: true,
     },
     oracle: 'Independent Python TSV oracle (validation/vcf-query/verify_reference.py) + live bcftools query 1.19 & moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -584,8 +629,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH SAMv1 §4.2', 'RFC 3339 / ISO-8601 UTC (ADR-0036)'],
     differential: {
       reference: 'samtools 1.19.2 view + Python RFC 3339 oracle',
-      summary: 'Exact half-open st:Z: timestamp slicing & @RG DT: run-start resolution verified via samtools quickcheck/view',
-      fuzzed: false,
+      summary: 'Exact half-open st:Z: timestamp slicing & @RG DT: run-start resolution verified with randomized fuzzing via samtools quickcheck/view',
+      fuzzed: true,
     },
     oracle: 'Independent Python RFC 3339 oracle (validation/bam-time-slice/verify_reference.py) + moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -595,8 +640,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH SAMv1 §4.2', 'UCSC BED3+ (ADR-0036)'],
     differential: {
       reference: 'samtools 1.19.2 view -F 0x900 + BED overlap oracle',
-      summary: 'Exact hybrid-histogram N50/N90, HP/PS phasing counts, and adaptive-sampling BED enrichment parity vs samtools',
-      fuzzed: false,
+      summary: 'Exact hybrid-histogram N50/N90, HP/PS phasing counts, and adaptive-sampling BED enrichment verified with randomized fuzzing vs samtools',
+      fuzzed: true,
     },
     oracle: 'Independent Python long-read QC oracle (validation/bam-longread-qc/verify_reference.py) + moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -606,8 +651,8 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     standards: ['GA4GH VCF 4.2/4.3 FORMAT/GT & FORMAT/PS (ADR-0036)'],
     differential: {
       reference: 'bcftools query 1.19 + Python phase-block oracle',
-      summary: 'Exact diploid het classification, FORMAT/PS phase-block spans, and N50/NG50 parity vs bcftools query 1.19',
-      fuzzed: false,
+      summary: 'Exact diploid het classification, FORMAT/PS phase-block spans, and N50/NG50 verified with randomized fuzzing vs bcftools query 1.19',
+      fuzzed: true,
     },
     oracle: 'Independent Python phase-block oracle (validation/vcf-phase-stats/verify_reference.py) + moonwater-stream-v1 parity',
     streamingInvariant: true,

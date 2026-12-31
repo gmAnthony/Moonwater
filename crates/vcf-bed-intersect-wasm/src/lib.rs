@@ -157,6 +157,9 @@ fn map_error(err: Error) -> AbiError {
             VcfIoErrorKind::TooManyRecords { .. } => {
                 AbiError::limit("too_many_records", format!("port `variants`: {source}"))
             }
+            VcfIoErrorKind::HeaderTooLarge { .. } => {
+                AbiError::limit("header_too_large", format!("port `variants`: {source}"))
+            }
             kind => AbiError::input(
                 vcfio_kind_name(kind),
                 format!("port `variants`: {source}"),
@@ -196,12 +199,15 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
         VcfIoErrorKind::ColumnCountMismatch { .. } => "column_count_mismatch",
         VcfIoErrorKind::InvalidChrom => "invalid_chrom",
         VcfIoErrorKind::InvalidPos => "invalid_pos",
+        VcfIoErrorKind::InvalidId => "invalid_id",
         VcfIoErrorKind::InvalidRef => "invalid_ref",
         VcfIoErrorKind::InvalidAlt => "invalid_alt",
         VcfIoErrorKind::InvalidQual => "invalid_qual",
         VcfIoErrorKind::InvalidFilter => "invalid_filter",
+        VcfIoErrorKind::InvalidField => "invalid_field",
         VcfIoErrorKind::LineTooLong { .. } => "line_too_long",
         VcfIoErrorKind::TooManyRecords { .. } => "too_many_records",
+        VcfIoErrorKind::HeaderTooLarge { .. } => "header_too_large",
         VcfIoErrorKind::AfterError => "after_error",
         VcfIoErrorKind::Io => "io_error",
         _ => "input_error",
@@ -463,6 +469,14 @@ mod tests {
             let (out_64k, push_64k) = run_stream(r, v, cfg, b"{}", 65536).expect(label);
             assert_eq!(out_13, expected, "{label}: 13B mismatch");
             assert_eq!(out_64k, expected, "{label}: 64KiB mismatch");
+            if label == "keep_reject" {
+                let (out_1, push_1) = run_stream(r, v, cfg, b"{}", 1).expect(label);
+                assert_eq!(out_1, expected, "{label}: 1B mismatch");
+                assert!(
+                    push_1 > 0,
+                    "{label}: expected incremental output during push (1B)"
+                );
+            }
             if expect_push_output {
                 assert!(
                     push_13 > 0,

@@ -114,3 +114,140 @@ fn rejects_non_bgzf_missing_eof_and_enforces_limits() {
         "truncated_input"
     );
 }
+
+#[test]
+fn indexes_gvcf_alt_dot_info_end_and_rejects_ucsc_bed_headers() {
+    // gVCF reference block (ALT=. with INFO/END=50000)
+    let gvcf = make_multi_block_bgzf(&[
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+          chr1\t1000\t.\tA\t.\t.\t.\tEND=50000\n",
+    ]);
+    let tbi_bytes = index_to_vec(&gvcf, &Config::new(Preset::Vcf), Limits::default()).unwrap();
+    let idx = GenomicIndex::Tbi(TbiIndex::parse(&tbi_bytes).unwrap());
+    let mut sliced = Vec::new();
+    slice_tabix_region(
+        std::io::Cursor::new(&gvcf),
+        &idx,
+        "chr1",
+        Some((25_000, 26_000)),
+        false,
+        &mut sliced,
+        1024 * 1024,
+    )
+    .unwrap();
+    assert!(String::from_utf8(sliced).unwrap().contains("END=50000"));
+
+    // Invalid gVCF INFO/END < POS fails closed
+    let bad_gvcf = make_multi_block_bgzf(&[
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1000\t.\tA\t.\t.\t.\tEND=500\n",
+    ]);
+    assert_eq!(
+        index_to_vec(&bad_gvcf, &Config::new(Preset::Vcf), Limits::default())
+            .unwrap_err()
+            .kind_name(),
+        "invalid_record"
+    );
+
+    // UCSC track/browser header lines fail closed under Preset::Bed (matching htslib/tabix 1.19)
+    let bed = make_multi_block_bgzf(&[b"track name=demo\nchr1\t100\t200\tf1\n"]);
+    assert_eq!(
+        index_to_vec(&bed, &Config::new(Preset::Bed), Limits::default())
+            .unwrap_err()
+            .kind_name(),
+        "invalid_record"
+    );
+}
+
+#[test]
+fn csi_high_coordinate_frontier_avoids_oom_and_wasm32_trap() {
+    let bed = make_multi_block_bgzf(&[b"chr1\t1099511627776\t1099511627786\n"]); // 2^40
+    let cfg =
+        parse_config(br#"{"preset":"bed","indexFormat":"csi","minShift":14,"depth":10}"#).unwrap();
+    let csi = index_to_vec(&bed, &cfg, Limits::default()).unwrap();
+    assert!(csi.len() < 4096);
+    assert!(csi.ends_with(&BGZF_EOF_BLOCK));
+
+    // Also test minShift=1, depth=10 with coord = 2^30 (would overflow 32-bit usize/GiB dense ioffset)
+    let bed2 = make_multi_block_bgzf(&[b"chr1\t1073741824\t1073741834\n"]);
+    let cfg2 =
+        parse_config(br#"{"preset":"bed","indexFormat":"csi","minShift":1,"depth":10}"#).unwrap();
+    let csi2 = index_to_vec(&bed2, &cfg2, Limits::default()).unwrap();
+    assert!(csi2.len() < 4096);
+    assert!(csi2.ends_with(&BGZF_EOF_BLOCK));
+}
+
+#[test]
+fn phi_canary_is_redacted_and_json_parser_is_strict() {
+    let canary = "PHI_CANARY_TOKEN_99281";
+    let cases = [
+        (
+            Preset::Vcf,
+            format!("{canary}\tbadpos\t.\tA\tG\t50\tPASS\t.\n"),
+        ),
+        (
+            Preset::Vcf,
+            format!("chr1\t100\t.\tA\t.\t50\tPASS\tEND={canary}\n"),
+        ),
+        (Preset::Bed, format!("chr1\t{canary}\t200\n")),
+        (Preset::Bed, format!("chr1\t100\t{canary}\n")),
+        (Preset::Bed, format!("bad {canary}\t100\t200\n")),
+        (Preset::Gff, format!("chr1\tsrc\texon\t{canary}\t200\n")),
+        (Preset::Gff, format!("chr1\tsrc\texon\t100\t{canary}\n")),
+    ];
+    for (preset, line) in cases {
+        let bgzf = make_multi_block_bgzf(&[line.as_bytes()]);
+        let err = index_to_vec(&bgzf, &Config::new(preset), Limits::default()).unwrap_err();
+        let msg = err.to_string();
+        assert!(!msg.contains(canary), "PHI canary leaked in error: {msg}");
+    }
+    let unsorted =
+        make_multi_block_bgzf(&[format!("{canary}\t200\t300\n{canary}\t100\t150\n").as_bytes()]);
+    let err = index_to_vec(&unsorted, &Config::new(Preset::Bed), Limits::default()).unwrap_err();
+    assert!(!err.to_string().contains(canary));
+
+    let reappearing =
+        make_multi_block_bgzf(&[
+            format!("{canary}\t10\t20\nchr2\t10\t20\n{canary}\t30\t40\n").as_bytes(),
+        ]);
+    let err = index_to_vec(&reappearing, &Config::new(Preset::Bed), Limits::default()).unwrap_err();
+    assert!(!err.to_string().contains(canary));
+
+    // Strict JsonParser checks
+    assert!(parse_config(br#"{"preset":"vcf","preset":"bed"}"#).is_err());
+    assert!(parse_config(br#"{"preset":"\u0076cf"}"#).is_ok());
+    assert!(
+        parse_config(r#"{"preset":"vcf","é\uD83D\uDE00":1}"#.as_bytes())
+            .unwrap_err()
+            .to_string()
+            .contains("é😀")
+    );
+    assert!(parse_config(br#"{"preset":"vcf","\uD83D":1}"#)
+        .unwrap_err()
+        .to_string()
+        .contains("surrogate"));
+    assert!(parse_config(br#"{"preset":"vcf","minShift":1.2.3}"#)
+        .unwrap_err()
+        .to_string()
+        .contains("expected ',' or '}'"));
+    assert!(parse_config(br#"{"preset":"vcf","minShift":1e++9}"#)
+        .unwrap_err()
+        .to_string()
+        .contains("exponent"));
+    assert!(parse_config(br#"{"preset":"vcf","minShift":01}"#)
+        .unwrap_err()
+        .to_string()
+        .contains("leading zeros"));
+    assert!(parse_config(br#"{"preset":"vcf","minShift":-}"#)
+        .unwrap_err()
+        .to_string()
+        .contains("number"));
+    let deep = format!(
+        r#"{{"preset":"vcf","unknown":{}{}}}"#,
+        "[".repeat(70),
+        "]".repeat(70)
+    );
+    assert!(parse_config(deep.as_bytes())
+        .unwrap_err()
+        .to_string()
+        .contains("depth"));
+}

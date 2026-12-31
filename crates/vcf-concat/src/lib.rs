@@ -132,6 +132,7 @@ impl Error {
                 | VcfErrorKind::InvalidHeader => "invalid_header",
                 VcfErrorKind::LineTooLong { .. } => "line_too_long",
                 VcfErrorKind::TooManyRecords { .. } => "too_many_records",
+                VcfErrorKind::HeaderTooLarge { .. } => "header_too_large",
                 VcfErrorKind::AfterError => "after_error",
                 VcfErrorKind::Io => "io_error",
                 _ => "invalid_record",
@@ -151,7 +152,9 @@ impl Error {
             Self::TooManyItems { .. } | Self::TooManyRecords { .. } => 4,
             Self::VcfIo { err, .. } => match err.kind() {
                 VcfErrorKind::Io => 1,
-                VcfErrorKind::LineTooLong { .. } | VcfErrorKind::TooManyRecords { .. } => 4,
+                VcfErrorKind::LineTooLong { .. }
+                | VcfErrorKind::TooManyRecords { .. }
+                | VcfErrorKind::HeaderTooLarge { .. } => 4,
                 _ => 2,
             },
             Self::SampleHeaderMismatch { .. }
@@ -324,12 +327,31 @@ impl ReferenceHeader {
         policy: HeaderPolicy,
     ) -> Result<(), Error> {
         if header.column_count != self.column_count || header.samples != self.samples {
+            let detail = if header.column_count != self.column_count
+                || header.samples.len() != self.samples.len()
+            {
+                format!(
+                    "expected {} column(s) ({} sample(s)), found {} column(s) ({} sample(s))",
+                    self.column_count,
+                    self.samples.len(),
+                    header.column_count,
+                    header.samples.len()
+                )
+            } else {
+                let idx = self
+                    .samples
+                    .iter()
+                    .zip(header.samples.iter())
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(0);
+                format!(
+                    "sample name mismatch at 0-based sample index {idx} ({} sample(s))",
+                    header.samples.len()
+                )
+            };
             return Err(Error::SampleHeaderMismatch {
                 shard: shard_num,
-                detail: format!(
-                    "expected {} column(s) with samples {:?}, found {} column(s) with samples {:?}",
-                    self.column_count, self.samples, header.column_count, header.samples
-                ),
+                detail,
             });
         }
         if policy == HeaderPolicy::Strict {
@@ -341,10 +363,7 @@ impl ReferenceHeader {
                     if expected != found {
                         return Err(Error::HeaderDefinitionConflict {
                             shard: shard_num,
-                            detail: format!(
-                                "##INFO ID={id} expected (Number={}, Type={}), found (Number={}, Type={})",
-                                expected.number, expected.ty, found.number, found.ty
-                            ),
+                            detail: "conflicting ##INFO header definition (Number/Type) relative to shard #1".to_string(),
                         });
                     }
                 }
@@ -354,10 +373,7 @@ impl ReferenceHeader {
                     if expected != found {
                         return Err(Error::HeaderDefinitionConflict {
                             shard: shard_num,
-                            detail: format!(
-                                "##FORMAT ID={id} expected (Number={}, Type={}), found (Number={}, Type={})",
-                                expected.number, expected.ty, found.number, found.ty
-                            ),
+                            detail: "conflicting ##FORMAT header definition (Number/Type) relative to shard #1".to_string(),
                         });
                     }
                 }
@@ -493,7 +509,7 @@ impl OrderTracker {
                     return Err(Error::OverlappingShards {
                         shard: shard_num,
                         detail: format!(
-                            "contig `{chrom}` moved backward from POS {} to POS {pos}",
+                            "contig moved backward from POS {} to POS {pos}",
                             self.last_pos
                         ),
                     });
@@ -502,7 +518,7 @@ impl OrderTracker {
                     return Err(Error::OverlappingShards {
                         shard: shard_num,
                         detail: format!(
-                            "duplicate position ({chrom}, {pos}) disallowed by allowDuplicatePositions=false"
+                            "duplicate position at POS {pos} disallowed by allowDuplicatePositions=false"
                         ),
                     });
                 }
@@ -513,9 +529,8 @@ impl OrderTracker {
                 if self.finished_chroms.contains(chrom) {
                     return Err(Error::OverlappingShards {
                         shard: shard_num,
-                        detail: format!(
-                            "contig `{chrom}` reappeared after another contig had already started"
-                        ),
+                        detail: "a contig reappeared after another contig had already started"
+                            .to_string(),
                     });
                 }
                 if let Some(prev) = self.current_chrom.replace(chrom.to_string()) {
@@ -590,7 +605,10 @@ impl VcfConcatStream {
                 });
             }
             let remaining = self.limits.max_records.saturating_sub(self.total_records);
-            let shard_limits = Limits::new(self.limits.max_line_bytes, remaining);
+            let shard_limits = Limits {
+                max_records: remaining,
+                ..self.limits
+            };
             self.active_decoder = Some(PushVcfDecoder::with_limits(shard_limits));
             self.active_header_checked = false;
             self.active_has_bytes = false;
@@ -839,9 +857,12 @@ impl JsonValue {
     }
 }
 
+const MAX_JSON_DEPTH: usize = 64;
+
 struct JsonParser<'a> {
     src: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -849,6 +870,7 @@ impl<'a> JsonParser<'a> {
         Self {
             src: s.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -875,21 +897,42 @@ impl<'a> JsonParser<'a> {
         Ok(())
     }
 
+    fn enter_container(&mut self) -> Result<(), Error> {
+        self.depth = self
+            .depth
+            .checked_add(1)
+            .ok_or_else(|| Error::InvalidConfig("JSON nesting depth exceeded".into()))?;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(Error::InvalidConfig(format!(
+                "JSON nesting depth exceeds maximum ({MAX_JSON_DEPTH})"
+            )));
+        }
+        Ok(())
+    }
+
     fn parse_object(&mut self) -> Result<Vec<(String, JsonValue)>, Error> {
         self.skip_ws();
         if self.peek() != Some(b'{') {
             return Err(Error::InvalidConfig("config must be a JSON object".into()));
         }
+        self.enter_container()?;
         self.pos += 1;
         self.skip_ws();
         let mut entries = Vec::new();
+        let mut seen = HashSet::new();
         if self.peek() == Some(b'}') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(entries);
         }
         loop {
             self.skip_ws();
             let key = self.parse_string()?;
+            if !seen.insert(key.clone()) {
+                return Err(Error::InvalidConfig(format!(
+                    "duplicate config key `{key}`"
+                )));
+            }
             self.skip_ws();
             if self.peek() != Some(b':') {
                 return Err(Error::InvalidConfig("expected ':' after object key".into()));
@@ -902,6 +945,7 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
+                    self.depth -= 1;
                     break;
                 }
                 _ => {
@@ -949,6 +993,21 @@ impl<'a> JsonParser<'a> {
         }
     }
 
+    fn parse_hex4(&mut self) -> Result<u16, Error> {
+        if self.pos + 4 > self.src.len() {
+            return Err(Error::InvalidConfig("incomplete \\u escape".into()));
+        }
+        let hex = std::str::from_utf8(&self.src[self.pos..self.pos + 4])
+            .map_err(|_| Error::InvalidConfig("bad \\u escape".into()))?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::InvalidConfig("bad \\u hex".into()));
+        }
+        let code =
+            u16::from_str_radix(hex, 16).map_err(|_| Error::InvalidConfig("bad \\u hex".into()))?;
+        self.pos += 4;
+        Ok(code)
+    }
+
     fn parse_string(&mut self) -> Result<String, Error> {
         if self.peek() != Some(b'"') {
             return Err(Error::InvalidConfig("expected JSON string".into()));
@@ -976,18 +1035,35 @@ impl<'a> JsonParser<'a> {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            if self.pos + 4 > self.src.len() {
-                                return Err(Error::InvalidConfig("incomplete \\u escape".into()));
-                            }
-                            let hex = std::str::from_utf8(&self.src[self.pos..self.pos + 4])
-                                .map_err(|_| Error::InvalidConfig("bad \\u escape".into()))?;
-                            let code = u32::from_str_radix(hex, 16)
-                                .map_err(|_| Error::InvalidConfig("bad \\u hex".into()))?;
-                            let ch = char::from_u32(code).ok_or_else(|| {
-                                Error::InvalidConfig("invalid unicode codepoint".into())
-                            })?;
+                            let hi = self.parse_hex4()?;
+                            let ch = if (0xD800..=0xDBFF).contains(&hi) {
+                                if !self.src[self.pos..].starts_with(b"\\u") {
+                                    return Err(Error::InvalidConfig(
+                                        "unpaired UTF-16 high surrogate in JSON string".into(),
+                                    ));
+                                }
+                                self.pos += 2;
+                                let lo = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&lo) {
+                                    return Err(Error::InvalidConfig(
+                                        "invalid UTF-16 low surrogate in JSON string".into(),
+                                    ));
+                                }
+                                let code = 0x10000
+                                    + (((u32::from(hi) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                                char::from_u32(code).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode codepoint".into())
+                                })?
+                            } else if (0xDC00..=0xDFFF).contains(&hi) {
+                                return Err(Error::InvalidConfig(
+                                    "unexpected UTF-16 low surrogate in JSON string".into(),
+                                ));
+                            } else {
+                                char::from_u32(u32::from(hi)).ok_or_else(|| {
+                                    Error::InvalidConfig("invalid unicode codepoint".into())
+                                })?
+                            };
                             out.push(ch);
-                            self.pos += 4;
                         }
                         _ => {
                             return Err(Error::InvalidConfig(format!(
@@ -1036,10 +1112,12 @@ impl<'a> JsonParser<'a> {
     }
 
     fn skip_array(&mut self) -> Result<(), Error> {
+        self.enter_container()?;
         self.pos += 1;
         self.skip_ws();
         if self.peek() == Some(b']') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(());
         }
         loop {
@@ -1049,6 +1127,7 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b']') => {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(());
                 }
                 _ => return Err(Error::InvalidConfig("invalid JSON array".into())),

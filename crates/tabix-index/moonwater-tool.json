@@ -66,7 +66,7 @@
     "assumptions": [
       "Input is a valid BGZF-compressed coordinate-sorted VCF, BED, or GFF3/GTF stream (`BC` subfield present in every BGZF block).",
       "`preset` (`\"vcf\"`, `\"bed\"`, or `\"gff\"`) is explicitly selected rather than inferred from filename.",
-      "Under `preset=\"vcf\"`, symbolic ALT alleles (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, `<NON_REF>`, etc.) use `INFO/END` as the interval end coordinate and fail closed if `INFO/END < POS` (ADR-0033 §4 Decision 3).",
+      "Under `preset=\"vcf\"`, symbolic ALT alleles (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, `<NON_REF>`, etc.) and gVCF `ALT=.` reference blocks use `INFO/END` as the interval end coordinate and fail closed if `INFO/END < POS`. Under `preset=\"bed\"`, only `#` comment lines are skipped (matching `htslib`/`tabix 1.19`).",
       "Under `indexFormat=\"tbi\"`, coordinates exceeding 2^29 = 536,870,912 bp fail closed with `coordinate_exceeds_tbi_limit`; switch to `indexFormat=\"csi\"` for longer contigs."
     ],
     "limitations": [

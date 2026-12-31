@@ -706,6 +706,19 @@ theorem bedMap_sum_append (xs ys : List Nat) :
   | cons x rest ih =>
     simp [sumScores, ih, Nat.add_assoc]
 
+/-- Exact aggregate bounds (`moonwater.bed-map`): if every overlapping score lies in
+    `[lo, hi]`, then `sumScores xs` lies in `[xs.length * lo, xs.length * hi]`. -/
+theorem bedMap_agg_bounds (xs : List Nat) (lo hi : Nat)
+    (hbounds : ∀ s ∈ xs, lo ≤ s ∧ s ≤ hi) :
+    xs.length * lo ≤ sumScores xs ∧ sumScores xs ≤ xs.length * hi := by
+  induction xs with
+  | nil => simp [sumScores]
+  | cons x rest ih =>
+    have hx := hbounds x (List.mem_cons_self ..)
+    have hrest := ih (fun s hs => hbounds s (List.mem_cons_of_mem x hs))
+    simp only [sumScores, List.length_cons, Nat.add_mul, Nat.one_mul]
+    omega
+
 /-! ### Interval Nucleotide Base-Count Conservation (`bed-nuc`) -/
 
 /-- DNA nucleotide class for `moonwater.bed-nuc` base composition counting. -/
@@ -767,14 +780,207 @@ theorem liftover_minMatch_mono {m1 m2 len num den : Nat}
   rcases hpass with ⟨hm1, hlen, hmul⟩
   refine ⟨by omega, hlen, Nat.le_trans hmul (Nat.mul_le_mul_right den hle)⟩
 
-/-! ### Bounded Reservoir Subsampling (`bed-sample`) -/
+/-! ### Algorithm R Reservoir Subsampling (`bed-sample`) -/
 
-/-- Exact subset and cardinality bound (`moonwater.bed-sample`): taking at most
-    `k` records from a source interval list preserves membership in the source
-    set and bounds output count by `min k xs.length`. -/
-theorem bedSample_take_subset_and_bound (k : Nat) (xs : List Interval) :
-    (xs.take k).length = min k xs.length ∧ ∀ iv ∈ xs.take k, iv ∈ xs := by
-  exact ⟨List.length_take, fun _ h => List.mem_of_mem_take h⟩
+/-- Replace element at 0-based index `j` (no-op if `j ≥ length`), preserving list length. -/
+def replaceAt {α : Type} : List α → Nat → α → List α
+  | [], _, _ => []
+  | _ :: rest, 0, val => val :: rest
+  | x :: rest, j + 1, val => x :: replaceAt rest j val
+
+private theorem length_replaceAt {α : Type} :
+    ∀ (xs : List α) (j : Nat) (val : α), (replaceAt xs j val).length = xs.length
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | _ :: rest, j + 1, val => by
+    simp [replaceAt, length_replaceAt rest j val]
+
+private theorem mem_replaceAt {α : Type} :
+    ∀ {xs : List α} {j : Nat} {val p : α}, p ∈ replaceAt xs j val → p = val ∨ p ∈ xs
+  | [], _, _, _, h => by cases h
+  | x :: rest, 0, val, p, h => by
+    cases List.mem_cons.mp h with
+    | inl heq => exact Or.inl heq
+    | inr ht => exact Or.inr (List.mem_cons_of_mem x ht)
+  | x :: rest, j + 1, val, p, h => by
+    cases List.mem_cons.mp h with
+    | inl heq => exact Or.inr (heq ▸ List.mem_cons_self ..)
+    | inr ht =>
+      cases mem_replaceAt ht with
+      | inl heq => exact Or.inl heq
+      | inr hmr => exact Or.inr (List.mem_cons_of_mem x hmr)
+
+private theorem pairwise_ne_replaceAt_lt {α : Type} {xs : List (Nat × α)} {j : Nat} {idx : Nat}
+    {item : α} (hfresh : ∀ p ∈ xs, p.1 < idx) (hdist : (xs.map Prod.fst).Pairwise (· ≠ ·)) :
+    ((replaceAt xs j (idx, item)).map Prod.fst).Pairwise (· ≠ ·) := by
+  induction xs generalizing j with
+  | nil => simp [replaceAt]
+  | cons x rest ih =>
+    have hfresh_rest : ∀ p ∈ rest, p.1 < idx := fun p hp => hfresh p (List.mem_cons_of_mem x hp)
+    simp only [List.map_cons, List.pairwise_cons] at hdist
+    cases j with
+    | zero =>
+      simp only [replaceAt, List.map_cons, List.pairwise_cons]
+      refine ⟨?_, hdist.2⟩
+      intro a ha
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+      have hlt := hfresh_rest p hp
+      omega
+    | succ j' =>
+      simp only [replaceAt, List.map_cons, List.pairwise_cons]
+      refine ⟨?_, ih hfresh_rest hdist.2⟩
+      intro a ha
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+      cases mem_replaceAt hp with
+      | inl heq =>
+        subst heq
+        have hxlt := hfresh x (List.mem_cons_self ..)
+        omega
+      | inr hmr =>
+        exact hdist.1 p.1 (List.mem_map_of_mem hmr)
+
+private theorem pairwise_ne_append_fresh {α : Type} {xs : List (Nat × α)} {idx : Nat}
+    {item : α} (hfresh : ∀ p ∈ xs, p.1 < idx) (hdist : (xs.map Prod.fst).Pairwise (· ≠ ·)) :
+    ((xs ++ [(idx, item)]).map Prod.fst).Pairwise (· ≠ ·) := by
+  rw [List.map_append, List.map_singleton, List.pairwise_append]
+  refine ⟨hdist, List.pairwise_singleton _ _, ?_⟩
+  intro a ha b hb
+  simp only [List.mem_singleton] at hb
+  subst hb
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+  have hlt := hfresh p hp
+  omega
+
+/-- Single Algorithm R observation step matching `ReservoirSampler::observe_line`
+    in `crates/bed-sample/src/lib.rs`. -/
+def reservoirStep {α : Type} (k idx : Nat) (item : α) (j : Nat)
+    (res : List (Nat × α)) : List (Nat × α) :=
+  if k == 0 then
+    []
+  else if idx < k then
+    res ++ [(idx, item)]
+  else if j < k then
+    replaceAt res j (idx, item)
+  else
+    res
+
+/-- Stateful Algorithm R reservoir scan over remaining input items starting at `idx`. -/
+def reservoirLoop {α : Type} (k idx : Nat) (rng : Nat → Nat)
+    (res : List (Nat × α)) : List α → List (Nat × α)
+  | [] => res
+  | item :: rest =>
+    reservoirLoop k (idx + 1) rng (reservoirStep k idx item (rng idx) res) rest
+
+/-- Exact Algorithm R reservoir sampling (`moonwater.bed-sample`). -/
+def reservoirSample {α : Type} (k : Nat) (rng : Nat → Nat) (xs : List α) : List (Nat × α) :=
+  reservoirLoop k 0 rng [] xs
+
+private theorem reservoirLoop_invariants {α : Type} (k : Nat) (rng : Nat → Nat) (full : List α) :
+    ∀ (rest : List α) (idx : Nat) (res : List (Nat × α)),
+      idx + rest.length = full.length →
+      (∀ t, (ht : t < rest.length) → full[idx + t]? = some rest[t]) →
+      res.length = min k idx →
+      (∀ p ∈ res, p.1 < idx ∧ full[p.1]? = some p.2) →
+      (res.map Prod.fst).Pairwise (· ≠ ·) →
+      let out := reservoirLoop k idx rng res rest
+      out.length = min k full.length ∧
+        (∀ p ∈ out, p.1 < full.length ∧ full[p.1]? = some p.2) ∧
+        (out.map Prod.fst).Pairwise (· ≠ ·)
+  | [], idx, res, hlen, _, hres_len, hres_mem, hres_dist => by
+    simp only [List.length_nil, Nat.add_zero] at hlen
+    subst hlen
+    exact ⟨hres_len, hres_mem, hres_dist⟩
+  | item :: rest, idx, res, hlen, halign, hres_len, hres_mem, hres_dist => by
+    have hidx_item : full[idx]? = some item := by
+      have h0 := halign 0 (by simp)
+      simpa using h0
+    have hlen' : (idx + 1) + rest.length = full.length := by
+      simp only [List.length_cons] at hlen
+      omega
+    have halign' : ∀ t, (ht : t < rest.length) → full[(idx + 1) + t]? = some rest[t] := by
+      intro t ht
+      have h1 := halign (t + 1) (by simp only [List.length_cons]; omega)
+      have hidx_eq : idx + (t + 1) = (idx + 1) + t := by omega
+      rw [hidx_eq] at h1
+      simpa using h1
+    let res' := reservoirStep k idx item (rng idx) res
+    have hfresh : ∀ p ∈ res, p.1 < idx := fun p hp => (hres_mem p hp).1
+    have hres'_len : res'.length = min k (idx + 1) := by
+      simp only [res', reservoirStep]
+      by_cases hk0 : k = 0
+      · simp [hk0]
+      · have hbeq : (k == 0) = false := beq_false_of_ne hk0
+        simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
+        by_cases hilt : idx < k
+        · simp only [hilt, ↓reduceIte, List.length_append, List.length_singleton, hres_len]
+          omega
+        · simp only [hilt, ↓reduceIte]
+          by_cases hjlt : rng idx < k
+          · simp only [hjlt, ↓reduceIte, length_replaceAt, hres_len]
+            omega
+          · simp only [hjlt, ↓reduceIte, hres_len]
+            omega
+    have hres'_mem : ∀ p ∈ res', p.1 < idx + 1 ∧ full[p.1]? = some p.2 := by
+      intro p hp
+      simp only [res', reservoirStep] at hp
+      by_cases hk0 : k = 0
+      · simp [hk0] at hp
+      · have hbeq : (k == 0) = false := beq_false_of_ne hk0
+        simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at hp
+        by_cases hilt : idx < k
+        · simp only [hilt, ↓reduceIte, List.mem_append, List.mem_singleton] at hp
+          cases hp with
+          | inl hold =>
+            have ho := hres_mem p hold
+            exact ⟨by omega, ho.2⟩
+          | inr hnew =>
+            subst hnew
+            exact ⟨by omega, hidx_item⟩
+        · simp only [hilt, ↓reduceIte] at hp
+          by_cases hjlt : rng idx < k
+          · simp only [hjlt, ↓reduceIte] at hp
+            cases mem_replaceAt hp with
+            | inl hnew =>
+              subst hnew
+              exact ⟨by omega, hidx_item⟩
+            | inr hold =>
+              have ho := hres_mem p hold
+              exact ⟨by omega, ho.2⟩
+          · simp only [hjlt, ↓reduceIte] at hp
+            have ho := hres_mem p hp
+            exact ⟨by omega, ho.2⟩
+    have hres'_dist : (res'.map Prod.fst).Pairwise (· ≠ ·) := by
+      simp only [res', reservoirStep]
+      by_cases hk0 : k = 0
+      · simp [hk0]
+      · have hbeq : (k == 0) = false := beq_false_of_ne hk0
+        simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
+        by_cases hilt : idx < k
+        · simp only [hilt, ↓reduceIte]
+          exact pairwise_ne_append_fresh hfresh hres_dist
+        · simp only [hilt, ↓reduceIte]
+          by_cases hjlt : rng idx < k
+          · simp only [hjlt, ↓reduceIte]
+            exact pairwise_ne_replaceAt_lt hfresh hres_dist
+          · simp only [hjlt, ↓reduceIte]
+            exact hres_dist
+    exact reservoirLoop_invariants k rng full rest (idx + 1) res'
+      hlen' halign' hres'_len hres'_mem hres'_dist
+
+/-- Algorithm R reservoir sampling invariants (`moonwater.bed-sample`): for every
+    requested sample size `k`, every bounded PRNG schedule `rng`, and every input
+    interval stream `xs`, the emitted reservoir has exact cardinality
+    `min k xs.length`, maps every entry to its exact source record index in `xs`,
+    and never emits duplicate input record indices. -/
+theorem bedSample_reservoir_invariants (k : Nat) (rng : Nat → Nat)
+    (_hrng : ∀ i, rng i ≤ i) (xs : List Interval) :
+    let out := reservoirSample k rng xs
+    out.length = min k xs.length ∧
+      (∀ p ∈ out, p.1 < xs.length ∧ xs[p.1]? = some p.2) ∧
+      (out.map Prod.fst).Pairwise (· ≠ ·) :=
+  reservoirLoop_invariants k rng xs xs 0 [] (by simp)
+    (fun t ht => by simp [List.getElem?_eq_getElem ht])
+    (by simp) (fun _ h => by cases h) (by simp)
 
 /-! ### Half-Open Interval Subtraction `A \ B` (`bed-subtract`, ADR-0033) -/
 

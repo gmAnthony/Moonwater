@@ -25,6 +25,7 @@ import gzip
 import json
 import random
 import re
+import os
 import shutil
 import struct
 import subprocess
@@ -925,8 +926,13 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--generate-fixtures", action="store_true")
     parser.add_argument("--require-samtools", action="store_true")
+    parser.add_argument("--require-refs", action="store_true")
     parser.add_argument("--skip-wasm", action="store_true")
     args = parser.parse_args()
+    require_samtools = args.require_samtools or args.require_refs or os.environ.get("MOONWATER_REQUIRE_REFS") == "1"
+    if require_samtools and shutil.which("samtools") is None:
+        print("ERROR: samtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs / --require-samtools)", file=sys.stderr)
+        return 1
 
     if args.generate_fixtures:
         generate_fixtures()

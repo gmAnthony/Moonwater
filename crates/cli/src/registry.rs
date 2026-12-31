@@ -382,6 +382,10 @@ const BEDIO_FILES: &[EmbeddedFile] = &[
         contents: include_str!("../../bedio/src/genome.rs"),
     },
     EmbeddedFile {
+        rel_path: "bedio/src/push.rs",
+        contents: include_str!("../../bedio/src/push.rs"),
+    },
+    EmbeddedFile {
         rel_path: "bedio/src/reader.rs",
         contents: include_str!("../../bedio/src/reader.rs"),
     },
@@ -3459,6 +3463,7 @@ fn map_vcfio_err(err: moonwater_vcfio::Error) -> CliError {
     match err.kind() {
         ErrorKind::LineTooLong { .. } => CliError::limit("line_too_long", err.to_string()),
         ErrorKind::TooManyRecords { .. } => CliError::limit("too_many_records", err.to_string()),
+        ErrorKind::HeaderTooLarge { .. } => CliError::limit("header_too_large", err.to_string()),
         ErrorKind::Io => CliError::io(err.to_string()),
         kind => CliError::input(
             vcfio_kind_name(kind),
@@ -3482,12 +3487,15 @@ fn vcfio_kind_name(kind: moonwater_vcfio::ErrorKind) -> &'static str {
         ErrorKind::ColumnCountMismatch { .. } => "column_count_mismatch",
         ErrorKind::InvalidChrom => "invalid_chrom",
         ErrorKind::InvalidPos => "invalid_pos",
+        ErrorKind::InvalidId => "invalid_id",
         ErrorKind::InvalidRef => "invalid_ref",
         ErrorKind::InvalidAlt => "invalid_alt",
         ErrorKind::InvalidQual => "invalid_qual",
         ErrorKind::InvalidFilter => "invalid_filter",
+        ErrorKind::InvalidField => "invalid_field",
         ErrorKind::LineTooLong { .. } => "line_too_long",
         ErrorKind::TooManyRecords { .. } => "too_many_records",
+        ErrorKind::HeaderTooLarge { .. } => "header_too_large",
         ErrorKind::AfterError => "after_error",
         ErrorKind::Io => "io_error",
         _ => "input_error",
@@ -4465,9 +4473,14 @@ impl ValidatedRecipe {
         !self.outputs.is_empty()
     }
 
-    /// Returns `true` when any declared external recipe input targets a variadic tool port.
+    /// Returns `true` when any declared external recipe input or step tool input port is variadic.
     pub fn has_variadic_inputs(&self) -> bool {
         self.input_specs.values().any(|spec| spec.variadic)
+            || self.ordered_steps.iter().any(|s| {
+                tool_input_port_specs(s.tool)
+                    .map(|specs| specs.iter().any(|p| p.variadic))
+                    .unwrap_or(false)
+            })
     }
 
     /// Returns `true` when external recipe input `name` targets a variadic tool port.

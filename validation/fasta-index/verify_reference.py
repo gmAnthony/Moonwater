@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import random
+import os
 import shutil
 import subprocess
 import sys
@@ -97,6 +98,10 @@ def run_tool(raw: bytes, cfg: dict) -> bytes:
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs and shutil.which("samtools") is None:
+        print("ERROR: samtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)", file=sys.stderr)
+        return 1
     # 1. Golden fixture parity
     ref_raw = (FIXTURES / "reference.fa").read_bytes()
     ref_fai = (FIXTURES / "reference.fa.fai").read_bytes()

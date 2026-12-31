@@ -537,3 +537,43 @@ fn non_snp_policy_and_chrom_mismatch_guardrail_and_limits() {
         3
     );
 }
+
+#[test]
+fn push_stream_one_byte_parity_and_early_sites_limit_poison() {
+    use moonwater_bam_allele_counts::BamAlleleCountsStream;
+
+    let expected = compute_allele_counts(
+        SAMPLE_BAM,
+        SITES_VCF,
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap()
+    .to_canonical_json();
+    let mut s = BamAlleleCountsStream::new(Config::default(), Limits::default()).unwrap();
+    for c in SITES_VCF.chunks(1) {
+        s.push_sites(c).unwrap();
+    }
+    s.end_sites().unwrap();
+    for c in SAMPLE_BAM.chunks(1) {
+        s.push_alignments(c).unwrap();
+    }
+    s.end_alignments().unwrap();
+    assert_eq!(s.finish().unwrap().to_canonical_json(), expected);
+
+    // Early TooManyRecords failure during push_sites BEFORE end_sites, plus sticky poison.
+    let lim = Limits::new(4 * 1024 * 1024, 1024 * 1024, 1);
+    let mut s2 = BamAlleleCountsStream::new(Config::default(), lim).unwrap();
+    let err = s2.push_sites(SITES_VCF).unwrap_err();
+    assert_eq!(err.kind_name(), "too_many_records");
+    assert_eq!(err.exit_code(), 4);
+    assert_eq!(s2.push_sites(b"").unwrap_err().exit_code(), 3);
+    assert_eq!(s2.end_sites().unwrap_err().exit_code(), 3);
+
+    // Early LineTooLong failure during push_sites BEFORE end_sites.
+    let lim_line = Limits::new(4 * 1024 * 1024, 16, 100);
+    let mut s3 = BamAlleleCountsStream::new(Config::default(), lim_line).unwrap();
+    let err_line = s3.push_sites(SITES_VCF).unwrap_err();
+    assert_eq!(err_line.kind_name(), "line_too_long");
+    assert_eq!(err_line.exit_code(), 4);
+}

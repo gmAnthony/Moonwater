@@ -157,24 +157,83 @@ chain 30000 chr2 1000 + 200 400 chr2 1000 - 100 300 2
         let decoded = decode_multi_inputs(&env).unwrap();
         let expected = execute_bed_liftover(&decoded, b"{}").unwrap();
 
-        let status = stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bed_liftover_stream);
-        assert_eq!(status, STATUS_OK);
-        let mut streamed = Vec::new();
-        for chunk in chains.chunks(7) {
-            assert_eq!(stream_push_slice(b"chains", chunk), STATUS_OK);
+        for chunk_sz in [1usize, 7] {
+            let status =
+                stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bed_liftover_stream);
+            assert_eq!(status, STATUS_OK);
+            let mut streamed = Vec::new();
+            for chunk in chains.chunks(chunk_sz) {
+                assert_eq!(stream_push_slice(b"chains", chunk), STATUS_OK);
+                streamed.extend_from_slice(&output_bytes());
+            }
+            assert_eq!(stream_end_port_slice(b"chains"), STATUS_OK);
             streamed.extend_from_slice(&output_bytes());
-        }
-        assert_eq!(stream_end_port_slice(b"chains"), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        for chunk in intervals.chunks(5) {
-            assert_eq!(stream_push_slice(b"intervals", chunk), STATUS_OK);
+            for chunk in intervals.chunks(chunk_sz.min(5)) {
+                assert_eq!(stream_push_slice(b"intervals", chunk), STATUS_OK);
+                streamed.extend_from_slice(&output_bytes());
+            }
+            assert_eq!(stream_end_port_slice(b"intervals"), STATUS_OK);
             streamed.extend_from_slice(&output_bytes());
-        }
-        assert_eq!(stream_end_port_slice(b"intervals"), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
-        assert_eq!(stream_finish_abi(), STATUS_OK);
-        streamed.extend_from_slice(&output_bytes());
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            streamed.extend_from_slice(&output_bytes());
 
-        assert_eq!(streamed, expected);
+            assert_eq!(streamed, expected, "chunk_sz={chunk_sz}");
+        }
+    }
+
+    #[test]
+    fn maps_config_input_limit_port_order_and_mwi2_errors() {
+        use moonwater_wasm_abi::{STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT};
+
+        assert!(decode_multi_inputs(b"BAD!").is_err());
+        assert_eq!(
+            execute_bed_liftover(&[("chains", b"")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bed_liftover(
+                &[("chains", b""), ("intervals", b""), ("extra", b"")],
+                b"{}"
+            )
+            .unwrap_err()
+            .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bed_liftover(&[("chains", b""), ("intervals", b"")], b"{\"bad\":1}")
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            execute_bed_liftover(&[("chains", b"not a chain\n"), ("intervals", b"")], b"{}")
+                .unwrap_err()
+                .status,
+            STATUS_INPUT
+        );
+
+        let chains = b"chain 500 chr1 1000 + 0 100 chr1 1000 + 0 100 1\n100\n";
+        let intervals = b"chr1\t0\t10\nchr1\t20\t30\n";
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                b"{}",
+                br#"{"maxRecords":1}"#,
+                begin_bed_liftover_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"chains", chains), STATUS_OK);
+        assert_eq!(stream_end_port_slice(b"chains"), STATUS_OK);
+        assert_eq!(stream_push_slice(b"intervals", intervals), STATUS_LIMIT);
+
+        assert_eq!(
+            stream_begin_slice(STREAM_PORT_ORDER, b"{}", b"{}", begin_bed_liftover_stream),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
     }
 }

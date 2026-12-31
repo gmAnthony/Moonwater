@@ -284,6 +284,10 @@ mod tests {
             assert_eq!(s_full, expected, "{name}: full-chunk mismatch");
             assert_eq!(s_13, expected, "{name}: 13B-chunk mismatch");
             assert_eq!(s_64k, expected, "{name}: 64KiB-chunk mismatch");
+            if name == "sample.bam" {
+                let s_1 = run_stream(bam, b"{}", b"{}", 1).expect(name);
+                assert_eq!(s_1, expected, "{name}: 1B-chunk mismatch");
+            }
         }
     }
 

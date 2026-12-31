@@ -344,6 +344,10 @@ mod tests {
             let out_64k = run_stream(targets, values, cfg, b"{}", 65536).expect(label);
             assert_eq!(out_13, expected, "{label}: 13B mismatch");
             assert_eq!(out_64k, expected, "{label}: 64KiB mismatch");
+            if label == "mean" {
+                let out_1 = run_stream(targets, values, cfg, b"{}", 1).expect(label);
+                assert_eq!(out_1, expected, "{label}: 1B mismatch");
+            }
         }
 
         // Empty targets & empty values

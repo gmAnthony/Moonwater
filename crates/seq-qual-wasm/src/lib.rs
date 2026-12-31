@@ -194,6 +194,7 @@ mod tests {
         let fastq = b"@r1\nACGT\n+\n!5?I\n@r2\r\nGGCCAA\r\n+\r\nIIIIII\r\n@r3\n\n+\n\n";
         let cfg = br#"{"encoding":"phred33"}"#;
         let single = execute_seq_qual(fastq, cfg).unwrap();
+        assert_eq!(run_stream(fastq, cfg, b"{}", 1).unwrap(), single);
         assert_eq!(run_stream(fastq, cfg, b"{}", 13).unwrap(), single);
         assert_eq!(run_stream(fastq, cfg, b"{}", 65536).unwrap(), single);
     }

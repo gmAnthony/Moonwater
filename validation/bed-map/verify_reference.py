@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import random
+import os
 import shutil
 import subprocess
 import sys
@@ -306,6 +307,10 @@ def compare_with_bedtools(
 
 
 def main() -> int:
+    require_refs = (os.environ.get("MOONWATER_REQUIRE_REFS") == "1") or ("--require-refs" in sys.argv[1:])
+    if require_refs and shutil.which("bedtools") is None:
+        print("ERROR: bedtools not found on PATH (required by MOONWATER_REQUIRE_REFS=1 / --require-refs)", file=sys.stderr)
+        return 1
     root = Path(__file__).resolve().parents[2]
     standalone_bin = root / "target" / "debug" / "moonwater-bed-map"
     cli_bin = root / "target" / "debug" / "moonwater"
