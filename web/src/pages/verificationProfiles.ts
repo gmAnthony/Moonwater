@@ -32,7 +32,7 @@ export const VERIFICATION_COUNTS = {
   streamingTools: 45,
   differentialStressChecks: 97,
   differentialFuzzChecks: 14500,
-  differentialFuzzedTools: 48,
+  differentialFuzzedTools: 51,
   leanTheorems: 103,
   mlpEquivalenceSuites: 4,
 } as const;
@@ -660,6 +660,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.mod-pileup-to-features': {
     standards: ['UCSC BED4+/BED5', 'Exact u64/u128 coverage-weighted beta projection (ADR-0037)'],
+    differential: {
+      reference: 'bedtools intersect v2.31.1 + Python exact-Fraction oracle',
+      summary: 'Exact probe overlap & weighted_beta / binary_call projection verified with randomized fuzzing vs bedtools intersect v2.31.1',
+      fuzzed: true,
+    },
     oracle: 'Independent Python exact-Fraction oracle (validation/mod-pileup-to-features/verify_reference.py) + Null-Control Gauntlet + moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,
@@ -667,9 +672,9 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   'moonwater.bam-bin-counts': {
     standards: ['GA4GH SAMv1 §4.2 (BAM)', 'UCSC BED3+ (ADR-0037)'],
     differential: {
-      reference: 'bedtools intersect v2.31.1 + Python BAM fragment oracle',
-      summary: 'Exact fixed-window read counts, proper-pair fragment midpoint binning, and cfDNA short/long fragment summaries verified vs bedtools v2.31.1',
-      fuzzed: false,
+      reference: 'samtools 1.19.2 + bedtools intersect v2.31.1 + Python BAM fragment oracle',
+      summary: 'Exact fixed-window read counts, proper-pair fragment midpoint binning, and cfDNA short/long fragment summaries verified with randomized fuzzing vs samtools & bedtools',
+      fuzzed: true,
     },
     oracle: 'Independent Python BAM bin & cfDNA oracle (validation/bam-bin-counts/verify_reference.py) + Null-Control Gauntlet + moonwater-stream-v1 parity',
     streamingInvariant: true,
@@ -677,6 +682,11 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   },
   'moonwater.linear-infer': {
     standards: ['Safetensors v1 + FIPS 180-4 SHA-256', 'Masked linear/logistic/softmax & Lawson–Hanson NNLS (ADR-0037)'],
+    differential: {
+      reference: 'Python stdlib masked linear/softmax & Lawson–Hanson NNLS oracle',
+      summary: 'Masked linear/logistic/softmax, abstention gates, and Lawson–Hanson NNLS KKT optimality verified with randomized fuzzing',
+      fuzzed: true,
+    },
     oracle: 'Independent Python reference oracle (validation/linear-infer/verify_reference.py) + BYOW exporter roundtrip + Null-Control Gauntlet + Constant-Sensitivity Ledger + moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,

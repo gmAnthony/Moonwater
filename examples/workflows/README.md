@@ -57,14 +57,18 @@ docker build --target workflow -t moonwater:local-workflow .
 - **Nextflow / nf-core DSL2 ([`nextflow/`](nextflow/)):**
   - `modules/moonwater/bam_stats/main.nf` — `MOONWATER_BAM_STATS` single-tool process emitting `<prefix>.bam-stats.json`, `<prefix>.bam-stats.receipt.json`, and `versions.yml`.
   - `modules/moonwater/run_recipe/main.nf` — `MOONWATER_RUN_RECIPE` multi-port DAG recipe runner forwarding `--threads ${task.cpus}` and verifying the ADR-0008 SHA-256 receipt before task exit.
+  - `modules/moonwater/bam_longread_qc/main.nf`, `modules/moonwater/bam_bin_counts/main.nf`, `modules/moonwater/vcf_phase_stats/main.nf`, `modules/moonwater/methylation_byow/main.nf` — Goal 5/6 single-container modules for long-read adaptive-sampling QC, cfDNA fixed-window binning, VCF phasing QC, and methylation projection + additive BYOW linear inference.
   - `subworkflows/moonwater/preflight_qc/main.nf` — `MOONWATER_PREFLIGHT_QC` copy-pasteable `nf-core` DSL2 subworkflow composing all four pre-flight QC gates (`MOONWATER_FASTQ_PAIR_CHECK`, `MOONWATER_FASTQ_QC_BUNDLE`, `MOONWATER_BAM_PANEL_QC`, and `MOONWATER_CLINICAL_PANEL_VCF_QC`) with `take:`, `emit:`, `versions.yml`, and offline `verify-receipt` checks.
+  - `subworkflows/moonwater/longread_oncology_glue/main.nf` — `MOONWATER_LONGREAD_ONCOLOGY_GLUE` composable `nf-core` DSL2 subworkflow bracketing external Tier C aligners/callers (`Dorado`, `minimap2`, `DeepVariant`, `Mutect2`) with verified ADR-0008 receipts and zero shipped clinical weights.
   - `main.nf` & `nextflow.config` — ready-to-adapt panel QC pipeline with `docker`, `singularity`, `apptainer`, and `local` profiles.
 - **Snakemake 8+ ([`snakemake/`](snakemake/)):**
   - `Snakefile` & `config.yaml` — container-pinned rules (`container: "docker://ghcr.io/gmanthony/moonwater:1.7.0-workflow"`) running `moonwater.bam-stats`, `moonwater.vcf-filter`, and `moonwater.clinical-panel-vcf-qc` with ADR-0008 receipt verification.
   - `preflight_qc.smk` — modular `include:`-ready ruleset covering all four pre-flight QC gates, offline `verify-receipt` checks, and `moonwater_preflight_qc_manifest` (writes `results/{sample}.preflight-manifest.json` with SHA-256 digests and `"scientificValidation": "not-provided"`).
-- **WDL 1.1 ([`wdl/`](wdl/)):**
+  - `longread_oncology_glue.smk` — modular `include:`-ready Goal 5/6 ruleset covering `bam-longread-qc`, `bam-bin-counts`, `vcf-phase-stats`, `bam-mod-pileup` → `mod-pileup-to-features` → `linear-infer` (BYOW), offline `verify-receipt` checks, and `moonwater_longread_oncology_manifest`.
+- **WDL 1.0 / 1.1 ([`wdl/`](wdl/)):**
   - `moonwater_panel_qc.wdl` & `inputs.example.json` — valid WDL 1.1 workflow for Cromwell, MiniWDL, and Terra (`runtime { docker: "ghcr.io/gmanthony/moonwater:1.7.0-workflow" }`) emitting verified outputs and receipts.
   - `moonwater_preflight_qc.wdl` — `MoonwaterPreflightQc` WDL 1.1 subworkflow composing `FastqPairCheck`, `FastqQcBundle`, `BamPanelQc`, and `ClinicalPanelVcfQc` with `runtime { docker: container_image }` and verified ADR-0008 receipt outputs.
+  - `moonwater_longread_oncology_glue.wdl` — `MoonwaterLongreadOncologyGlue` WDL 1.0 workflow and six tasks (`BamLongreadQc`, `BamBinCounts`, `VcfPhaseStats`, `BamModPileup`, `ModPileupToFeatures`, `LinearInfer`) pinned to `ghcr.io/gmanthony/moonwater:1.7.0-workflow` with verified ADR-0008 receipts.
 
 ---
 
@@ -137,22 +141,52 @@ to `r1_fastq`.
 
 ---
 
-## 4. Verifying the Modules Against a Local Binary or Container
+## 4. Drop-In Goal 5/6 Long-Read & Oncology Glue Subworkflows
 
-Run the automated module contract & native CLI Pre-Flight QC test (validates
-all Nextflow, Snakemake, and WDL definitions against `crates/*/moonwater-tool.json`
-and `recipes/*.json`, then executes every Pre-Flight QC gate and offline
-`verify-receipt --json` check against sealed fixtures from
+These modules replace multi-container `samtools`/`bcftools`/`bedtools` glue
+steps bracketing external Tier C basecallers, aligners, and empirical callers
+(`Dorado`, `minimap2`, `DeepVariant`, `Mutect2`) under offline-verified
+ADR-0008 provenance receipts:
+
+| Step | Pinned Tool | Role |
+| --- | --- | --- |
+| 1. Long-read & adaptive-sampling QC | `moonwater.bam-longread-qc@0.1.0` | Hybrid-histogram N50/N90, length-threshold yield, `HP`/`PS` phasing fractions, and BED3+ on-target enrichment |
+| 2. Fixed-window BAM & cfDNA binning | `moonwater.bam-bin-counts@0.1.0` | Uniform `@SQ` tiling or annotated GC/mappability BED3+ window counts with short/long cfDNA fragment ratios |
+| 3. Phased VCF QC | `moonwater.vcf-phase-stats@0.1.0` | Genome-wide and per-chromosome phased heterozygous fractions, `FORMAT/PS` block spans, and exact N50/NG50 |
+| 4a. Base-modification pileup | `moonwater.bam-mod-pileup@1.0.0` | Exact streaming SAMv1 `MM`/`ML` 5mC/5hmC/6mA pileup into 8-column bedMethyl |
+| 4b. Probe-manifest feature projection | `moonwater.mod-pileup-to-features@0.1.0` | Exact `u64` weighted-beta projection onto an ordered BED4+ CpG/probe manifest with explicit missing-site masks |
+| 4c. Additive BYOW linear inference | `moonwater.linear-infer@0.1.0` | Frozen-model masked linear/softmax or Lawson-Hanson NNLS runner over user-supplied `.safetensors` (`modelSha256` embedded) |
+
+> **Zero clinical weights & honest validation boundary:** Moonwater ships **zero**
+> clinical or diagnostic model weights. Users supply their own frozen
+> `.safetensors` weights (BYOW), and every inference output and manifest carries
+> `scientificValidation: "not-provided"`. Experimental `0.1.0` tools remain
+> subject to pre-`1.0.0` contract graduation; whole-assay Performance
+> Qualification (PQ) belongs exclusively to the laboratory or study.
+
+- **Nextflow (`nf-core` DSL2):** Include `MOONWATER_LONGREAD_ONCOLOGY_GLUE` from `nextflow/subworkflows/moonwater/longread_oncology_glue/main.nf` (or any single process from `nextflow/modules/moonwater/{bam_longread_qc,bam_bin_counts,vcf_phase_stats,methylation_byow}/main.nf`).
+- **Snakemake 8+:** `include: "examples/workflows/snakemake/longread_oncology_glue.smk"` after `rule all:`; emits per-step outputs/receipts plus `results/{sample}.longread-oncology-manifest.json` (`"clinicalWeightsShipped": false`, `"scientificValidation": "not-provided"`).
+- **WDL 1.0:** Import `examples/workflows/wdl/moonwater_longread_oncology_glue.wdl` and call `MoonwaterLongreadOncologyGlue` (or individual tasks) with `container_image` pinned to `ghcr.io/gmanthony/moonwater:1.7.0-workflow`.
+
+---
+
+## 5. Verifying the Modules Against a Local Binary or Container
+
+Run the automated module contract & native CLI E2E test (validates all
+Nextflow, Snakemake, and WDL definitions against `crates/*/moonwater-tool.json`
+and `recipes/*.json`, then executes every Pre-Flight QC gate and every Goal 5/6
+Long-Read & Oncology Glue command—including the 3-step methylation BYOW chain—and
+offline `verify-receipt --json` checks against sealed fixtures from
 `web/public/catalog/snapshot.json`):
 
 ```bash
-python3 examples/workflows/test_workflows.py --cli-bin target/release/moonwater
+PYTHONDONTWRITEBYTECODE=1 python3 examples/workflows/test_workflows.py --cli-bin target/release/moonwater
 ```
 
 To also verify both `scratch` and `workflow` Docker images end-to-end:
 
 ```bash
-python3 examples/workflows/test_workflows.py \
+PYTHONDONTWRITEBYTECODE=1 python3 examples/workflows/test_workflows.py \
   --scratch-image moonwater:local-scratch \
   --workflow-image moonwater:local-workflow
 ```

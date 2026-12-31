@@ -148,6 +148,18 @@ describe('visual recipe composer model', () => {
         expect(graph.inputs.length).toBe(1);
         expect(graph.outputs?.map((o) => o.name)).toEqual(['alignments', 'index']);
         expect(validation.sinkStepIds).toEqual(['index']);
+      } else if (curated.ref.id === 'moonwater.longread-oncology-methylation-byow') {
+        expect(validation.topology).toBe('dag');
+        expect(validation.usesExplicitInputs).toBe(true);
+        expect(graph.inputs.length).toBe(6);
+        expect(graph.outputs?.map((o) => o.name)).toEqual(['qc', 'bins', 'predictions']);
+        expect([...validation.sinkStepIds].sort()).toEqual(['bin_counts', 'classify', 'lr_qc']);
+      } else if (curated.ref.id === 'moonwater.shallow-wgs-cfdna-preflight') {
+        expect(validation.topology).toBe('dag');
+        expect(validation.usesExplicitInputs).toBe(true);
+        expect(graph.inputs.length).toBe(2);
+        expect(graph.outputs?.map((o) => o.name)).toEqual(['qc', 'bins']);
+        expect([...validation.sinkStepIds].sort()).toEqual(['bam_qc', 'bin_counts']);
       } else {
         expect(validation.topology).toBe('linear');
         expect(validation.usesExplicitInputs).toBe(false);

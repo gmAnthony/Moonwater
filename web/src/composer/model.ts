@@ -1502,6 +1502,31 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
     }
   }
 
+  let outputs: Recipe['outputs'] | undefined;
+  if (obj.outputs !== undefined) {
+    if (!Array.isArray(obj.outputs)) {
+      return { ok: false, error: 'Recipe `outputs` must be an array when present.' };
+    }
+    outputs = [];
+    for (const [idx, item] of obj.outputs.entries()) {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        return { ok: false, error: `outputs[${idx}] must be an object.` };
+      }
+      const row = item as Record<string, unknown>;
+      if (
+        typeof row.name !== 'string'
+        || typeof row.fromStep !== 'string'
+        || typeof row.fromPort !== 'string'
+      ) {
+        return {
+          ok: false,
+          error: `outputs[${idx}] must declare string fields name, fromStep, and fromPort.`,
+        };
+      }
+      outputs.push({ name: row.name, fromStep: row.fromStep, fromPort: row.fromPort });
+    }
+  }
+
   const recipe: ComposerRecipe = {
     ref: { id: ref.id, version: ref.version },
     name: typeof obj.name === 'string' && obj.name.trim() ? obj.name : ref.id,
@@ -1511,6 +1536,7 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
         : 'Imported Moonwater recipe.',
     maturity: 'experimental',
     ...(inputs && inputs.length > 0 ? { inputs } : {}),
+    ...(outputs && outputs.length > 0 ? { outputs } : {}),
     steps,
     edges,
     composition: 'not-checked',

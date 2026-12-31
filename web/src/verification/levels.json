@@ -37,10 +37,11 @@
       "unitTests": 3,
       "oracle": "validation/bam-bin-counts/verify_reference.py",
       "crossCheck": [
-        "samtools"
+        "samtools",
+        "bedtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -474,7 +475,7 @@
       "oracle": "validation/linear-infer/verify_reference.py",
       "crossCheck": [],
       "inDifferentialSuite": false,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {
@@ -516,7 +517,7 @@
         "bedtools"
       ],
       "inDifferentialSuite": true,
-      "fuzzed": false,
+      "fuzzed": true,
       "proved": true
     },
     {

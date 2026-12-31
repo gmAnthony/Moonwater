@@ -1,0 +1,88 @@
+{
+  "ref": {
+    "id": "moonwater.shallow-wgs-cfdna-preflight",
+    "version": "0.1.0"
+  },
+  "name": "Shallow-WGS & cfDNA pre-flight QC and fixed-window binning",
+  "summary": "Three-step shallow-WGS and cell-free DNA (cfDNA) pre-flight recipe (ADR-0037) that filters alignments to primary MAPQ>=20 non-duplicate reads (moonwater.bam-filter@1.0.0) and fans the filtered BGZF BAM stream into alignment QC statistics (moonwater.bam-stats@1.0.0) and fixed-window proper-pair fragment midpoint counts with short/long cfDNA fragment summaries (moonwater.bam-bin-counts@0.1.0), emitting named `qc` and `bins` outputs under one ADR-0008 provenance receipt. scientificValidation is not-provided.",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "alignments",
+      "toStep": "filter_bam",
+      "toPort": "alignments"
+    },
+    {
+      "name": "windows",
+      "toStep": "bin_counts",
+      "toPort": "windows"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "qc",
+      "fromStep": "bam_qc",
+      "fromPort": "stats"
+    },
+    {
+      "name": "bins",
+      "fromStep": "bin_counts",
+      "fromPort": "bins"
+    }
+  ],
+  "steps": [
+    {
+      "id": "filter_bam",
+      "tool": {
+        "id": "moonwater.bam-filter",
+        "version": "1.0.0"
+      },
+      "config": {
+        "compressionLevel": 6,
+        "excludeFlags": 3332,
+        "minMapq": 20,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "bam_qc",
+      "tool": {
+        "id": "moonwater.bam-stats",
+        "version": "1.0.0"
+      },
+      "config": {
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "bin_counts",
+      "tool": {
+        "id": "moonwater.bam-bin-counts",
+        "version": "0.1.0"
+      },
+      "config": {
+        "binSizeBp": 1000,
+        "minMapq": 20,
+        "pairedEndMode": "proper_first_in_pair",
+        "requireBgzfEof": false
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "filter_bam",
+      "fromPort": "filtered",
+      "toStep": "bam_qc",
+      "toPort": "alignments"
+    },
+    {
+      "fromStep": "filter_bam",
+      "fromPort": "filtered",
+      "toStep": "bin_counts",
+      "toPort": "alignments"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External BAM input `alignments` binds to `filter_bam.alignments` (`semantic.alignments.bam-v1`); `filter_bam.filtered` fans out to both `bam_qc.alignments` and `bin_counts.alignments` (`semantic.alignments.bam-v1`), while external `windows` binds to `bin_counts.windows` (`semantic.intervals.plain-text-bed3`). Named outputs `qc` and `bins` emit deterministic alignment statistics and fixed-window cfDNA bin counts under one ADR-0008 receipt. Composition compatibility is structural and contract-level; it does not establish biological or clinical validation.",
+  "scientificValidation": "not-provided"
+}

@@ -333,7 +333,7 @@ class Wave3SdkAndExperimentalTests(unittest.TestCase):
 
     def test_all_17_curated_recipes_check_recipe(self) -> None:
         recipes = sorted((REPO_ROOT / "recipes").glob("*.json"))
-        self.assertEqual(len(recipes), 17)
+        self.assertEqual(len(recipes), 19)
         for path in recipes:
             res = self.mw.check_recipe(path)
             self.assertTrue(res.get("ok"), f"check_recipe failed for {path.name}: {res}")
