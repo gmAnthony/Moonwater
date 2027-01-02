@@ -4762,12 +4762,15 @@ def main() -> int:
         else {
             "allele-concordance",
             "bam-allele-counts",
+            "bam-bin-counts",
             "bam-chimeric",
             "bam-depth",
             "bam-filter",
+            "bam-longread-qc",
             "bam-mod-pileup",
             "bam-redact",
             "bam-stats",
+            "bam-time-slice",
             "bed-complement",
             "bed-intersect",
             "bed-map",
@@ -4776,15 +4779,19 @@ def main() -> int:
             "bed-sample",
             "bed-slop",
             "bed-stats",
+            "bed-subtract",
             "bed-windows",
             "bgzf-compress",
             "chrom-rename",
+            "fasta-index",
             "fastq-pair-check",
             "gff-stats",
             "gff-to-bed",
             "gzip-decompress",
+            "linear-infer",
             "mlp-infer",
             "mod-pileup-merge",
+            "mod-pileup-to-features",
             "redact",
             "seq-detect",
             "seq-filter",
@@ -4793,10 +4800,14 @@ def main() -> int:
             "seq-revcomp",
             "seq-stats",
             "seq-trim",
+            "tabix-index",
             "vcf-bed-intersect",
+            "vcf-concat",
             "vcf-concordance",
             "vcf-filter",
             "vcf-normalize",
+            "vcf-phase-stats",
+            "vcf-query",
             "vcf-stats",
             "recipes",
         }
@@ -4866,6 +4877,7 @@ def main() -> int:
                 "bed-intersect",
                 "bed-merge",
                 "bed-stats",
+                "bed-subtract",
                 "chrom-rename",
                 "gzip-decompress",
                 "recipes",
@@ -4908,7 +4920,7 @@ def main() -> int:
             bed6_meta = {}
             bed_slop_meta = {}
 
-        if "bed-intersect" in selected or args.compare_references:
+        if (selected & {"bed-intersect", "bed-subtract"}) or args.compare_references:
             bed_b_meta = generate_bed_target(
                 bed_b_unsorted_path,
                 max(1_000, cfg["bed_intervals"] // 2),
@@ -4930,7 +4942,16 @@ def main() -> int:
             generate_vcf(vcf_path, cfg["vcf_records"], args.seed + 5)
             if (
                 selected
-                & {"chrom-rename", "redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats", "recipes"}
+                & {
+                    "chrom-rename",
+                    "redact",
+                    "tabix-index",
+                    "vcf-bed-intersect",
+                    "vcf-filter",
+                    "vcf-query",
+                    "vcf-stats",
+                    "recipes",
+                }
                 or args.compare_references
             )
             else {}
@@ -5014,7 +5035,17 @@ def main() -> int:
         bam_path = tmp_dir / "alignments.bam"
         if (
             selected
-            & {"bam-stats", "bam-depth", "bam-allele-counts", "bam-filter", "bam-redact", "bam-chimeric"}
+            & {
+                "bam-stats",
+                "bam-depth",
+                "bam-bin-counts",
+                "bam-longread-qc",
+                "bam-time-slice",
+                "bam-allele-counts",
+                "bam-filter",
+                "bam-redact",
+                "bam-chimeric",
+            }
         ) or args.compare_references:
             bam_meta = generate_bam(bam_path, cfg["bam_records"], args.seed + 30)
         else:
@@ -5177,6 +5208,7 @@ def main() -> int:
                 "bed-intersect",
                 "bed-merge",
                 "bed-stats",
+                "bed-subtract",
                 "chrom-rename",
                 "gzip-decompress",
             }:
@@ -5208,7 +5240,7 @@ def main() -> int:
             else:
                 wasm_bed6_meta = {}
                 wasm_bed_slop_meta = {}
-            if "bed-intersect" in selected:
+            if selected & {"bed-intersect", "bed-subtract"}:
                 wasm_bed_b_meta = generate_bed_target(
                     wasm_bed_b_unsorted_path,
                     max(1_000, cfg["wasm_bed_intervals"] // 2),
@@ -5226,7 +5258,18 @@ def main() -> int:
                 wasm_bed_intersect_meta = {}
             wasm_vcf_meta = (
                 generate_vcf(wasm_vcf_path, cfg["wasm_vcf_records"], args.seed + 14)
-                if (selected & {"chrom-rename", "redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats"})
+                if (
+                    selected
+                    & {
+                        "chrom-rename",
+                        "redact",
+                        "tabix-index",
+                        "vcf-bed-intersect",
+                        "vcf-filter",
+                        "vcf-query",
+                        "vcf-stats",
+                    }
+                )
                 else {}
             )
             if "vcf-bed-intersect" in selected:
@@ -5298,7 +5341,17 @@ def main() -> int:
             else:
                 wasm_gzip_fastq_meta = {}
                 wasm_bgzf_bed_meta = {}
-            if selected & {"bam-stats", "bam-depth", "bam-allele-counts", "bam-filter", "bam-redact", "bam-chimeric"}:
+            if selected & {
+                "bam-stats",
+                "bam-depth",
+                "bam-bin-counts",
+                "bam-longread-qc",
+                "bam-time-slice",
+                "bam-allele-counts",
+                "bam-filter",
+                "bam-redact",
+                "bam-chimeric",
+            }:
                 wasm_bam_meta = generate_bam(
                     wasm_bam_path, cfg["wasm_bam_records"], args.seed + 31
                 )
@@ -8135,6 +8188,511 @@ def main() -> int:
                         reps,
                         note=f"Zero-dependency LOH-aware SNP identity over {n_fp:,} paired sites (moonwater-abi-v2).",
                         input_ports={"sampleA": ac_a_path, "sampleB": ac_b_path},
+                    )
+                )
+
+        # --- moonwater.bed-subtract (Goal 5 Wave A, ADR-0033) ---
+        if "bed-subtract" in selected:
+            bin_bed_sub = native_dir / "moonwater-bed-subtract"
+            native_results.append(
+                bench_native(
+                    "bed-subtract BED3 interval subtraction",
+                    "moonwater.bed-subtract",
+                    [str(bin_bed_sub), "-a", str(bed_unsorted_path), "-b", str(bed_b_unsorted_path)],
+                    bed_intersect_meta,
+                    bin_bed_sub,
+                    warmup,
+                    reps,
+                    note="Zero-dependency sweep-line BED interval subtraction (ADR-0033).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-subtract BED3 interval subtraction",
+                        "moonwater.bed-subtract",
+                        wasm_dir / "moonwater_bed_subtract_wasm.wasm",
+                        None,
+                        wasm_bed_intersect_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="Streaming BED interval subtraction (moonwater-abi-v2).",
+                        input_ports={"a": wasm_bed_unsorted_path, "b": wasm_bed_b_unsorted_path},
+                    )
+                )
+
+        # --- moonwater.fasta-index (Goal 5 Wave A, ADR-0033) ---
+        if "fasta-index" in selected:
+            bin_fai = native_dir / "moonwater-fasta-index"
+            native_results.append(
+                bench_native(
+                    "fasta-index O(1)-RAM .fai generation",
+                    "moonwater.fasta-index",
+                    [str(bin_fai), str(fasta_path)],
+                    fasta_meta,
+                    bin_fai,
+                    warmup,
+                    reps,
+                    note="Single-pass O(1)-RAM FASTA .fai indexer matching samtools faidx (ADR-0033).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "fasta-index O(1)-RAM .fai generation",
+                        "moonwater.fasta-index",
+                        wasm_dir / "moonwater_fasta_index_wasm.wasm",
+                        wasm_fasta_path,
+                        wasm_fasta_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="Single-pass FASTA .fai indexing (moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.tabix-index (Goal 5 Wave A, ADR-0033) ---
+        if "tabix-index" in selected:
+            bin_tbi = native_dir / "moonwater-tabix-index"
+            tbi_n = cfg["vcf_records"]
+            tbi_hdr = (
+                "##fileformat=VCFv4.2\n"
+                "##contig=<ID=chr1,length=248956422>\n"
+                "##contig=<ID=chr2,length=242193529>\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            )
+            half = max(1, tbi_n // 2)
+            tbi_lines = [tbi_hdr]
+            for idx in range(half):
+                tbi_lines.append(f"chr1\t{100 + idx * 10}\t.\tA\tG\t50\tPASS\t.\n")
+            for idx in range(tbi_n - half):
+                tbi_lines.append(f"chr2\t{100 + idx * 10}\t.\tC\tT\t50\tPASS\t.\n")
+            tbi_raw = "".join(tbi_lines).encode("utf-8")
+            bgzf_vcf_path = tmp_dir / "variants_tabix.vcf.gz"
+            bgzf_vcf_meta = generate_bgzf(
+                bgzf_vcf_path,
+                tbi_raw,
+                records=tbi_n,
+            )
+            native_results.append(
+                bench_native(
+                    "tabix-index BGZF VCF .tbi indexing",
+                    "moonwater.tabix-index",
+                    [str(bin_tbi), "--config", '{"preset":"vcf","indexFormat":"tbi"}', str(bgzf_vcf_path)],
+                    bgzf_vcf_meta,
+                    bin_tbi,
+                    warmup,
+                    reps,
+                    note="Streaming BGZF VCF .tbi index generation (ADR-0033).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_tbi_n = cfg["wasm_vcf_records"]
+                w_half = max(1, wasm_tbi_n // 2)
+                w_lines = [tbi_hdr]
+                for idx in range(w_half):
+                    w_lines.append(f"chr1\t{100 + idx * 10}\t.\tA\tG\t50\tPASS\t.\n")
+                for idx in range(wasm_tbi_n - w_half):
+                    w_lines.append(f"chr2\t{100 + idx * 10}\t.\tC\tT\t50\tPASS\t.\n")
+                wasm_bgzf_vcf_path = tmp_dir / "wasm_variants_tabix.vcf.gz"
+                wasm_bgzf_vcf_meta = generate_bgzf(
+                    wasm_bgzf_vcf_path,
+                    "".join(w_lines).encode("utf-8"),
+                    records=wasm_tbi_n,
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "tabix-index BGZF VCF .tbi indexing",
+                        "moonwater.tabix-index",
+                        wasm_dir / "moonwater_tabix_index_wasm.wasm",
+                        wasm_bgzf_vcf_path,
+                        wasm_bgzf_vcf_meta,
+                        {"indexFormat": "tbi", "preset": "vcf"},
+                        wasm_warmup,
+                        reps,
+                        note="Streaming BGZF VCF .tbi indexing (moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.vcf-concat (Goal 5 Wave A, ADR-0033) ---
+        if "vcf-concat" in selected:
+            bin_vcat = native_dir / "moonwater-vcf-concat"
+            vcat_n = max(1_000, cfg["vcf_records"] // 2)
+            vcat_s1 = tmp_dir / "vcf_concat_shard1.vcf"
+            vcat_s2 = tmp_dir / "vcf_concat_shard2.vcf"
+            vcat_hdr = (
+                "##fileformat=VCFv4.2\n"
+                "##contig=<ID=chr1,length=248956422>\n"
+                "##contig=<ID=chr2,length=242193529>\n"
+                "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            )
+            with vcat_s1.open("w", encoding="utf-8") as fh1, vcat_s2.open("w", encoding="utf-8") as fh2:
+                fh1.write(vcat_hdr)
+                fh2.write(vcat_hdr)
+                for idx in range(vcat_n):
+                    fh1.write(f"chr1\t{1000 + idx * 10}\t.\tA\tG\t50\tPASS\tDP=30\n")
+                    fh2.write(f"chr2\t{1000 + idx * 10}\t.\tC\tT\t50\tPASS\tDP=30\n")
+            vcat_meta = {
+                "records": vcat_n * 2,
+                "bases": vcat_n * 2,
+                "bytes": vcat_s1.stat().st_size + vcat_s2.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    "vcf-concat 2-shard ordered VCF concatenation",
+                    "moonwater.vcf-concat",
+                    [str(bin_vcat), str(vcat_s1), str(vcat_s2)],
+                    vcat_meta,
+                    bin_vcat,
+                    warmup,
+                    reps,
+                    note="Zero-dependency streaming variadic VCF shard concatenation (ADR-0033).",
+                )
+            )
+
+        # --- moonwater.vcf-query (Goal 5 Wave A, ADR-0033) ---
+        if "vcf-query" in selected:
+            bin_vq = native_dir / "moonwater-vcf-query"
+            vq_cfg = {"columns": ["CHROM", "POS", "REF", "ALT", "QUAL", "FILTER"], "includeHeader": True}
+            vq_cfg_json = json.dumps(vq_cfg, separators=(",", ":"))
+            native_results.append(
+                bench_native(
+                    "vcf-query structured VCF-to-TSV extraction",
+                    "moonwater.vcf-query",
+                    [str(bin_vq), "--config", vq_cfg_json, str(vcf_path)],
+                    vcf_meta,
+                    bin_vq,
+                    warmup,
+                    reps,
+                    note="Deterministic streaming VCF-to-TSV projection (ADR-0033).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-query structured VCF-to-TSV extraction",
+                        "moonwater.vcf-query",
+                        wasm_dir / "moonwater_vcf_query_wasm.wasm",
+                        wasm_vcf_path,
+                        wasm_vcf_meta,
+                        vq_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Streaming VCF-to-TSV extraction (moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.bam-time-slice (Goal 5 Wave B, ADR-0036) ---
+        if "bam-time-slice" in selected:
+            bin_bts = native_dir / "moonwater-bam-time-slice"
+            bts_cfg = {
+                "compressionLevel": 6,
+                "maxElapsedSeconds": 3600,
+                "minElapsedSeconds": 0,
+                "missingTagPolicy": "keep",
+                "mode": "elapsed_seconds",
+                "requireBgzfEof": False,
+                "runStartUtc": "2026-01-01T00:00:00Z",
+            }
+            bts_cfg_json = json.dumps(bts_cfg, separators=(",", ":"))
+            native_results.append(
+                bench_native(
+                    "bam-time-slice BGZF BAM timestamp scan & rewrite",
+                    "moonwater.bam-time-slice",
+                    [str(bin_bts), "--config", bts_cfg_json, "--input", str(bam_path)],
+                    bam_meta,
+                    bin_bts,
+                    warmup,
+                    reps,
+                    note="Streaming BGZF BAM st:Z: timestamp windowing (ADR-0036).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-time-slice BGZF BAM timestamp scan & rewrite",
+                        "moonwater.bam-time-slice",
+                        wasm_dir / "moonwater_bam_time_slice_wasm.wasm",
+                        wasm_bam_path,
+                        wasm_bam_meta,
+                        bts_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Streaming BGZF BAM timestamp slicing (moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.bam-longread-qc (Goal 5 Wave B, ADR-0036) ---
+        if "bam-longread-qc" in selected:
+            bin_lrqc = native_dir / "moonwater-bam-longread-qc"
+            lrqc_empty_bed = tmp_dir / "lrqc_empty_targets.bed"
+            lrqc_empty_bed.write_bytes(b"")
+            lrqc_cfg = {"minMapq": 0, "requireBgzfEof": False}
+            lrqc_cfg_json = json.dumps(lrqc_cfg, separators=(",", ":"))
+            native_results.append(
+                bench_native(
+                    "bam-longread-qc BGZF BAM N50 & phasing QC",
+                    "moonwater.bam-longread-qc",
+                    [
+                        str(bin_lrqc),
+                        "--alignments",
+                        str(bam_path),
+                        "--targets",
+                        str(lrqc_empty_bed),
+                        "--config",
+                        lrqc_cfg_json,
+                    ],
+                    bam_meta,
+                    bin_lrqc,
+                    warmup,
+                    reps,
+                    note="Single-pass hybrid-histogram N50/N90 & HP/PS phasing QC (ADR-0036).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-longread-qc BGZF BAM N50 & phasing QC",
+                        "moonwater.bam-longread-qc",
+                        wasm_dir / "moonwater_bam_longread_qc_wasm.wasm",
+                        None,
+                        wasm_bam_meta,
+                        lrqc_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Single-pass long-read QC (moonwater-abi-v2).",
+                        input_ports={"alignments": wasm_bam_path, "targets": lrqc_empty_bed},
+                    )
+                )
+
+        # --- moonwater.vcf-phase-stats (Goal 5 Wave B, ADR-0036) ---
+        if "vcf-phase-stats" in selected:
+            bin_vps = native_dir / "moonwater-vcf-phase-stats"
+            vps_n = max(1_000, cfg["vcf_records"] // 2)
+            vps_path = tmp_dir / "phased_variants.vcf"
+            vps_hdr = (
+                "##fileformat=VCFv4.2\n"
+                "##contig=<ID=chr1,length=248956422>\n"
+                "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n"
+                "##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"Phase set\">\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+            )
+            with vps_path.open("w", encoding="utf-8") as fh:
+                fh.write(vps_hdr)
+                for idx in range(vps_n):
+                    pos = 1000 + idx * 50
+                    ps = 1000 + (idx // 25) * 1250
+                    gt = "0|1" if idx % 3 != 0 else "0/1"
+                    fh.write(f"chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:PS\t{gt}:{ps}\n")
+            vps_meta = {"records": vps_n, "bases": vps_n, "bytes": vps_path.stat().st_size}
+            native_results.append(
+                bench_native(
+                    "vcf-phase-stats diploid GT/PS phase-block N50",
+                    "moonwater.vcf-phase-stats",
+                    [str(bin_vps), "--input", str(vps_path)],
+                    vps_meta,
+                    bin_vps,
+                    warmup,
+                    reps,
+                    note="Closed-form diploid GT/PS phase-block N50 & switch/het statistics (ADR-0036).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_vps_n = min(vps_n, 2_500)
+                wasm_vps_path = tmp_dir / "wasm_phased_variants.vcf"
+                with wasm_vps_path.open("w", encoding="utf-8") as fh:
+                    fh.write(vps_hdr)
+                    for idx in range(wasm_vps_n):
+                        pos = 1000 + idx * 50
+                        ps = 1000 + (idx // 25) * 1250
+                        gt = "0|1" if idx % 3 != 0 else "0/1"
+                        fh.write(f"chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:PS\t{gt}:{ps}\n")
+                wasm_vps_meta = {
+                    "records": wasm_vps_n,
+                    "bases": wasm_vps_n,
+                    "bytes": wasm_vps_path.stat().st_size,
+                }
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-phase-stats diploid GT/PS phase-block N50",
+                        "moonwater.vcf-phase-stats",
+                        wasm_dir / "moonwater_vcf_phase_stats_wasm.wasm",
+                        wasm_vps_path,
+                        wasm_vps_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="Closed-form GT/PS phase-block stats (moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.mod-pileup-to-features (Goal 6 Phase 6.1, ADR-0037) ---
+        if "mod-pileup-to-features" in selected:
+            bin_mp2f = native_dir / "moonwater-mod-pileup-to-features"
+            mp2f_probes = 5_000 if args.preset == "standard" else 1_500
+            mp2f_manifest = tmp_dir / "mp2f_manifest.bed"
+            mp2f_pileup = tmp_dir / "mp2f_pileup.bed"
+            with mp2f_manifest.open("w", encoding="utf-8") as mf, mp2f_pileup.open("w", encoding="utf-8") as pf:
+                for idx in range(mp2f_probes):
+                    st = 100 + idx * 10
+                    mf.write(f"chr1\t{st}\t{st + 2}\tcg{idx:06d}\n")
+                    if idx % 5 != 0:
+                        pf.write(f"chr1\t{st}\t{st + 1}\t0.750000\t4\t3\t1\t+\n")
+            mp2f_meta = {
+                "records": mp2f_probes,
+                "bases": mp2f_probes,
+                "bytes": mp2f_manifest.stat().st_size + mp2f_pileup.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    f"mod-pileup-to-features {mp2f_probes:,}-probe weighted_beta projection",
+                    "moonwater.mod-pileup-to-features",
+                    [str(bin_mp2f), "--manifest", str(mp2f_manifest), "--pileup", str(mp2f_pileup)],
+                    mp2f_meta,
+                    bin_mp2f,
+                    warmup,
+                    reps,
+                    note="Exact u64/u128 coverage-weighted CpG probe projection with missing masks (ADR-0037).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        f"mod-pileup-to-features {mp2f_probes:,}-probe weighted_beta projection",
+                        "moonwater.mod-pileup-to-features",
+                        wasm_dir / "moonwater_mod_pileup_to_features_wasm.wasm",
+                        None,
+                        mp2f_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="Coverage-weighted CpG probe projection (moonwater-abi-v2).",
+                        input_ports={"manifest": mp2f_manifest, "pileup": mp2f_pileup},
+                    )
+                )
+
+        # --- moonwater.bam-bin-counts (Goal 6 Phase 6.1, ADR-0037) ---
+        if "bam-bin-counts" in selected:
+            bin_bbc = native_dir / "moonwater-bam-bin-counts"
+            bbc_empty_bed = tmp_dir / "bbc_empty_windows.bed"
+            bbc_empty_bed.write_bytes(b"")
+            bbc_cfg = {"binSizeBp": 10000, "minMapq": 0, "pairedEndMode": "all_reads", "requireBgzfEof": False}
+            bbc_cfg_json = json.dumps(bbc_cfg, separators=(",", ":"))
+            native_results.append(
+                bench_native(
+                    "bam-bin-counts BGZF BAM fixed-window & cfDNA binning",
+                    "moonwater.bam-bin-counts",
+                    [
+                        str(bin_bbc),
+                        "--alignments",
+                        str(bam_path),
+                        "--windows",
+                        str(bbc_empty_bed),
+                        "--config",
+                        bbc_cfg_json,
+                    ],
+                    bam_meta,
+                    bin_bbc,
+                    warmup,
+                    reps,
+                    note="Single-pass BGZF BAM fixed-window read/cfDNA binning (ADR-0037).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-bin-counts BGZF BAM fixed-window & cfDNA binning",
+                        "moonwater.bam-bin-counts",
+                        wasm_dir / "moonwater_bam_bin_counts_wasm.wasm",
+                        None,
+                        wasm_bam_meta,
+                        bbc_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Single-pass BGZF BAM window & cfDNA binning (moonwater-abi-v2).",
+                        input_ports={"alignments": wasm_bam_path, "windows": bbc_empty_bed},
+                    )
+                )
+
+        # --- moonwater.linear-infer (Goal 6 Phase 6.1, ADR-0037) ---
+        if "linear-infer" in selected:
+            bin_li = native_dir / "moonwater-linear-infer"
+            li_in_dim, li_out_dim = 64, 4
+            li_samples = 1_000 if args.preset == "standard" else 250
+            li_model_path = tmp_dir / "linear_bench.safetensors"
+            li_tsv_path = tmp_dir / "linear_bench.tsv"
+            li_rng = random.Random(args.seed + 61)
+            w_vals = [li_rng.uniform(-0.5, 0.5) for _ in range(li_out_dim * li_in_dim)]
+            b_vals = [li_rng.uniform(-0.1, 0.1) for _ in range(li_out_dim)]
+            w_bytes = struct.pack(f"<{len(w_vals)}d", *w_vals)
+            b_bytes = struct.pack(f"<{len(b_vals)}d", *b_vals)
+            li_hdr = json.dumps(
+                {
+                    "weight": {"dtype": "F64", "shape": [li_out_dim, li_in_dim], "data_offsets": [0, len(w_bytes)]},
+                    "bias": {
+                        "dtype": "F64",
+                        "shape": [li_out_dim],
+                        "data_offsets": [len(w_bytes), len(w_bytes) + len(b_bytes)],
+                    },
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            li_model_path.write_bytes(struct.pack("<Q", len(li_hdr)) + li_hdr + w_bytes + b_bytes)
+            with li_tsv_path.open("w", encoding="utf-8") as fh:
+                fh.write("sample_id\t" + "\t".join(f"f{j}" for j in range(li_in_dim)) + "\n")
+                for i in range(li_samples):
+                    row = [
+                        "NA" if (i + j) % 7 == 0 else f"{li_rng.random():.4f}"
+                        for j in range(li_in_dim)
+                    ]
+                    fh.write(f"s{i}\t" + "\t".join(row) + "\n")
+            li_cfg = {
+                "activation": "softmax",
+                "format": "wide_tsv",
+                "mode": "linear",
+                "renormalizeMissing": True,
+            }
+            li_cfg_json = json.dumps(li_cfg, separators=(",", ":"))
+            li_meta = {
+                "records": li_samples,
+                "bases": li_samples * li_in_dim,
+                "bytes": li_model_path.stat().st_size + li_tsv_path.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    f"linear-infer masked F64 linear/softmax ({li_in_dim}->{li_out_dim}, {li_samples:,} samples)",
+                    "moonwater.linear-infer",
+                    [
+                        str(bin_li),
+                        "--model",
+                        str(li_model_path),
+                        "--features",
+                        str(li_tsv_path),
+                        "--config",
+                        li_cfg_json,
+                    ],
+                    li_meta,
+                    bin_li,
+                    warmup,
+                    reps,
+                    note="Zero-dependency masked F64 linear/softmax inference with NA mask renormalization (ADR-0037, non-clinical).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        f"linear-infer masked F64 linear/softmax ({li_in_dim}->{li_out_dim}, {li_samples:,} samples)",
+                        "moonwater.linear-infer",
+                        wasm_dir / "moonwater_linear_infer_wasm.wasm",
+                        None,
+                        li_meta,
+                        li_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Masked F64 linear/softmax inference (moonwater-abi-v2, non-clinical).",
+                        input_ports={"features": li_tsv_path, "model": li_model_path},
                     )
                 )
 

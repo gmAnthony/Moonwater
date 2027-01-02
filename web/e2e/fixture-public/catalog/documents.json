@@ -11405,6 +11405,189 @@
     },
     {
       "ref": {
+        "id": "moonwater.longread-oncology-methylation-byow",
+        "version": "0.1.0"
+      },
+      "name": "Single-pass long-read QC, cfDNA binning & BYOW methylation inference",
+      "summary": "Six-step Phase E fused multi-port DAG recipe (ADR-0036 / ADR-0037) that decodes one BGZF BAM stream once across three simultaneous consumers — long-read N50/phasing/adaptive-sampling QC (moonwater.bam-longread-qc@0.1.0), fixed-window read/cfDNA binning (moonwater.bam-bin-counts@0.1.0), and 5mC modification pileup (moonwater.bam-mod-pileup@1.0.0) — then merges the pileup with a prior batch (moonwater.mod-pileup-merge@1.0.0), projects coverage-weighted CpG features with explicit missing-site masks (moonwater.mod-pileup-to-features@0.1.0), and scores a user-supplied frozen .safetensors linear/NNLS model with abstention gates (moonwater.linear-infer@0.1.0) under one ADR-0008 provenance receipt. Zero clinical weights shipped; scientificValidation is not-provided.",
+      "maturity": "experimental",
+      "inputs": [
+        {
+          "name": "alignments",
+          "toStep": "lr_qc",
+          "toPort": "alignments"
+        },
+        {
+          "name": "targets",
+          "toStep": "lr_qc",
+          "toPort": "targets"
+        },
+        {
+          "name": "alignments",
+          "toStep": "bin_counts",
+          "toPort": "alignments"
+        },
+        {
+          "name": "windows",
+          "toStep": "bin_counts",
+          "toPort": "windows"
+        },
+        {
+          "name": "alignments",
+          "toStep": "mod_pileup",
+          "toPort": "alignments"
+        },
+        {
+          "name": "prior_pileup",
+          "toStep": "merge_pileup",
+          "toPort": "right"
+        },
+        {
+          "name": "manifest",
+          "toStep": "features",
+          "toPort": "manifest"
+        },
+        {
+          "name": "model",
+          "toStep": "classify",
+          "toPort": "model"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "qc",
+          "fromStep": "lr_qc",
+          "fromPort": "summary"
+        },
+        {
+          "name": "bins",
+          "fromStep": "bin_counts",
+          "fromPort": "bins"
+        },
+        {
+          "name": "predictions",
+          "fromStep": "classify",
+          "fromPort": "predictions"
+        }
+      ],
+      "steps": [
+        {
+          "id": "lr_qc",
+          "tool": {
+            "id": "moonwater.bam-longread-qc",
+            "version": "0.1.0"
+          },
+          "config": {
+            "minMapq": 0,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "bin_counts",
+          "tool": {
+            "id": "moonwater.bam-bin-counts",
+            "version": "0.1.0"
+          },
+          "config": {
+            "binSizeBp": 1000,
+            "minMapq": 0,
+            "pairedEndMode": "all_reads",
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "mod_pileup",
+          "tool": {
+            "id": "moonwater.bam-mod-pileup",
+            "version": "1.0.0"
+          },
+          "config": {
+            "base": "C",
+            "maxUnmodProbByte": 127,
+            "minMapq": 0,
+            "minModProbByte": 128,
+            "minValidCov": 1,
+            "modCodes": [
+              "m"
+            ],
+            "primaryOnly": true,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "merge_pileup",
+          "tool": {
+            "id": "moonwater.mod-pileup-merge",
+            "version": "1.0.0"
+          },
+          "config": {}
+        },
+        {
+          "id": "features",
+          "tool": {
+            "id": "moonwater.mod-pileup-to-features",
+            "version": "0.1.0"
+          },
+          "config": {
+            "aggregation": "weighted_beta",
+            "minValidCoverage": 1,
+            "missingPolicy": "mask_and_emit_na",
+            "outputFormat": "tsv"
+          }
+        },
+        {
+          "id": "classify",
+          "tool": {
+            "id": "moonwater.linear-infer",
+            "version": "0.1.0"
+          },
+          "config": {
+            "activation": "softmax",
+            "classLabels": [
+              "synthetic_pos",
+              "synthetic_neg"
+            ],
+            "featureNames": [
+              "cg0001",
+              "cg0002",
+              "cg0003",
+              "cg0004"
+            ],
+            "format": "feature_tsv",
+            "minObservedFeatures": 2,
+            "minTopProbability": "0.9",
+            "mode": "linear",
+            "renormalizeMissing": true,
+            "temperature": "1.0"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "mod_pileup",
+          "fromPort": "pileup",
+          "toStep": "merge_pileup",
+          "toPort": "left"
+        },
+        {
+          "fromStep": "merge_pileup",
+          "fromPort": "merged",
+          "toStep": "features",
+          "toPort": "pileup"
+        },
+        {
+          "fromStep": "features",
+          "fromPort": "features",
+          "toStep": "classify",
+          "toPort": "features"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "External BAM input `alignments` fans out in a single Phase E BGZF pass to `lr_qc.alignments`, `bin_counts.alignments`, and `mod_pileup.alignments` (`semantic.alignments.bam-v1`). `mod_pileup.pileup` flows into `merge_pileup.left` -> `features.pileup` -> `classify.features`, emitting three named outputs (`qc`, `bins`, `predictions`) under one ADR-0008 provenance receipt. Composition compatibility is structural and contract-level; it does not establish biological or clinical validation.",
+      "scientificValidation": "not-provided"
+    },
+    {
+      "ref": {
         "id": "moonwater.nanopore-intraoperative-methylation-step",
         "version": "1.0.0"
       },
@@ -12064,6 +12247,94 @@
       ],
       "composition": "compatible",
       "compositionReason": "External inputs bind annotations -> project_genes.annotations (semantic.annotations.gff3-or-gtf) and alignments -> extract_fusions.alignments (semantic.alignments.bam-v1). project_genes.intervals emits BED6 gene coordinates with symbol names in column 4 (semantic.intervals.plain-text-bed3), matching extract_fusions.genes (semantic.intervals.plain-text-bed3) verbatim, and extract_fusions.fusions emits canonical JSON fusion/ITD candidates (semantic.alignments.chimeric-fusions-v1). Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+      "scientificValidation": "not-provided"
+    },
+    {
+      "ref": {
+        "id": "moonwater.shallow-wgs-cfdna-preflight",
+        "version": "0.1.0"
+      },
+      "name": "Shallow-WGS & cfDNA pre-flight QC and fixed-window binning",
+      "summary": "Three-step shallow-WGS and cell-free DNA (cfDNA) pre-flight recipe (ADR-0037) that filters alignments to primary MAPQ>=20 non-duplicate reads (moonwater.bam-filter@1.0.0) and fans the filtered BGZF BAM stream into alignment QC statistics (moonwater.bam-stats@1.0.0) and fixed-window proper-pair fragment midpoint counts with short/long cfDNA fragment summaries (moonwater.bam-bin-counts@0.1.0), emitting named `qc` and `bins` outputs under one ADR-0008 provenance receipt. scientificValidation is not-provided.",
+      "maturity": "experimental",
+      "inputs": [
+        {
+          "name": "alignments",
+          "toStep": "filter_bam",
+          "toPort": "alignments"
+        },
+        {
+          "name": "windows",
+          "toStep": "bin_counts",
+          "toPort": "windows"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "qc",
+          "fromStep": "bam_qc",
+          "fromPort": "stats"
+        },
+        {
+          "name": "bins",
+          "fromStep": "bin_counts",
+          "fromPort": "bins"
+        }
+      ],
+      "steps": [
+        {
+          "id": "filter_bam",
+          "tool": {
+            "id": "moonwater.bam-filter",
+            "version": "1.0.0"
+          },
+          "config": {
+            "compressionLevel": 6,
+            "excludeFlags": 3332,
+            "minMapq": 20,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "bam_qc",
+          "tool": {
+            "id": "moonwater.bam-stats",
+            "version": "1.0.0"
+          },
+          "config": {
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "bin_counts",
+          "tool": {
+            "id": "moonwater.bam-bin-counts",
+            "version": "0.1.0"
+          },
+          "config": {
+            "binSizeBp": 1000,
+            "minMapq": 20,
+            "pairedEndMode": "proper_first_in_pair",
+            "requireBgzfEof": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "filter_bam",
+          "fromPort": "filtered",
+          "toStep": "bam_qc",
+          "toPort": "alignments"
+        },
+        {
+          "fromStep": "filter_bam",
+          "fromPort": "filtered",
+          "toStep": "bin_counts",
+          "toPort": "alignments"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "External BAM input `alignments` binds to `filter_bam.alignments` (`semantic.alignments.bam-v1`); `filter_bam.filtered` fans out to both `bam_qc.alignments` and `bin_counts.alignments` (`semantic.alignments.bam-v1`), while external `windows` binds to `bin_counts.windows` (`semantic.intervals.plain-text-bed3`). Named outputs `qc` and `bins` emit deterministic alignment statistics and fixed-window cfDNA bin counts under one ADR-0008 receipt. Composition compatibility is structural and contract-level; it does not establish biological or clinical validation.",
       "scientificValidation": "not-provided"
     },
     {
@@ -12755,6 +13026,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.longread-oncology-methylation-byow",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.nanopore-intraoperative-methylation-step",
         "version": "1.0.0"
       },
@@ -12785,6 +13063,13 @@
       "subject": {
         "id": "moonwater.rna-chimeric-fusion-candidates",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.shallow-wgs-cfdna-preflight",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

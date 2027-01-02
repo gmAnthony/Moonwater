@@ -65,7 +65,7 @@ describe('verification levels', () => {
   it('gives every tool unit tests and orders layers sensibly', () => {
     const tools = allToolLayers();
     expect(tools.every((tool) => tool.has.tests)).toBe(true);
-    // Fuzzing compares with a reference tool, so it implies cross-validation.
-    expect(tools.filter((tool) => tool.has.fuzz).every((tool) => tool.has.cross)).toBe(true);
+    // Fuzzing compares against either an external reference tool or an independent Python oracle.
+    expect(tools.filter((tool) => tool.has.fuzz).every((tool) => tool.has.cross || tool.has.oracle)).toBe(true);
   });
 });

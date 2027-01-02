@@ -79,7 +79,12 @@ describe('shipped catalog', () => {
     const experimentalRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'experimental');
     expect(releasedRecipes).toHaveLength(17);
     expect(releasedRecipes.every((recipe: { ref: { version: string } }) => recipe.ref.version === '1.0.0')).toBe(true);
-    expect(experimentalRecipes).toEqual([]);
+    expect(
+      experimentalRecipes.map((recipe: { ref: { id: string; version: string } }) => `${recipe.ref.id}@${recipe.ref.version}`),
+    ).toEqual([
+      'moonwater.longread-oncology-methylation-byow@0.1.0',
+      'moonwater.shallow-wgs-cfdna-preflight@0.1.0',
+    ]);
   });
 });
 

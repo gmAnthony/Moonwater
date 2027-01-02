@@ -22,6 +22,20 @@ tools on every generated file:
   9. Alignments+ (samtools 1.19.2): bam-filter, bam-redact, bam-cat, bam-index, bam-chimeric,
                                     bam-umi-stats
  10. Malformed parsers (crash-only mutator): truncated/corrupted BAM, BGZF, VCF, FASTQ
+ 11. Intervals+2 (bedtools v2.31.1): bed-subtract, bed-sample
+ 12. FASTA Index (samtools 1.19.2): fasta-index
+ 13. Variants+  (bcftools 1.19):   vcf-query, vcf-concat (2-3 shards), chrom-rename,
+                                   vcf-phase-stats (diploid het/PS phase-block N50)
+ 14. Concordance (bcftools 1.19):  vcf-concordance, allele-concordance
+ 15. Tabix      (bgzip+tabix):     tabix-index (BGZF VCF + BED .tbi)
+ 16. Sequence+  (seqkit v2.3.0):   fastq-pair-check, seq-detect
+ 17. K-mer      (jellyfish 2.3.1): seq-kmer
+ 18. Trimming   (cutadapt+fastp):  seq-trim
+ 19. GFF+       (gffread 0.12.7):  gff-stats
+ 20. Long-read  (samtools 1.19.2): bam-time-slice (RFC 3339), bam-longread-qc (N50/HP/PS/BED)
+ 21. Epigenomics (bedtools+oracle): mod-pileup-to-features (exact Fraction + bedtools intersect)
+ 22. cfDNA Bins  (samtools+bedtools): bam-bin-counts (midpoint + short/long cfDNA oracle)
+ 23. Inference   (Python oracle):  linear-infer (masked linear/softmax + Lawson-Hanson NNLS)
 
 Any mismatch fails immediately with non-zero exit code and prints the exact seed,
 suite, case index, and failing check for deterministic reproduction.
@@ -34,12 +48,16 @@ from __future__ import annotations
 
 import argparse
 import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_EVEN
+from fractions import Fraction
 import gzip
+import hashlib
 import json
+import math
 import os
 import platform
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -2331,6 +2349,31 @@ def fuzz_fasta_index_suite(
     }
 
 
+def _ratio_6dp_exact(num: int, den: int) -> str:
+    if den == 0:
+        return "0.000000"
+    frac = Fraction(num, den)
+    q, r = divmod(frac.numerator * 1_000_000, frac.denominator)
+    twice_r = r * 2
+    if twice_r > frac.denominator or (twice_r == frac.denominator and (q & 1) == 1):
+        q += 1
+    int_part, frac_part = divmod(q, 1_000_000)
+    return f"{int_part}.{frac_part:06d}"
+
+
+def _nx_from_spans(spans: list[int], target: int) -> int:
+    if target <= 0 or not spans:
+        return 0
+    cum = 0
+    for sp in sorted(spans, reverse=True):
+        if sp <= 0:
+            break
+        cum += sp
+        if cum >= target:
+            return sp
+    return 0
+
+
 def fuzz_variants_ext_suite(
     cli_bin: Path, bcftools_bin: str, rng: random.Random, cases: int, tmpdir: Path
 ) -> dict[str, Any]:
@@ -2340,53 +2383,45 @@ def fuzz_variants_ext_suite(
 
     for idx in range(cases):
         samples = [f"S{s + 1}" for s in range(rng.randint(1, 3))]
+        n_shards = rng.randint(2, 3)
+        shard_chroms = [f"chr{k + 1}" for k in range(n_shards)]
         hdr = (
             "##fileformat=VCFv4.2\n"
             '##FILTER=<ID=PASS,Description="All filters passed">\n'
-            "##contig=<ID=chr1,length=5000>\n"
-            "##contig=<ID=chr2,length=5000>\n"
-            '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-            '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
-            '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="PS">\n'
-            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+            + "".join(f"##contig=<ID={c},length=5000>\n" for c in shard_chroms)
+            + '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+            + '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
+            + '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="PS">\n'
+            + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
             + "\t".join(samples)
             + "\n"
         )
-        shard1_rows: list[str] = []
-        shard2_rows: list[str] = []
-        pos1 = sorted(rng.sample(range(10, 500), k=rng.randint(3, 8)))
-        pos2 = sorted(rng.sample(range(600, 1200), k=rng.randint(3, 8)))
-        ps_choices_c1 = [10, 200]
-        ps_choices_c2 = [600, 900]
-        for p in pos1:
-            ref = rng.choice(["A", "C", "G", "T"])
-            alt = other_base(rng, ref)
-            dp = rng.randint(5, 100)
-            s_cols = []
-            for _ in samples:
-                gt = rng.choice(["0|1", "1|0", "0/1", "0/0", "1/1", "./."])
-                ps = str(rng.choice(ps_choices_c1)) if ("|" in gt and rng.random() < 0.85) else "."
-                s_cols.append(f"{gt}:{ps}")
-            flt = rng.choice(["PASS", "PASS", "."])
-            shard1_rows.append(f"chr1\t{p}\t.\t{ref}\t{alt}\t50\t{flt}\tDP={dp}\tGT:PS\t" + "\t".join(s_cols) + "\n")
-        for p in pos2:
-            ref = rng.choice(["A", "C", "G", "T"])
-            alt = other_base(rng, ref)
-            dp = rng.randint(5, 100)
-            s_cols = []
-            for _ in samples:
-                gt = rng.choice(["0|1", "1|0", "0/1", "0/0", "1/1", "./."])
-                ps = str(rng.choice(ps_choices_c2)) if ("|" in gt and rng.random() < 0.85) else "."
-                s_cols.append(f"{gt}:{ps}")
-            flt = rng.choice(["PASS", "PASS", "."])
-            shard2_rows.append(f"chr2\t{p}\t.\t{ref}\t{alt}\t50\t{flt}\tDP={dp}\tGT:PS\t" + "\t".join(s_cols) + "\n")
+        shard_paths: list[Path] = []
+        all_rows: list[str] = []
+        for sh_i, chrom in enumerate(shard_chroms):
+            lo = 10 + sh_i * 600
+            hi = lo + 500
+            positions = sorted(rng.sample(range(lo, hi), k=rng.randint(3, 8)))
+            ps_choices = [lo, lo + 200]
+            rows: list[str] = []
+            for p in positions:
+                ref = rng.choice(["A", "C", "G", "T"])
+                alt = other_base(rng, ref)
+                dp = rng.randint(5, 100)
+                s_cols = []
+                for _ in samples:
+                    gt = rng.choice(["0|1", "1|0", "0/1", "0/0", "1/1", "./."])
+                    ps = str(rng.choice(ps_choices)) if ("|" in gt and rng.random() < 0.85) else "."
+                    s_cols.append(f"{gt}:{ps}")
+                flt = rng.choice(["PASS", "PASS", "."])
+                rows.append(f"{chrom}\t{p}\t.\t{ref}\t{alt}\t50\t{flt}\tDP={dp}\tGT:PS\t" + "\t".join(s_cols) + "\n")
+            sp = tmpdir / f"ve_s{sh_i}_{idx}.vcf"
+            sp.write_text(hdr + "".join(rows), encoding="utf-8")
+            shard_paths.append(sp)
+            all_rows.extend(rows)
 
-        s1_path = tmpdir / f"ve_s1_{idx}.vcf"
-        s2_path = tmpdir / f"ve_s2_{idx}.vcf"
         full_path = tmpdir / f"ve_full_{idx}.vcf"
-        s1_path.write_text(hdr + "".join(shard1_rows), encoding="utf-8")
-        s2_path.write_text(hdr + "".join(shard2_rows), encoding="utf-8")
-        full_path.write_text(hdr + "".join(shard1_rows) + "".join(shard2_rows), encoding="utf-8")
+        full_path.write_text(hdr + "".join(all_rows), encoding="utf-8")
 
         # 13a. vcf-query (wide) vs bcftools query
         mw_q = run_mw(
@@ -2402,23 +2437,23 @@ def fuzz_variants_ext_suite(
         checks_passed += 1
         by_tool["vcf-query"] += 1
 
-        # 13b. vcf-concat vs bcftools concat --no-version -Ov
+        # 13b. vcf-concat (2-3 sorted shards) vs bcftools concat --no-version -Ov
         mw_cat = run_mw(
             cli_bin,
             "moonwater.vcf-concat",
             {},
-            input_port_items=[("variants", s1_path), ("variants", s2_path)],
+            input_port_items=[("variants", p) for p in shard_paths],
         )
-        bc_cat = run_cmd([bcftools_bin, "concat", "--no-version", "-Ov", str(s1_path), str(s2_path)])
+        bc_cat = run_cmd([bcftools_bin, "concat", "--no-version", "-Ov", *(str(p) for p in shard_paths)])
         assert mw_cat.returncode == 0 and bc_cat.returncode == 0 and mw_cat.stdout == bc_cat.stdout, (
-            f"vcf-concat case {idx} mismatch"
+            f"vcf-concat case {idx} mismatch (n_shards={n_shards})"
         )
         checks_passed += 1
         by_tool["vcf-concat"] += 1
 
         # 13c. chrom-rename (VCF keep) vs bcftools annotate --rename-chrs
         alias_path = tmpdir / f"ve_alias_{idx}.tsv"
-        alias_path.write_text("chr1\t1\nchr2\t2\n", encoding="utf-8")
+        alias_path.write_text("chr1\t1\nchr2\t2\nchr3\t3\n", encoding="utf-8")
         mw_cr = run_mw(
             cli_bin,
             "moonwater.chrom-rename",
@@ -2431,7 +2466,7 @@ def fuzz_variants_ext_suite(
         checks_passed += 1
         by_tool["chrom-rename"] += 1
 
-        # 13d. vcf-phase-stats vs bcftools query GT/PS oracle
+        # 13d. vcf-phase-stats vs bcftools query GT/PS + phase-block N50 oracle
         ps_cfg = {} if len(samples) == 1 else {"sample": samples[0]}
         mw_ps = run_mw(cli_bin, "moonwater.vcf-phase-stats", ps_cfg, input_path=full_path)
         bc_ps = run_cmd([bcftools_bin, "query", "-s", samples[0], "-f", "%CHROM\t%POS\t%FILTER\t[%GT]\t[%PS]\n", str(full_path)])
@@ -2468,14 +2503,22 @@ def fuzz_variants_ext_suite(
                 else:
                     without_ps += 1
         exp_multi = sum(1 for _, _, cnt in blocks.values() if cnt >= 2)
+        exp_single = sum(1 for _, _, cnt in blocks.values() if cnt == 1)
+        spans = [mx - mn for mn, mx, cnt in blocks.values() if cnt >= 2 and (mx - mn) > 0]
         exp_span = sum(mx - mn for mn, mx, cnt in blocks.values() if cnt >= 2)
+        exp_max_span = max((mx - mn for mn, mx, cnt in blocks.values() if cnt >= 2), default=0)
+        exp_n50 = _nx_from_spans(spans, (exp_span + 1) // 2)
         assert obs["totalHetSites"] == tot_het
         assert obs["phasedHetSites"] == phased
         assert obs["unphasedHetSites"] == unphased
         assert obs["phasedWithPsSites"] == with_ps
         assert obs["phasedWithoutPsSites"] == without_ps
         assert obs["multiSiteBlocks"] == exp_multi
+        assert obs["singletonBlocks"] == exp_single
         assert obs["totalPhasedSpanBp"] == exp_span
+        assert obs["maxBlockSpanBp"] == exp_max_span
+        assert obs["n50Bp"] == exp_n50
+        assert obs["phasedHetFraction"] == _ratio_6dp_exact(phased, tot_het)
         checks_passed += 1
         by_tool["vcf-phase-stats"] += 1
 
@@ -2606,7 +2649,7 @@ def fuzz_concordance_suite(
 def fuzz_tabix_suite(
     cli_bin: Path, bgzip_tool: str, tabix_bin: str, rng: random.Random, cases: int, tmpdir: Path
 ) -> dict[str, Any]:
-    """Compare tabix-index against htslib tabix region queries.
+    """Compare tabix-index against htslib tabix region queries across BGZF VCF and BED.
 
     `bgzip_tool` intentionally avoids the `*_bin` suffix because `levels-scan.ts`
     substring-matches `gzip_bin` inside `bgzip_bin`.
@@ -2620,21 +2663,36 @@ def fuzz_tabix_suite(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     )
     for idx in range(cases):
-        rows = []
-        for chrom in ("chr1", "chr2"):
-            for pos in sorted(rng.sample(range(100, 45000), k=rng.randint(8, 20))):
-                ref = rng.choice(["A", "C", "G", "T"])
-                alt = other_base(rng, ref)
-                rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\n")
-        vcf_bytes = (hdr + "".join(rows)).encode("utf-8")
-        ref_gz = tmpdir / f"tbx_ref_{idx}.vcf.gz"
-        mw_gz = tmpdir / f"tbx_mw_{idx}.vcf.gz"
-        gz_bytes = run_cmd([bgzip_tool, "-c"], stdin_bytes=vcf_bytes).stdout
+        if idx % 2 == 0:
+            preset = "vcf"
+            ext = "vcf.gz"
+            rows = []
+            for chrom in ("chr1", "chr2"):
+                for pos in sorted(rng.sample(range(100, 45000), k=rng.randint(8, 20))):
+                    ref = rng.choice(["A", "C", "G", "T"])
+                    alt = other_base(rng, ref)
+                    rows.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\n")
+            raw_bytes = (hdr + "".join(rows)).encode("utf-8")
+        else:
+            preset = "bed"
+            ext = "bed.gz"
+            bed_rows: list[tuple[str, int, int, str]] = []
+            for chrom in ("chr1", "chr2"):
+                for k, start in enumerate(sorted(rng.sample(range(50, 44000), k=rng.randint(8, 20)))):
+                    end = start + rng.randint(1, 500)
+                    bed_rows.append((chrom, start, end, f"b_{chrom}_{k}"))
+            raw_bytes = "".join(f"{c}\t{s}\t{e}\t{nm}\n" for c, s, e, nm in bed_rows).encode("utf-8")
+
+        ref_gz = tmpdir / f"tbx_ref_{idx}.{ext}"
+        mw_gz = tmpdir / f"tbx_mw_{idx}.{ext}"
+        gz_bytes = run_cmd([bgzip_tool, "-c"], stdin_bytes=raw_bytes).stdout
         ref_gz.write_bytes(gz_bytes)
         mw_gz.write_bytes(gz_bytes)
-        r_ref = run_cmd([tabix_bin, "-p", "vcf", str(ref_gz)])
-        mw_t = run_mw(cli_bin, "moonwater.tabix-index", {"preset": "vcf", "indexFormat": "tbi"}, input_path=mw_gz)
-        assert r_ref.returncode == 0 and mw_t.returncode == 0
+        r_ref = run_cmd([tabix_bin, "-p", preset, str(ref_gz)])
+        mw_t = run_mw(cli_bin, "moonwater.tabix-index", {"preset": preset, "indexFormat": "tbi"}, input_path=mw_gz)
+        assert r_ref.returncode == 0 and mw_t.returncode == 0, (
+            f"tabix-index case {idx} ({preset}): ref={r_ref.stderr.decode()} mw={mw_t.stderr.decode()}"
+        )
         Path(f"{mw_gz}.tbi").write_bytes(mw_t.stdout)
         for _ in range(3):
             c = rng.choice(["chr1", "chr2"])
@@ -2643,7 +2701,7 @@ def fuzz_tabix_suite(
             q_ref = run_cmd([tabix_bin, str(ref_gz), f"{c}:{s}-{e}"])
             q_mw = run_cmd([tabix_bin, str(mw_gz), f"{c}:{s}-{e}"])
             assert q_ref.returncode == 0 and q_mw.returncode == 0 and q_mw.stdout == q_ref.stdout, (
-                f"tabix-index case {idx} {c}:{s}-{e} mismatch"
+                f"tabix-index case {idx} ({preset}) {c}:{s}-{e} mismatch"
             )
         checks_passed += 1
     return {
@@ -2913,6 +2971,43 @@ def fuzz_gff_ext_suite(
     }
 
 
+_CIGAR_RE = re.compile(r"(\d+)([MIDNSHP=X])")
+
+
+def _cigar_ref_len(cigar: str) -> int:
+    if cigar == "*":
+        return 0
+    return sum(int(n) for n, op in _CIGAR_RE.findall(cigar) if op in ("M", "D", "N", "=", "X"))
+
+
+def _merge_bed_intervals(intervals: list[tuple[str, int, int]]) -> dict[str, list[tuple[int, int]]]:
+    by_chrom: dict[str, list[tuple[int, int]]] = {}
+    for c, s, e in intervals:
+        by_chrom.setdefault(c, []).append((s, e))
+    merged: dict[str, list[tuple[int, int]]] = {}
+    for c, ivs in by_chrom.items():
+        ivs.sort()
+        out: list[tuple[int, int]] = []
+        for s, e in ivs:
+            if out and s <= out[-1][1]:
+                out[-1] = (out[-1][0], max(out[-1][1], e))
+            else:
+                out.append((s, e))
+        merged[c] = out
+    return merged
+
+
+def _overlap_bp(merged_ivs: list[tuple[int, int]], s: int, e: int) -> int:
+    tot = 0
+    for a, b in merged_ivs:
+        if b <= s:
+            continue
+        if a >= e:
+            break
+        tot += min(b, e) - max(a, s)
+    return tot
+
+
 def fuzz_alignments_longread_suite(
     cli_bin: Path, samtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
 ) -> dict[str, Any]:
@@ -2920,26 +3015,34 @@ def fuzz_alignments_longread_suite(
     checks_passed = 0
     by_tool = {"bam-time-slice": 0, "bam-longread-qc": 0}
     for idx in range(cases):
-        # 20a. bam-time-slice vs samtools quickcheck/view + RFC 3339 oracle
+        # 20a. bam-time-slice vs samtools quickcheck/view + RFC 3339 window oracle
         sam_ts = [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr1\tLN:50000",
             "@RG\tID:rg1\tDT:2026-01-01T10:00:00Z",
         ]
-        exp_kept = []
-        n_reads = rng.randint(4, 12)
+        n_reads = rng.randint(5, 14)
         offsets = sorted(rng.sample(range(0, 1800), k=n_reads))
+        min_off = 0 if (idx % 2 == 0) else rng.randint(100, 500)
+        max_off = min_off + rng.randint(400, 1000)
+        exp_kept = []
         for i, off in enumerate(offsets):
             mm, ss = divmod(off, 60)
             ts = f"2026-01-01T10:{mm:02d}:{ss:02d}Z"
             qn = f"r_{i}"
             sam_ts.append(f"{qn}\t0\tchr1\t{10 + i * 20}\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1\tst:Z:{ts}")
-            if off < 900:
+            if min_off <= off < max_off:
                 exp_kept.append(qn)
         ts_bam = tmpdir / f"bts_{idx}.bam"
-        run_cmd([samtools_bin, "view", "-bS", "-o", str(ts_bam), "-"], stdin_bytes=("\n".join(sam_ts) + "\n").encode("utf-8"))
-        mw_ts = run_mw(cli_bin, "moonwater.bam-time-slice", {"maxElapsedSeconds": 900}, input_path=ts_bam)
-        assert mw_ts.returncode == 0
+        assert run_cmd(
+            [samtools_bin, "view", "-bS", "-o", str(ts_bam), "-"],
+            stdin_bytes=("\n".join(sam_ts) + "\n").encode("utf-8"),
+        ).returncode == 0
+        ts_cfg: dict[str, Any] = {"maxElapsedSeconds": max_off}
+        if min_off > 0:
+            ts_cfg["minElapsedSeconds"] = min_off
+        mw_ts = run_mw(cli_bin, "moonwater.bam-time-slice", ts_cfg, input_path=ts_bam)
+        assert mw_ts.returncode == 0, f"bam-time-slice case {idx}: {mw_ts.stderr.decode()}"
         out_ts = tmpdir / f"bts_out_{idx}.bam"
         out_ts.write_bytes(mw_ts.stdout)
         assert run_cmd([samtools_bin, "quickcheck", str(out_ts)]).returncode == 0
@@ -2948,41 +3051,93 @@ def fuzz_alignments_longread_suite(
         checks_passed += 1
         by_tool["bam-time-slice"] += 1
 
-        # 20b. bam-longread-qc vs samtools view -F 0x900 + N50/N90/phasing oracle
+        # 20b. bam-longread-qc vs samtools view + N50/N90/HP/PS/adaptive-BED oracle
         sam_lr = [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr1\tLN:50000",
         ]
-        lengths = []
-        hp_cnt = 0
-        ps_cnt = 0
-        for i in range(rng.randint(4, 10)):
-            rlen = rng.choice([500, 1000, 2000, 5000])
+        n_lr = rng.randint(5, 12)
+        for i in range(n_lr):
+            rlen = rng.choice([400, 1000, 2000, 5000])
             seq = "A" * rlen
             qual = "I" * rlen
             tags = []
             if rng.random() < 0.6:
-                tags.append(f"HP:i:{rng.choice([1, 2])}")
-                hp_cnt += 1
+                tags.append(f"HP:i:{rng.choice([1, 2, 3])}")
             if rng.random() < 0.5:
                 tags.append(f"PS:i:{rng.choice([100, 200])}")
-                ps_cnt += 1
             tag_s = ("\t" + "\t".join(tags)) if tags else ""
-            sam_lr.append(f"lr_{i}\t0\tchr1\t{100 + i * 200}\t60\t{rlen}M\t*\t0\t0\t{seq}\t{qual}{tag_s}")
-            lengths.append(rlen)
+            if i == n_lr - 1 and rng.random() < 0.35:
+                sam_lr.append(f"lr_{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{qual}{tag_s}")
+            else:
+                flag = 256 if (i > 0 and rng.random() < 0.15) else 0
+                mapq = rng.choice([5, 20, 45, 60])
+                pos1 = 100 + i * 2500
+                sam_lr.append(f"lr_{i}\t{flag}\tchr1\t{pos1}\t{mapq}\t{rlen}M\t*\t0\t0\t{seq}\t{qual}{tag_s}")
         lr_bam = tmpdir / f"blq_{idx}.bam"
         lr_bed = tmpdir / f"blq_{idx}.bed"
-        lr_bed.write_text("chr1\t0\t1000\n", encoding="utf-8")
-        run_cmd([samtools_bin, "view", "-bS", "-o", str(lr_bam), "-"], stdin_bytes=("\n".join(sam_lr) + "\n").encode("utf-8"))
+        bed_ivs = [
+            ("chr1", rng.randint(0, 1500), rng.randint(3000, 7000)),
+            ("chr1", rng.randint(8000, 12000), rng.randint(14000, 20000)),
+        ]
+        lr_bed.write_text("".join(f"{c}\t{s}\t{e}\n" for c, s, e in bed_ivs), encoding="utf-8")
+        assert run_cmd(
+            [samtools_bin, "view", "-bS", "-o", str(lr_bam), "-"],
+            stdin_bytes=("\n".join(sam_lr) + "\n").encode("utf-8"),
+        ).returncode == 0
+        thresholds = [1000, 2000, 5000]
         mw_lr = run_mw(
             cli_bin,
             "moonwater.bam-longread-qc",
-            {"minMapq": 20, "lengthThresholds": [1000, 2000, 5000]},
+            {"minMapq": 20, "lengthThresholds": thresholds},
             input_ports={"alignments": lr_bam, "targets": lr_bed},
         )
         st_lr = run_cmd([samtools_bin, "view", "-F", "0x900", str(lr_bam)])
         assert mw_lr.returncode == 0 and st_lr.returncode == 0
-        st_lens = sorted([len(ln.split("\t")[9]) for ln in st_lr.stdout.decode().splitlines() if ln], reverse=True)
+        merged_targets = _merge_bed_intervals(bed_ivs)
+        target_span = sum(e - s for ivs in merged_targets.values() for s, e in ivs)
+        st_lens: list[int] = []
+        mapped_r = mapped_b = qc_r = qc_b = unmapped_r = 0
+        hp_cnt = hp1 = hp2 = hp_other = ps_cnt = 0
+        on_r = on_b = off_r = off_b = 0
+        for ln in st_lr.stdout.decode().splitlines():
+            if not ln:
+                continue
+            cols = ln.split("\t")
+            flag = int(cols[1])
+            rlen = 0 if cols[9] == "*" else len(cols[9])
+            st_lens.append(rlen)
+            for tok in cols[11:]:
+                if tok.startswith("HP:i:"):
+                    hp_cnt += 1
+                    v = int(tok[5:])
+                    if v == 1:
+                        hp1 += 1
+                    elif v == 2:
+                        hp2 += 1
+                    else:
+                        hp_other += 1
+                elif tok.startswith("PS:i:"):
+                    ps_cnt += 1
+            if flag & 0x4:
+                unmapped_r += 1
+                continue
+            mapped_r += 1
+            mapped_b += rlen
+            mapq = int(cols[4])
+            if mapq == 255 or mapq < 20:
+                continue
+            qc_r += 1
+            qc_b += rlen
+            pos0 = int(cols[3]) - 1
+            ref_len = _cigar_ref_len(cols[5])
+            if _overlap_bp(merged_targets.get(cols[2], []), pos0, pos0 + ref_len) >= 1:
+                on_r += 1
+                on_b += rlen
+            else:
+                off_r += 1
+                off_b += rlen
+        st_lens.sort(reverse=True)
         tot = sum(st_lens)
         t50 = (tot + 1) // 2
         t90 = (tot * 90 + 99) // 100
@@ -2997,9 +3152,32 @@ def fuzz_alignments_longread_suite(
         obs_lr = json.loads(mw_lr.stdout)
         assert obs_lr["readCount"] == len(st_lens)
         assert obs_lr["totalBases"] == tot
+        assert obs_lr["mappedReads"] == mapped_r and obs_lr["mappedBases"] == mapped_b
+        assert obs_lr["mappedQcPassReads"] == qc_r and obs_lr["mappedQcPassBases"] == qc_b
+        assert obs_lr["unmappedReads"] == unmapped_r
         assert obs_lr["n50"] == n50 and obs_lr["n90"] == n90
         assert obs_lr["phasing"]["hpTaggedReads"] == hp_cnt
+        assert obs_lr["phasing"]["hp1Reads"] == hp1
+        assert obs_lr["phasing"]["hp2Reads"] == hp2
+        assert obs_lr["phasing"]["hpOtherReads"] == hp_other
         assert obs_lr["phasing"]["psTaggedReads"] == ps_cnt
+        exp_ty = [
+            {
+                "minLength": t,
+                "readCount": sum(1 for x in st_lens if x >= t),
+                "totalBases": sum(x for x in st_lens if x >= t),
+            }
+            for t in thresholds
+        ]
+        assert obs_lr["thresholdYields"] == exp_ty
+        adapt = obs_lr["adaptiveSampling"]
+        assert adapt is not None
+        assert adapt["targetSpanBp"] == target_span
+        assert adapt["onTargetReads"] == on_r and adapt["onTargetBases"] == on_b
+        assert adapt["offTargetReads"] == off_r and adapt["offTargetBases"] == off_b
+        assert adapt["onTargetBaseFraction"] == _ratio_6dp_exact(on_b, on_b + off_b)
+        exp_enrich = _ratio_6dp_exact(on_b * off_r, on_r * off_b) if (on_r > 0 and off_b > 0) else None
+        assert adapt["baseEnrichmentRatio"] == exp_enrich
         checks_passed += 1
         by_tool["bam-longread-qc"] += 1
 
@@ -3010,6 +3188,812 @@ def fuzz_alignments_longread_suite(
         "checksPassed": checks_passed,
         "divergences": 0,
         "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Suites 21-23: Goal 6 Phase 6.1 (ADR-0037) Differential Fuzz Suites
+# ---------------------------------------------------------------------------
+
+
+def _format_f64_6dp_even(val: float) -> str:
+    q = Decimal(str(val)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_EVEN)
+    if q == 0:
+        q = Decimal("0.000000")
+    return f"{q:.6f}"
+
+
+def fuzz_mod_pileup_to_features_suite(
+    cli_bin: Path, bedtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Fuzz moonwater.mod-pileup-to-features vs live bedtools intersect + exact-Fraction oracle."""
+    t0 = time.monotonic()
+    checks_passed = 0
+    contigs = ["chr1", "chr2", "chr3"]
+
+    for idx in range(cases):
+        active_chroms = contigs[: rng.randint(2, 3)]
+        n_probes = rng.randint(6, 16)
+        probes: list[tuple[str, int, int, str]] = []
+        for p_i in range(n_probes):
+            c = rng.choice(active_chroms)
+            s = rng.randint(0, 300)
+            e = s + rng.randint(1, 25)
+            probes.append((c, s, e, f"cg_{idx}_{p_i:02d}"))
+
+        # Build randomized 8-col bedMethyl pileup rows (shuffled order; deliberately leave some probes uncovered)
+        pileup_rows: list[tuple[str, int, int, int, int, int, str]] = []
+        n_sites = rng.randint(10, 32)
+        for _ in range(n_sites):
+            if rng.random() < 0.7 and len(probes) > 1:
+                pc, ps, pe, _ = rng.choice(probes[:-1])
+                s = rng.randint(ps, max(ps, pe - 1))
+                e = s + rng.randint(1, 3)
+                c = pc
+            else:
+                c = rng.choice(active_chroms)
+                s = rng.randint(0, 340)
+                e = s + rng.randint(1, 3)
+            n_valid = rng.randint(1, 20)
+            n_mod = rng.randint(0, n_valid)
+            n_other = n_valid - n_mod
+            strand = rng.choice(["+", "-"])
+            pileup_rows.append((c, s, e, n_valid, n_mod, n_other, strand))
+        rng.shuffle(pileup_rows)
+
+        manifest_clean_path = tmpdir / f"mptf_manifest_clean_{idx}.bed"
+        manifest_path = tmpdir / f"mptf_manifest_{idx}.bed"
+        pileup_path = tmpdir / f"mptf_pileup_{idx}.bed"
+        clean_manifest_text = "".join(f"{c}\t{s}\t{e}\t{fid}\n" for c, s, e, fid in probes)
+        manifest_clean_path.write_text(clean_manifest_text, encoding="utf-8")
+        header_prefix = "# fuzz manifest\ntrack name=probes\n" if (idx % 3 == 0) else ""
+        manifest_path.write_text(header_prefix + clean_manifest_text, encoding="utf-8")
+        pileup_lines = [
+            f"{c}\t{s}\t{e}\t{_ratio_6dp_exact(nm, nv)}\t{nv}\t{nm}\t{no}\t{st}\n"
+            for c, s, e, nv, nm, no, st in pileup_rows
+        ]
+        pileup_path.write_text("".join(pileup_lines), encoding="utf-8")
+
+        min_cov = rng.choice([1, 2, 5, 10])
+        agg = rng.choice(["weighted_beta", "binary_call"])
+        thresh = rng.choice([0.25, 0.5, 0.75])
+        miss_pol = rng.choice(["mask_and_emit_na", "impute_constant"])
+        imp_val = rng.choice([0.0, 0.25, 0.5])
+        out_fmt = rng.choice(["tsv", "mlp_tsv", "json"])
+        sample_id = f"sample_{idx}"
+        cfg: dict[str, Any] = {
+            "minValidCoverage": min_cov,
+            "aggregation": agg,
+            "binaryThreshold": thresh,
+            "missingPolicy": miss_pol,
+            "missingValue": "NA",
+            "imputeValue": imp_val,
+            "outputFormat": out_fmt,
+            "sampleId": sample_id,
+        }
+
+        mw = run_mw(
+            cli_bin,
+            "moonwater.mod-pileup-to-features",
+            cfg,
+            input_ports={"manifest": manifest_path, "pileup": pileup_path},
+        )
+        assert mw.returncode == 0, f"mod-pileup-to-features case {idx}: {mw.stderr.decode()}"
+
+        # Live bedtools intersect -wa -wb cross-check for exact interval overlaps
+        bt = run_cmd(
+            [
+                bedtools_bin,
+                "intersect",
+                "-a",
+                str(manifest_clean_path),
+                "-b",
+                str(pileup_path),
+                "-wa",
+                "-wb",
+            ]
+        )
+        assert bt.returncode == 0, f"bedtools intersect case {idx}: {bt.stderr.decode()}"
+        bt_sums: dict[str, list[int]] = {}
+        for ln in bt.stdout.decode("utf-8").splitlines():
+            if not ln:
+                continue
+            cols = ln.split("\t")
+            fid = cols[3]
+            vc = int(cols[8])
+            mc = int(cols[9])
+            acc = bt_sums.setdefault(fid, [0, 0])
+            acc[0] += vc
+            acc[1] += mc
+
+        # Independent exact-Fraction oracle
+        oracle_rows: list[tuple[str, str, bool, int, int]] = []
+        thresh_frac = Fraction(str(thresh))
+        for c, s, e, fid in probes:
+            vc = 0
+            mc = 0
+            for pc, ps, pe, pnv, pnm, _, _ in pileup_rows:
+                if pc == c and ps < e and pe > s:
+                    vc += pnv
+                    mc += pnm
+            bt_vc, bt_mc = bt_sums.get(fid, [0, 0])
+            assert (vc, mc) == (bt_vc, bt_mc), f"oracle vs bedtools case {idx} {fid}: {(vc, mc)} != {(bt_vc, bt_mc)}"
+            obs_flag = vc >= min_cov
+            if obs_flag:
+                if agg == "weighted_beta":
+                    vstr = _ratio_6dp_exact(mc, vc)
+                else:
+                    vstr = "1.000000" if Fraction(mc, vc) >= thresh_frac else "0.000000"
+            else:
+                if miss_pol == "mask_and_emit_na":
+                    vstr = "NA"
+                else:
+                    vstr = _format_f64_6dp_even(imp_val)
+            oracle_rows.append((fid, vstr, obs_flag, vc, mc))
+
+        if out_fmt == "tsv":
+            exp_lines = ["feature_id\tvalue\tobserved\tvalid_cov\tmod_count"]
+            for fid, vstr, obs_flag, vc, mc in oracle_rows:
+                exp_lines.append(f"{fid}\t{vstr}\t{1 if obs_flag else 0}\t{vc}\t{mc}")
+            exp_bytes = ("\n".join(exp_lines) + "\n").encode("utf-8")
+            assert mw.stdout == exp_bytes, f"mod-pileup-to-features tsv case {idx} mismatch"
+        elif out_fmt == "mlp_tsv":
+            hdr = "\t".join(["sample_id"] + [r[0] for r in oracle_rows])
+            vals = "\t".join([sample_id] + [r[1] for r in oracle_rows])
+            exp_bytes = (hdr + "\n" + vals + "\n").encode("utf-8")
+            assert mw.stdout == exp_bytes, f"mod-pileup-to-features mlp_tsv case {idx} mismatch"
+        else:
+            doc = json.loads(mw.stdout)
+            obs_cnt = sum(1 for r in oracle_rows if r[2])
+            assert doc["sampleId"] == sample_id
+            assert doc["totalFeatures"] == len(oracle_rows)
+            assert doc["observedCount"] == obs_cnt
+            assert abs(float(doc["observedFraction"]) - float(_ratio_6dp_exact(obs_cnt, len(oracle_rows)))) <= 1e-6
+            assert doc["scientificValidation"] == "not-provided"
+            assert len(doc["features"]) == len(oracle_rows)
+            for got_f, (fid, vstr, obs_flag, vc, mc) in zip(doc["features"], oracle_rows):
+                assert got_f["featureId"] == fid
+                assert got_f["observed"] is obs_flag
+                assert got_f["validCov"] == vc
+                assert got_f["modCount"] == mc
+                if obs_flag or miss_pol == "impute_constant":
+                    assert abs(float(got_f["value"]) - float(vstr)) <= 1e-6
+                else:
+                    assert got_f["value"] is None
+
+        # Pileup row-order associativity check every 5th case
+        if idx % 5 == 0:
+            rev_pileup = tmpdir / f"mptf_pileup_rev_{idx}.bed"
+            rev_pileup.write_text("".join(reversed(pileup_lines)), encoding="utf-8")
+            mw_rev = run_mw(
+                cli_bin,
+                "moonwater.mod-pileup-to-features",
+                cfg,
+                input_ports={"manifest": manifest_path, "pileup": rev_pileup},
+            )
+            assert mw_rev.returncode == 0 and mw_rev.stdout == mw.stdout, (
+                f"mod-pileup-to-features order invariance case {idx} failed"
+            )
+
+        checks_passed += 1
+
+    return {
+        "suite": "mod-pileup-features",
+        "incumbent": "bedtools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"mod-pileup-to-features": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_bam_bin_counts_suite(
+    cli_bin: Path, samtools_bin: str, bedtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Fuzz moonwater.bam-bin-counts vs live samtools view + bedtools intersect + cfDNA midpoint oracle."""
+    t0 = time.monotonic()
+    checks_passed = 0
+
+    for idx in range(cases):
+        contigs = [("chr1", rng.randint(3000, 6000)), ("chr2", rng.randint(2500, 5000))]
+        sq_len = dict(contigs)
+        contig_rank = {c: i for i, (c, _) in enumerate(contigs)}
+        sam_hdr = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
+            f"@SQ\tSN:{name}\tLN:{ln}\n" for name, ln in contigs
+        )
+
+        n_reads = rng.randint(15, 38)
+        sam_rows: list[tuple[int, int, str]] = []
+        for r_i in range(n_reads):
+            c, clen = rng.choice(contigs)
+            cat = rng.choice(
+                [
+                    "proper_r1_fwd",
+                    "proper_r1_fwd",
+                    "proper_r1_rev",
+                    "proper_r1_rev",
+                    "proper_r2",
+                    "single_end",
+                    "low_mapq",
+                    "excluded_flag",
+                ]
+            )
+            if cat == "excluded_flag":
+                ex_f = rng.choice([0x4, 0x100, 0x200, 0x400])
+                if ex_f == 0x4:
+                    sam_rows.append((len(contigs), 0, f"rd_{r_i}\t4\t*\t0\t0\t*\t*\t0\t0\t{'A' * 35}\t{'I' * 35}\n"))
+                else:
+                    pos1 = rng.randint(1, clen - 100)
+                    sam_rows.append(
+                        (contig_rank[c], pos1, f"rd_{r_i}\t{ex_f | 0x43}\t{c}\t{pos1}\t60\t35M\t=\t{pos1 + 100}\t135\t{'A' * 35}\t{'I' * 35}\n")
+                    )
+                continue
+
+            pos1 = rng.randint(1, clen - 120)
+            cigar, qlen, rlen = rng.choice(
+                [("35M", 35, 35), ("20M2D15M", 35, 37), ("5S30M5S", 40, 30), ("15M3I20M", 38, 35)]
+            )
+            seq = "A" * qlen
+            qual = "I" * qlen
+            mapq = rng.choice([0, 10, 19]) if cat == "low_mapq" else rng.choice([20, 42, 60])
+            frag_len = rng.choice(
+                [
+                    rng.randint(60, 89),
+                    rng.randint(90, 150),
+                    rng.randint(90, 150),
+                    rng.randint(151, 220),
+                    rng.randint(151, 220),
+                    rng.randint(221, 450),
+                    rng.randint(1001, 1300),
+                ]
+            )
+            if cat in ("proper_r1_fwd", "low_mapq"):
+                flag = 0x1 | 0x2 | 0x40
+                tlen = frag_len
+                pnext = max(1, min(clen - 50, pos1 + max(1, frag_len - 35)))
+                rnext = "="
+            elif cat == "proper_r1_rev":
+                flag = 0x1 | 0x2 | 0x10 | 0x40
+                tlen = -frag_len
+                pnext = max(1, pos1 - frag_len + rlen)
+                rnext = "="
+            elif cat == "proper_r2":
+                flag = 0x1 | 0x2 | 0x80
+                tlen = -frag_len
+                pnext = max(1, pos1 - 50)
+                rnext = "="
+            else:  # single_end
+                flag = rng.choice([0x0, 0x10])
+                tlen = 0
+                pnext = 0
+                rnext = "*"
+
+            sam_rows.append(
+                (
+                    contig_rank[c],
+                    pos1,
+                    f"rd_{r_i}\t{flag}\t{c}\t{pos1}\t{mapq}\t{cigar}\t{rnext}\t{pnext}\t{tlen}\t{seq}\t{qual}\n",
+                )
+            )
+
+        sam_rows.sort(key=lambda r: (r[0], r[1]))
+        bam_path = tmpdir / f"bbc_{idx}.bam"
+        assert run_cmd(
+            [samtools_bin, "view", "-bS", "-o", str(bam_path), "-"],
+            stdin_bytes=(sam_hdr + "".join(r[2] for r in sam_rows)).encode("utf-8"),
+        ).returncode == 0
+
+        use_custom = (idx % 2 == 0)
+        pe_mode = "proper_first_in_pair" if (use_custom or idx % 4 == 1) else "all_reads"
+        min_mapq = rng.choice([0, 20, 30])
+        max_flen = rng.choice([500, 1000])
+        bin_size = rng.choice([1000, 1500, 2000])
+        cfg: dict[str, Any] = {
+            "binSizeBp": bin_size,
+            "minMapq": min_mapq,
+            "excludeFlags": 0x0704,
+            "pairedEndMode": pe_mode,
+            "shortFragmentRange": [90, 150],
+            "longFragmentRange": [151, 220],
+            "maxFragmentLength": max_flen,
+        }
+
+        win_path = tmpdir / f"bbc_win_{idx}.bed"
+        bins_clean_path = tmpdir / f"bbc_clean_{idx}.bed"
+        windows: list[list[Any]] = []
+        has_ann = False
+        if use_custom:
+            has_ann = True
+            win_lines: list[str] = []
+            if idx % 4 == 0:
+                win_lines.append("# cfDNA bins\n")
+            for c, clen in contigs:
+                pos = 0
+                while pos < clen:
+                    end = min(clen, pos + rng.randint(600, 1600))
+                    gc = f"{rng.uniform(0.35, 0.65):.2f}"
+                    mp = f"{rng.uniform(0.80, 1.00):.2f}"
+                    win_lines.append(f"{c}\t{pos}\t{end}\t{gc}\t{mp}\n")
+                    windows.append([c, pos, end, 0, 0, 0, gc, mp])
+                    pos = end
+            win_path.write_text("".join(win_lines), encoding="utf-8")
+        else:
+            win_path.write_text("", encoding="utf-8")
+            for c, clen in contigs:
+                for s in range(0, clen, bin_size):
+                    windows.append([c, s, min(s + bin_size, clen), 0, 0, 0, None, None])
+
+        bins_clean_path.write_text(
+            "".join(f"{w[0]}\t{w[1]}\t{w[2]}\n" for w in windows), encoding="utf-8"
+        )
+
+        mw = run_mw(
+            cli_bin,
+            "moonwater.bam-bin-counts",
+            cfg,
+            input_ports={"alignments": bam_path, "windows": win_path},
+        )
+        assert mw.returncode == 0, f"bam-bin-counts case {idx}: {mw.stderr.decode()}"
+
+        # Live samtools view + Python midpoint oracle
+        st_view = run_cmd([samtools_bin, "view", str(bam_path)])
+        assert st_view.returncode == 0
+        mid_bed_lines: list[str] = []
+        for line in st_view.stdout.decode("utf-8").splitlines():
+            if not line:
+                continue
+            cols = line.split("\t")
+            flag = int(cols[1])
+            rname = cols[2]
+            pos0 = int(cols[3]) - 1
+            mapq = int(cols[4])
+            cigar = cols[5]
+            tlen = int(cols[8])
+            seq = cols[9]
+            if (flag & 0x0704) != 0 or rname == "*" or pos0 < 0 or mapq < min_mapq:
+                continue
+            clen = sq_len[rname]
+            if pe_mode == "proper_first_in_pair":
+                if (flag & 0x2) == 0 or (flag & 0x40) == 0 or tlen == 0:
+                    continue
+                flen = abs(tlen)
+                if flen > max_flen:
+                    continue
+                rlen = _cigar_ref_len(cigar) if tlen < 0 else 0
+                raw_mid = pos0 + (flen // 2) if tlen > 0 else (pos0 + rlen) - (flen // 2)
+                mid = max(0, min(clen - 1, raw_mid))
+            else:
+                rlen = _cigar_ref_len(cigar)
+                flen = rlen if rlen > 0 else (0 if seq == "*" else len(seq))
+                mid = min(clen - 1, pos0 + (rlen // 2))
+            mid_bed_lines.append(f"{rname}\t{mid}\t{mid + 1}\n")
+            for w in windows:
+                if w[0] == rname and w[1] <= mid < w[2]:
+                    w[3] += 1
+                    if 90 <= flen <= 150:
+                        w[4] += 1
+                    if 151 <= flen <= 220:
+                        w[5] += 1
+
+        # Live bedtools intersect -c cross-check of per-bin fragment midpoint counts
+        mid_bed_path = tmpdir / f"bbc_mids_{idx}.bed"
+        mid_bed_path.write_text("".join(mid_bed_lines), encoding="utf-8")
+        bt_cnt = run_cmd([bedtools_bin, "intersect", "-a", str(bins_clean_path), "-b", str(mid_bed_path), "-c"])
+        assert bt_cnt.returncode == 0, f"bedtools intersect -c case {idx}: {bt_cnt.stderr.decode()}"
+        bt_counts = [int(ln.split("\t")[3]) for ln in bt_cnt.stdout.decode("utf-8").splitlines() if ln]
+        assert bt_counts == [w[3] for w in windows], f"bedtools midpoint count mismatch case {idx}"
+
+        if has_ann:
+            exp_lines = ["chrom\tstart\tend\tcount\tshort_count\tlong_count\tshort_long_ratio\tgc\tmappability"]
+            for c, s, e, cnt, sc, lc, gc, mp in windows:
+                exp_lines.append(f"{c}\t{s}\t{e}\t{cnt}\t{sc}\t{lc}\t{_ratio_6dp_exact(sc, lc)}\t{gc}\t{mp}")
+        else:
+            exp_lines = ["chrom\tstart\tend\tcount\tshort_count\tlong_count\tshort_long_ratio"]
+            for c, s, e, cnt, sc, lc, _, _ in windows:
+                exp_lines.append(f"{c}\t{s}\t{e}\t{cnt}\t{sc}\t{lc}\t{_ratio_6dp_exact(sc, lc)}")
+        exp_bytes = ("\n".join(exp_lines) + "\n").encode("utf-8")
+        assert mw.stdout == exp_bytes, f"bam-bin-counts case {idx} byte mismatch"
+        checks_passed += 1
+
+    return {
+        "suite": "bam-bin-counts",
+        "incumbent": "samtools+bedtools",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"bam-bin-counts": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def _encode_safetensors(tensors: dict[str, tuple[list[int], str, list[float]]]) -> bytes:
+    header: dict[str, Any] = {}
+    payload = bytearray()
+    for name in sorted(tensors.keys()):
+        shape, dtype, vals = tensors[name]
+        fmt = "<d" if dtype == "F64" else "<f"
+        start = len(payload)
+        for v in vals:
+            payload.extend(struct.pack(fmt, v))
+        end = len(payload)
+        header[name] = {"dtype": dtype, "shape": shape, "data_offsets": [start, end]}
+    hdr_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    return struct.pack("<Q", len(hdr_bytes)) + hdr_bytes + bytes(payload)
+
+
+def _oracle_solve_linear(a_in: list[list[float]], b_in: list[float]) -> list[float] | None:
+    n = len(b_in)
+    if n == 0:
+        return []
+    a = [row[:] for row in a_in]
+    b = b_in[:]
+    for col in range(n):
+        pivot_row = col
+        max_abs = abs(a[col][col])
+        for r in range(col + 1, n):
+            v = abs(a[r][col])
+            if v > max_abs:
+                max_abs = v
+                pivot_row = r
+        if max_abs <= 1e-15 or not math.isfinite(max_abs):
+            return None
+        if pivot_row != col:
+            a[col], a[pivot_row] = a[pivot_row], a[col]
+            b[col], b[pivot_row] = b[pivot_row], b[col]
+        pivot = a[col][col]
+        for r in range(col + 1, n):
+            factor = a[r][col] / pivot
+            a[r][col] = 0.0
+            for c in range(col + 1, n):
+                a[r][c] -= factor * a[col][c]
+            b[r] -= factor * b[col]
+    x = [0.0] * n
+    for r in range(n - 1, -1, -1):
+        s = b[r]
+        for c in range(r + 1, n):
+            s -= a[r][c] * x[c]
+        val = s / a[r][r]
+        if not math.isfinite(val):
+            return None
+        x[r] = val
+    return x
+
+
+def _oracle_nnls_solve(
+    a_full: list[float], k: int, obs_rows: list[int], y_obs: list[float], max_iter: int = 1000
+) -> tuple[list[float], float]:
+    if not obs_rows or k == 0:
+        return [0.0] * k, 0.0
+    w = [0.0] * k
+    passive = [False] * k
+    ata = [[0.0] * k for _ in range(k)]
+    aty = [0.0] * k
+    for row_idx, yv in zip(obs_rows, y_obs):
+        base = row_idx * k
+        for c in range(k):
+            rc = a_full[base + c]
+            aty[c] += rc * yv
+            for c2 in range(k):
+                ata[c][c2] += rc * a_full[base + c2]
+
+    total_iters = 0
+    while total_iters < max_iter:
+        total_iters += 1
+        best_j = None
+        best_g = 1e-12
+        for j in range(k):
+            if passive[j]:
+                continue
+            ataw_j = sum(ata[j][c] * w[c] for c in range(k))
+            g_j = aty[j] - ataw_j
+            if g_j > best_g:
+                best_g = g_j
+                best_j = j
+        if best_j is None:
+            break
+        passive[best_j] = True
+        while True:
+            p_idx = [j for j in range(k) if passive[j]]
+            sub_a = [[ata[ri][ci] for ci in p_idx] for ri in p_idx]
+            sub_b = [aty[ri] for ri in p_idx]
+            s_p = _oracle_solve_linear(sub_a, sub_b)
+            if s_p is None:
+                passive[best_j] = False
+                break
+            s = [0.0] * k
+            for pi, sv in zip(p_idx, s_p):
+                s[pi] = sv
+            if all(s[pi] > 0.0 for pi in p_idx):
+                w = s
+                break
+            alpha = math.inf
+            for pi in p_idx:
+                if s[pi] <= 0.0:
+                    denom = w[pi] - s[pi]
+                    if denom > 0.0:
+                        cand = w[pi] / denom
+                        if cand < alpha:
+                            alpha = cand
+            if not math.isfinite(alpha):
+                passive[best_j] = False
+                break
+            for pi in p_idx:
+                w[pi] += alpha * (s[pi] - w[pi])
+                if w[pi] <= 1e-15:
+                    w[pi] = 0.0
+                    passive[pi] = False
+            total_iters += 1
+            if total_iters >= max_iter:
+                break
+
+    w = [0.0 if v < 0.0 else v for v in w]
+    sq_err = 0.0
+    for row_idx, yv in zip(obs_rows, y_obs):
+        base = row_idx * k
+        pred = sum(a_full[base + c] * w[c] for c in range(k))
+        diff = pred - yv
+        sq_err += diff * diff
+    return w, math.sqrt(sq_err)
+
+
+def fuzz_linear_infer_suite(
+    cli_bin: Path, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Fuzz moonwater.linear-infer vs independent Python masked linear/softmax + Lawson-Hanson NNLS oracle."""
+    t0 = time.monotonic()
+    checks_passed = 0
+
+    for idx in range(cases):
+        # 23a. Masked linear / logistic / softmax + abstention gate
+        d = rng.randint(4, 12)
+        k = rng.randint(2, 5)
+        dtype = rng.choice(["F64", "F32"])
+        use_bias = rng.random() < 0.75
+        act = rng.choice(["softmax", "sigmoid", "identity"])
+        renorm = rng.choice([True, False])
+        temp = rng.choice([0.5, 1.0, 2.0])
+        fmt = "feature_tsv" if (idx % 2 == 0) else "wide_tsv"
+
+        raw_w = [round(rng.uniform(-1.8, 1.8), 4) for _ in range(k * d)]
+        raw_b = [round(rng.uniform(-0.8, 0.8), 4) for _ in range(k)] if use_bias else [0.0] * k
+        if dtype == "F32":
+            w_eff = [struct.unpack("<f", struct.pack("<f", v))[0] for v in raw_w]
+            b_eff = [struct.unpack("<f", struct.pack("<f", v))[0] for v in raw_b]
+        else:
+            w_eff = raw_w[:]
+            b_eff = raw_b[:]
+
+        tensors: dict[str, tuple[list[int], str, list[float]]] = {"weight": ([k, d], dtype, raw_w)}
+        if use_bias:
+            tensors["bias"] = ([k], dtype, raw_b)
+        model_bytes = _encode_safetensors(tensors)
+        model_sha = hashlib.sha256(model_bytes).hexdigest()
+        model_path = tmpdir / f"lin_{idx}.safetensors"
+        model_path.write_bytes(model_bytes)
+
+        feat_names = [f"f_{j}" for j in range(d)]
+        class_labels = [f"cls_{c}" for c in range(k)]
+        n_samples = 1 if fmt == "feature_tsv" else rng.randint(2, 4)
+
+        sample_rows: list[tuple[str, list[float], list[bool]]] = []
+        for s_i in range(n_samples):
+            vals = [round(rng.uniform(0.0, 1.0), 4) for _ in range(d)]
+            obs = [rng.random() < 0.7 for _ in range(d)]
+            if s_i == 0 and not any(obs):
+                obs[0] = True
+            sample_rows.append((f"S_{idx}_{s_i}", vals, obs))
+
+        # Precompute oracle logits/probs so abstention thresholds avoid 1-ULP boundary ties
+        oracle_pre: list[tuple[list[float], list[float], int, float, float, int]] = []
+        for _, vals, obs in sample_rows:
+            obs_idx = [j for j, flg in enumerate(obs) if flg]
+            n_obs = len(obs_idx)
+            scale = (d / n_obs) if (renorm and n_obs > 0) else 1.0
+            logits = [
+                (sum(w_eff[c * d + j] * vals[j] for j in obs_idx) * scale + b_eff[c]) / temp
+                for c in range(k)
+            ]
+            if act == "identity":
+                probs = logits[:]
+            elif act == "sigmoid":
+                probs = [1.0 / (1.0 + math.exp(-z)) for z in logits]
+            else:
+                mz = max(logits)
+                exps = [math.exp(z - mz) for z in logits]
+                es = sum(exps)
+                probs = [e / es for e in exps]
+            top_idx = 0
+            top_p = probs[0]
+            for c_i in range(1, k):
+                if probs[c_i] > top_p:
+                    top_p = probs[c_i]
+                    top_idx = c_i
+            second = max(probs[c_i] for c_i in range(k) if c_i != top_idx)
+            margin = max(0.0, top_p - second)
+            oracle_pre.append((logits, probs, top_idx, top_p, margin, n_obs))
+
+        min_obs_f = rng.choice([None, 2, d - 1])
+        min_obs_frac = rng.choice([None, 0.5, 0.75])
+        min_top_p = rng.choice([None, 0.4, 0.8]) if act != "identity" else None
+        min_top_m = rng.choice([None, 0.1, 0.4]) if act != "identity" else None
+        # Guard against rare exact float boundary ties for abstention thresholds
+        if min_top_p is not None and any(abs(x[3] - min_top_p) < 1e-4 for x in oracle_pre):
+            min_top_p = None
+        if min_top_m is not None and any(abs(x[4] - min_top_m) < 1e-4 for x in oracle_pre):
+            min_top_m = None
+
+        feat_path = tmpdir / f"lin_feat_{idx}.tsv"
+        if fmt == "feature_tsv":
+            sid, vals, obs = sample_rows[0]
+            lines = ["feature_id\tvalue\tobserved\tvalid_cov\tmod_count\n"]
+            for j in range(d):
+                vstr = f"{vals[j]:.4f}" if obs[j] else "NA"
+                lines.append(f"{feat_names[j]}\t{vstr}\t{1 if obs[j] else 0}\t{10 if obs[j] else 0}\t0\n")
+            lines.append("extra_ignored_probe\t0.5000\t1\t10\t5\n")
+            feat_path.write_text("".join(lines), encoding="utf-8")
+        else:
+            lines = ["sample_id\t" + "\t".join(feat_names) + "\textra_col\n"]
+            for sid, vals, obs in sample_rows:
+                toks = [f"{vals[j]:.4f}" if obs[j] else rng.choice(["NA", "."]) for j in range(d)]
+                lines.append(f"{sid}\t" + "\t".join(toks) + "\t0.123\n")
+            feat_path.write_text("".join(lines), encoding="utf-8")
+
+        lin_cfg: dict[str, Any] = {
+            "mode": "linear",
+            "format": fmt,
+            "weightTensor": "weight",
+            "biasTensor": "bias" if use_bias else None,
+            "activation": act,
+            "renormalizeMissing": renorm,
+            "temperature": temp,
+            "featureNames": feat_names,
+            "classLabels": class_labels,
+            "sampleId": sample_rows[0][0],
+        }
+        if min_obs_f is not None:
+            lin_cfg["minObservedFeatures"] = min_obs_f
+        if min_obs_frac is not None:
+            lin_cfg["minObservedFraction"] = min_obs_frac
+        if min_top_p is not None:
+            lin_cfg["minTopProbability"] = min_top_p
+        if min_top_m is not None:
+            lin_cfg["minTopMargin"] = min_top_m
+
+        mw_lin = run_mw(
+            cli_bin,
+            "moonwater.linear-infer",
+            lin_cfg,
+            input_ports={"model": model_path, "features": feat_path},
+        )
+        assert mw_lin.returncode == 0, f"linear-infer linear case {idx}: {mw_lin.stderr.decode()}"
+        doc = json.loads(mw_lin.stdout)
+        assert doc["modelSha256"] == model_sha
+        assert doc["scientificValidation"] == "not-provided"
+        assert doc["inputDim"] == d and doc["outputDim"] == k and doc["sampleCount"] == n_samples
+        for got_p, (sid, _, _), (logits, probs, top_idx, top_p, margin, n_obs) in zip(
+            doc["predictions"], sample_rows, oracle_pre
+        ):
+            assert got_p["sampleId"] == sid
+            assert got_p["observedFeatures"] == n_obs and got_p["totalFeatures"] == d
+            obs_frac = n_obs / d
+            assert abs(got_p["observedFraction"] - obs_frac) <= 2e-6
+            for g, e in zip(got_p["logits"], logits):
+                assert abs(g - e) <= 2e-5, f"linear-infer logit case {idx}: {g} vs {e}"
+            for g, e in zip(got_p["probabilities"], probs):
+                assert abs(g - e) <= 2e-5, f"linear-infer prob case {idx}: {g} vs {e}"
+            reasons: list[str] = []
+            if min_obs_f is not None and n_obs < min_obs_f:
+                reasons.append("insufficient_observed_features")
+            if min_obs_frac is not None and obs_frac < min_obs_frac:
+                reasons.append("insufficient_observed_fraction")
+            if min_top_p is not None and top_p < min_top_p:
+                reasons.append("low_top_probability")
+            if min_top_m is not None and margin < min_top_m:
+                reasons.append("low_top_margin")
+            assert got_p["abstain"] is bool(reasons), f"linear-infer abstain case {idx}: {got_p} vs {reasons}"
+            assert got_p["abstainReasons"] == reasons
+            if reasons:
+                assert got_p["predictedIndex"] is None and got_p["predictedClass"] is None
+            elif margin > 1e-5:
+                assert got_p["predictedIndex"] == top_idx and got_p["predictedClass"] == class_labels[top_idx]
+
+        # 23b. Masked Lawson-Hanson NNLS deconvolution + KKT optimality check
+        dn = rng.randint(6, 12)
+        kn = rng.randint(2, 4)
+        # Construct well-conditioned non-negative signature matrix A [dn, kn]
+        a_vals: list[float] = []
+        for r in range(dn):
+            dom_c = r % kn
+            for c in range(kn):
+                v = rng.uniform(0.7, 1.0) if c == dom_c else rng.uniform(0.02, 0.25)
+                a_vals.append(round(v, 4))
+        nnls_bytes = _encode_safetensors({"signature": ([dn, kn], "F64", a_vals)})
+        nnls_sha = hashlib.sha256(nnls_bytes).hexdigest()
+        nnls_model_path = tmpdir / f"nnls_{idx}.safetensors"
+        nnls_model_path.write_bytes(nnls_bytes)
+
+        norm_w = rng.choice([True, False])
+        nnls_labels = [f"cell_{c}" for c in range(kn)]
+        nnls_feats = [f"m_{r}" for r in range(dn)]
+        n_ns = rng.randint(2, 3)
+        nnls_samples: list[tuple[str, list[float], list[bool]]] = []
+        nnls_lines = ["sample_id\t" + "\t".join(nnls_feats) + "\n"]
+        for s_i in range(n_ns):
+            # Include sparse ground-truth mixtures (0 entries) to exercise NNLS active-set constraints
+            w_true = [0.0 if (c == kn - 1 and s_i == 0) else round(rng.uniform(0.1, 0.9), 3) for c in range(kn)]
+            y_vals = [
+                round(max(0.0, sum(a_vals[r * kn + c] * w_true[c] for c in range(kn)) + rng.uniform(-0.02, 0.02)), 5)
+                for r in range(dn)
+            ]
+            if s_i == n_ns - 1 and idx % 5 == 0:
+                obs_n = [False] * dn  # all-NA edge case
+            else:
+                obs_n = [rng.random() < 0.8 for _ in range(dn)]
+                if sum(obs_n) < kn + 1:
+                    for j in range(kn + 1):
+                        obs_n[j] = True
+            sid = f"N_{idx}_{s_i}"
+            nnls_samples.append((sid, y_vals, obs_n))
+            toks = [f"{y_vals[r]:.5f}" if obs_n[r] else rng.choice(["NA", "."]) for r in range(dn)]
+            nnls_lines.append(f"{sid}\t" + "\t".join(toks) + "\n")
+
+        nnls_feat_path = tmpdir / f"nnls_feat_{idx}.tsv"
+        nnls_feat_path.write_text("".join(nnls_lines), encoding="utf-8")
+        nnls_cfg: dict[str, Any] = {
+            "mode": "nnls",
+            "format": "wide_tsv",
+            "weightTensor": "signature",
+            "biasTensor": None,
+            "normalizeWeights": norm_w,
+            "classLabels": nnls_labels,
+        }
+        mw_nnls = run_mw(
+            cli_bin,
+            "moonwater.linear-infer",
+            nnls_cfg,
+            input_ports={"model": nnls_model_path, "features": nnls_feat_path},
+        )
+        assert mw_nnls.returncode == 0, f"linear-infer nnls case {idx}: {mw_nnls.stderr.decode()}"
+        doc_n = json.loads(mw_nnls.stdout)
+        assert doc_n["modelSha256"] == nnls_sha and doc_n["sampleCount"] == n_ns
+        for got_p, (sid, y_vals, obs_n) in zip(doc_n["predictions"], nnls_samples):
+            obs_rows = [r for r, flg in enumerate(obs_n) if flg]
+            y_obs = [y_vals[r] for r in obs_rows]
+            exp_w, exp_res = _oracle_nnls_solve(a_vals, kn, obs_rows, y_obs, 1000)
+            w_sum = sum(exp_w)
+            exp_probs = ([v / w_sum for v in exp_w] if w_sum > 0.0 else [0.0] * kn) if norm_w else exp_w[:]
+            assert got_p["sampleId"] == sid
+            assert got_p["observedFeatures"] == len(obs_rows)
+            for gw, ew in zip(got_p["rawWeights"], exp_w):
+                assert gw >= 0.0 and abs(gw - ew) <= 2e-5, f"nnls rawWeight case {idx}: {gw} vs {ew}"
+            for gp, ep in zip(got_p["probabilities"], exp_probs):
+                assert abs(gp - ep) <= 2e-5, f"nnls prob case {idx}: {gp} vs {ep}"
+            assert abs(got_p["residualL2"] - exp_res) <= 2e-5, (
+                f"nnls residual case {idx}: {got_p['residualL2']} vs {exp_res}"
+            )
+            # Independent KKT optimality verification on observed subset
+            if obs_rows:
+                for j in range(kn):
+                    grad_j = sum(
+                        a_vals[r * kn + j] * (y_vals[r] - sum(a_vals[r * kn + c] * exp_w[c] for c in range(kn)))
+                        for r in obs_rows
+                    )
+                    if exp_w[j] > 1e-8:
+                        assert abs(grad_j) <= 1e-6, f"nnls KKT passive case {idx} j={j}: grad={grad_j}"
+                    else:
+                        assert grad_j <= 1e-6, f"nnls KKT active case {idx} j={j}: grad={grad_j}"
+
+        checks_passed += 1
+
+    return {
+        "suite": "linear-infer",
+        "incumbent": "python-oracle",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"linear-infer": checks_passed},
         "elapsedSec": round(time.monotonic() - t0, 3),
     }
 
@@ -3121,6 +4105,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         tabix_ready = bgzip_bin if (bgzip_bin is not None and tabix_bin is not None) else None
         trim_ready = cutadapt_bin if (cutadapt_bin is not None and fastp_bin is not None) else None
+        bin_counts_ready = samtools_bin if (samtools_bin is not None and bedtools_bin is not None) else None
         suite_specs = [
             ("sequence", seqkit_bin, lambda r, d: fuzz_sequence_suite(cli_bin, seqkit_bin or "", r, args.cases, d)),
             ("intervals", bedtools_bin, lambda r, d: fuzz_intervals_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
@@ -3142,6 +4127,9 @@ def main(argv: list[str] | None = None) -> int:
             ("trim", trim_ready, lambda r, d: fuzz_trim_suite(cli_bin, cutadapt_bin or "", fastp_bin or "", r, args.cases, d)),
             ("gff-ext", gffread_bin, lambda r, d: fuzz_gff_ext_suite(cli_bin, gffread_bin or "", r, args.cases, d)),
             ("alignments-longread", samtools_bin, lambda r, d: fuzz_alignments_longread_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
+            ("mod-pileup-features", bedtools_bin, lambda r, d: fuzz_mod_pileup_to_features_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
+            ("bam-bin-counts", bin_counts_ready, lambda r, d: fuzz_bam_bin_counts_suite(cli_bin, samtools_bin or "", bedtools_bin or "", r, args.cases, d)),
+            ("linear-infer", "python-oracle", lambda r, d: fuzz_linear_infer_suite(cli_bin, r, args.cases, d)),
         ]
 
         for s_idx, (sname, ref_bin, runner) in enumerate(suite_specs):

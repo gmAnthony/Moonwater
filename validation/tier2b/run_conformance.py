@@ -4,15 +4,15 @@
 Zero external dependencies (Python 3.10+ stdlib only). Verifies:
   1. Constitution Article 10 dependency boundary (`scripts/ci/check-deps.py`).
   2. All sealed tool manifests and passing golden examples discovered dynamically
-     from `web/public/catalog/snapshot.json` (currently 52 tools) via native
+     from `web/public/catalog/snapshot.json` (currently 55 tools) via native
      `moonwater run --receipt` + `moonwater verify-receipt` + sealed expected
      asset verification (honoring each example's declared comparisonPolicyRef).
   3. All curated recipes discovered dynamically from `recipes/*.json`
-     (currently 17 recipes) via `moonwater check-recipe --json`,
+     (currently 19 recipes) via `moonwater check-recipe --json`,
      `moonwater run-recipe --receipt`, and offline `moonwater verify-receipt`.
   4. `@moonwater/wasm` SDK suite, zero-host-import audit across all sealed
      `.wasm` artifacts, and streaming chunk-boundary invariance & adversarial
-     zero-trap tests across all `moonwater-stream-v1` tools (currently 42
+     zero-trap tests across all `moonwater-stream-v1` tools (currently 45
      streaming WASMs) via `node --test packages/moonwater-wasm/test/*.test.mjs`.
   5. Optional WASI target test suite (`cargo test --target wasm32-wasip1 --workspace`),
      skipped when `--skip-wasi` is provided.
@@ -545,6 +545,28 @@ def prepare_recipe_inputs(recipe_name: str, work_dir: Path) -> tuple[str, Path |
                     REPO_ROOT / "crates" / "bam-cat" / "fixtures" / "dorado_batch1.bam",
                     REPO_ROOT / "crates" / "bam-cat" / "fixtures" / "dorado_batch2.bam",
                 ],
+            },
+        )
+
+    if recipe_name == "longread-oncology-methylation-byow.json":
+        return (
+            "multi",
+            {
+                "alignments": REPO_ROOT / "crates" / "bam-mod-pileup" / "fixtures" / "sample-mods.bam",
+                "targets": REPO_ROOT / "crates" / "bam-longread-qc" / "fixtures" / "targets.bed",
+                "windows": REPO_ROOT / "crates" / "bam-bin-counts" / "fixtures" / "windows.bed",
+                "prior_pileup": REPO_ROOT / "crates" / "mod-pileup-merge" / "fixtures" / "batch-1.bed",
+                "manifest": REPO_ROOT / "crates" / "mod-pileup-to-features" / "fixtures" / "manifest.bed",
+                "model": REPO_ROOT / "crates" / "linear-infer" / "fixtures" / "demo-linear.safetensors",
+            },
+        )
+
+    if recipe_name == "shallow-wgs-cfdna-preflight.json":
+        return (
+            "multi",
+            {
+                "alignments": REPO_ROOT / "crates" / "bam-bin-counts" / "fixtures" / "sample-cfdna.bam",
+                "windows": REPO_ROOT / "crates" / "bam-bin-counts" / "fixtures" / "windows.bed",
             },
         )
 
