@@ -366,7 +366,7 @@ mod native {
 
     #[test]
     fn codegen_supports_all_46_registered_tools() {
-        assert_eq!(TOOLS.len(), 55);
+        assert_eq!(TOOLS.len(), 58);
         let tmp = TempDir::new("all42");
         let mut variadic_count = 0usize;
         for tool in TOOLS {
@@ -473,8 +473,8 @@ mod native {
             }
         }
         assert_eq!(
-            variadic_count, 2,
-            "expected bam-cat and vcf-concat variadic tools"
+            variadic_count, 3,
+            "expected bam-cat, bam-merge, and vcf-concat variadic tools"
         );
     }
 

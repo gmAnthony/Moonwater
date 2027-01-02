@@ -2014,6 +2014,57 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
+        ("moonwater.bam-merge", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_bam_merge::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_merge::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);
+    moonwater_bam_merge::merge_readers(vec![reader], writer, &config, lim).map(|_| ()).map_err(|err| match &err {
+        moonwater_bam_merge::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        moonwater_bam_merge::Error::TooFewInputItems | moonwater_bam_merge::Error::UnterminatedStreamItem => RunnerError::config_kind(err.kind_name(), err.to_string()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    })
+}"#,
+        ),
+        ("moonwater.bam-sort", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_bam_sort::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_sort::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);
+    moonwater_bam_sort::sort(reader, writer, &config, &lim).map(|_| ()).map_err(|err| match &err {
+        moonwater_bam_sort::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    })
+}"#,
+        ),
+        ("moonwater.tree-infer", "0.1.0") => (
+            true,
+            r#"{
+    let config = moonwater_tree_infer::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let max_b = usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX);
+    let mut lim = moonwater_tree_infer::Limits::default();
+    lim.max_model_bytes = max_b;
+    lim.max_input_bytes = max_b;
+    lim.max_line_bytes = limits.max_line_bytes;
+    lim.max_records = limits.max_records;
+    let model_reader = inputs.remove("model").ok_or_else(|| RunnerError::usage("missing required input port `model`").with_port("model"))?;
+    let features_reader = inputs.remove("features").ok_or_else(|| RunnerError::usage("missing required input port `features`").with_port("features"))?;
+    let report = moonwater_tree_infer::infer(model_reader, features_reader, &config, &lim).map_err(|err| {
+        if err.is_config() {
+            RunnerError::config(err.to_string())
+        } else if err.is_limit() {
+            RunnerError::limit(err.kind_name(), err.to_string())
+        } else {
+            RunnerError::input(err.kind_name(), err.to_string(), err.line(), None)
+        }
+    })?;
+    writer.write_all(&report.to_canonical_json()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
+}"#,
+        ),
         _ => {
             return Err(CliError::config(format!(
                 "no compile-recipe codegen wired for {tool_id}@{tool_version}"
@@ -2293,6 +2344,22 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             init_expr: "{\n    let config = moonwater_linear_infer::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let max_b = usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX);\n    let lim = moonwater_linear_infer::Limits::new(4 * 1024 * 1024, max_b, max_b, limits.max_line_bytes, limits.max_records);\n    StepState::LinearInfer(TwoPortState::new(moonwater_linear_infer::LinearInferStream::new(config, lim).map_err(map_stream_linear_infer)?, limits.max_input_bytes))\n}",
             push_body: "s_opt.push(port, \"model\", \"features\", chunk, target_out, |s, c| s.push_model(c).map_err(map_stream_linear_infer), |s, c, _o| s.push_features(c).map_err(map_stream_linear_infer))",
             end_body: "s_opt.end(port, \"model\", \"features\", target_out, |s| s.end_model().map_err(map_stream_linear_infer), |s, c, _o| s.push_features(c).map_err(map_stream_linear_infer), |s, _o| s.end_features().map_err(map_stream_linear_infer), |s, o| { let rep = s.finish().map_err(map_stream_linear_infer)?; o.extend_from_slice(&rep.to_canonical_json()); Ok(()) })",
+        },
+        ("moonwater.bam-sort", "0.1.0") => StreamToolSpec {
+            variant: "BamSort",
+            state_type: "Option<moonwater_bam_sort::BamSortStream>",
+            err_mapper_def: "fn map_stream_bam_sort(err: moonwater_bam_sort::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_sort::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_sort::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_sort::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BamSort(Some(moonwater_bam_sort::BamSortStream::new(config, lim).map_err(map_stream_bam_sort)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_bam_sort)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_sort)?; Ok(true) }",
+        },
+        ("moonwater.tree-infer", "0.1.0") => StreamToolSpec {
+            variant: "TreeInfer",
+            state_type: "TwoPortState<moonwater_tree_infer::TreeInferStream>",
+            err_mapper_def: "fn map_stream_tree_infer(err: moonwater_tree_infer::Error) -> RunnerError {\n    if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        RunnerError::limit(err.kind_name(), err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), None)\n    }\n}",
+            init_expr: "{\n    let config = moonwater_tree_infer::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let max_b = usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX);\n    let mut lim = moonwater_tree_infer::Limits::default();\n    lim.max_model_bytes = max_b;\n    lim.max_input_bytes = max_b;\n    lim.max_line_bytes = limits.max_line_bytes;\n    lim.max_records = limits.max_records;\n    StepState::TreeInfer(TwoPortState::new(moonwater_tree_infer::TreeInferStream::new(config, lim).map_err(map_stream_tree_infer)?, limits.max_input_bytes))\n}",
+            push_body: "s_opt.push(port, \"model\", \"features\", chunk, target_out, |s, c| s.push_model(c).map_err(map_stream_tree_infer), |s, c, _o| s.push_features(c).map_err(map_stream_tree_infer))",
+            end_body: "s_opt.end(port, \"model\", \"features\", target_out, |s| s.end_model().map_err(map_stream_tree_infer), |s, c, _o| s.push_features(c).map_err(map_stream_tree_infer), |s, _o| s.end_features().map_err(map_stream_tree_infer), |s, o| { let rep = s.finish().map_err(map_stream_tree_infer)?; o.extend_from_slice(&rep.to_canonical_json()); Ok(()) })",
         },
         ("moonwater.mod-pileup-to-features", "0.1.0") => StreamToolSpec {
             variant: "ModPileupToFeatures",
@@ -5823,7 +5890,7 @@ mod tests {
 
     #[test]
     fn in_memory_codegen_supports_all_52_registered_tools() {
-        assert_eq!(TOOLS.len(), 55);
+        assert_eq!(TOOLS.len(), 58);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified valid BGZF BAM via samtools 1.19.2 quickcheck and exact alignment order parity against samtools sort, including stable tie preservation and unplaced unmapped trailing order. Component conformance only."}

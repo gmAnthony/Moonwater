@@ -12,6 +12,10 @@
 | `moonwater.linear-infer@0.1.0` | `minTopMargin` | `0.30` | `0.15` -> `synthetic_pos` (margin=0.3799) | `synthetic_pos` (margin=0.3799) | `0.60` -> `abstain=true` (low_top_margin) | 2.0x flips boundary margin (`0.3799`) to `abstain=true` while preserving raw scores. |
 | `moonwater.bam-bin-counts@0.1.0` | `shortFragmentRange` | `[90, 150]` | `[45, 75]` -> 0 short fragments | 3 short fragments | `[180, 300]` -> 2 short fragments | 0.5x captures 0 short cfDNA fragments; 2.0x shifts window onto mononucleosomal lengths (`180-195 bp`). |
 | `moonwater.bam-bin-counts@0.1.0` | `minMapq` | `20` | `10` -> 7 total fragments | 6 total fragments | `40` -> 6 total fragments | 0.5x admits the synthetic MAPQ=10 read (`+1` count); 2.0x remains invariant on MAPQ=60 reads. |
+| `moonwater.tree-infer@0.1.0` | `minTopProbability` | `0.50` | `0.25` -> `synthetic_pos` (p=0.9526) | `synthetic_pos` (p=0.9526) | `0.95` -> `synthetic_pos` (p=0.9526) | 2.0x flips high-confidence GBDT call to `abstain=true` (`low_top_probability`) with exit code `0`. |
+| `moonwater.tree-infer@0.1.0` | `minTopMargin` | `0.40` | `0.20` -> `synthetic_pos` (margin=0.9051) | `synthetic_pos` (margin=0.9051) | `0.80` -> `synthetic_pos` (margin=0.9051) | 2.0x flips boundary class margin to `abstain=true` (`low_top_margin`) while preserving raw scores. |
+| `moonwater.tree-infer@0.1.0` | `minObservedFraction` | `0.50` | `0.25` -> `synthetic_pos` (obs=2/4, missSplits=2/3) | `synthetic_pos` (obs=2/4, missSplits=2/3) | `1.00` -> `abstain=true` (low_observed_fraction) | 2.0x requires 100% observed features and flips sparse feature vector (`2/4` observed) to `abstain=true` (`low_observed_fraction`). |
+| `moonwater.tree-infer@0.1.0` | `maxMissingSplitsFraction` | `0.40` | `0.20` -> `abstain=true` (excessive_missing_splits) | `abstain=true` (excessive_missing_splits) | `0.80` -> `synthetic_pos` (obs=2/4, missSplits=2/3) | 0.5x tightens missing-split tolerance (`0.20`) and triggers `abstain=true` (`excessive_missing_splits`); 2.0x permits default-branch traversal. |
 
 ## Reproducing & Checking Drift
 

@@ -71,6 +71,7 @@ enum SharedDep {
     Bgzf,
     BamIo,
     BcfIo,
+    BamMerge,
 }
 
 /// One embedded file relative to a vendored crate root.
@@ -320,6 +321,13 @@ const BCFIO_SOURCES: &[EmbeddedSource] = &[
     },
 ];
 
+const BAM_MERGE_CARGO_TOML: &str = include_str!("../../bam-merge/Cargo.toml");
+
+const BAM_MERGE_SOURCES: &[EmbeddedSource] = &[EmbeddedSource {
+    rel_path: "src/lib.rs",
+    contents: include_str!("../../bam-merge/src/lib.rs"),
+}];
+
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub static VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
@@ -422,6 +430,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bam-longread-qc/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bam-merge",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-merge",
+        lib_name: "moonwater_bam_merge",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo],
+        cargo_toml: include_str!("../../bam-merge/Cargo.toml"),
+        lib_rs: include_str!("../../bam-merge/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-mod-pileup",
         version: "1.0.0",
         crate_name: "moonwater-bam-mod-pileup",
@@ -442,6 +461,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         shared_deps: &[SharedDep::BamIo],
         cargo_toml: include_str!("../../bam-redact/Cargo.toml"),
         lib_rs: include_str!("../../bam-redact/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.bam-sort",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-sort",
+        lib_name: "moonwater_bam_sort",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo, SharedDep::BamMerge],
+        cargo_toml: include_str!("../../bam-sort/Cargo.toml"),
+        lib_rs: include_str!("../../bam-sort/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.bam-stats",
@@ -829,6 +859,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../tabix-index/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.tree-infer",
+        version: "0.1.0",
+        crate_name: "moonwater-tree-infer",
+        lib_name: "moonwater_tree_infer",
+        layout: VendorLayout::SingleFile,
+        external_dependencies: 0,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../tree-infer/Cargo.toml"),
+        lib_rs: include_str!("../../tree-infer/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.vcf-bed-intersect",
         version: "1.0.0",
         crate_name: "moonwater-vcf-bed-intersect",
@@ -1008,6 +1049,9 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
             "moonwater-bcfio = { path = \"../bcfio\" }" => {
                 "moonwater-bcfio = { path = \"../moonwater-bcfio\" }".to_string()
             }
+            "moonwater-bam-merge = { path = \"../bam-merge\" }" => {
+                "moonwater-bam-merge = { path = \"../moonwater-bam-merge\" }".to_string()
+            }
             _ => line.to_string(),
         };
         out_lines.push(rewritten);
@@ -1157,6 +1201,11 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
                     SharedDep::Bgzf => ("moonwater-bgzf", BGZF_CARGO_TOML, BGZF_SOURCES),
                     SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
                     SharedDep::BcfIo => ("moonwater-bcfio", BCFIO_CARGO_TOML, BCFIO_SOURCES),
+                    SharedDep::BamMerge => (
+                        "moonwater-bam-merge",
+                        BAM_MERGE_CARGO_TOML,
+                        BAM_MERGE_SOURCES,
+                    ),
                 };
                 files.push(VendorFile {
                     rel_path: format!("{dep_dir}/Cargo.toml"),
@@ -1217,6 +1266,13 @@ pub fn emit_path_crates_for_tools(tools: &[&VendorTool], prefix: &str) -> Vec<Ve
 
     let mut files = Vec::new();
     for dep in shared_deps {
+        if dep == SharedDep::BamMerge
+            && unique_tools
+                .values()
+                .any(|t| t.crate_name == "moonwater-bam-merge")
+        {
+            continue;
+        }
         let (dep_dir, dep_toml, dep_sources) = match dep {
             SharedDep::SeqIo => ("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES),
             SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
@@ -1225,6 +1281,11 @@ pub fn emit_path_crates_for_tools(tools: &[&VendorTool], prefix: &str) -> Vec<Ve
             SharedDep::Bgzf => ("moonwater-bgzf", BGZF_CARGO_TOML, BGZF_SOURCES),
             SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
             SharedDep::BcfIo => ("moonwater-bcfio", BCFIO_CARGO_TOML, BCFIO_SOURCES),
+            SharedDep::BamMerge => (
+                "moonwater-bam-merge",
+                BAM_MERGE_CARGO_TOML,
+                BAM_MERGE_SOURCES,
+            ),
         };
         files.push(VendorFile {
             rel_path: join_rel(&format!("{dep_dir}/Cargo.toml")),
@@ -1610,6 +1671,9 @@ mod tests {
                                     tool.id
                                 );
                             }
+                            SharedDep::BamMerge => assert!(tool_toml.contents.contains(
+                                "moonwater-bam-merge = { path = \"../moonwater-bam-merge\" }"
+                            )),
                         }
                     }
 

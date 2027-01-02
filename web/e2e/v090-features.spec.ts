@@ -218,9 +218,9 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater');
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows');
   expect(body).toContain('validation/tier2b/run_conformance.py');
-  expect(body).toContain('55 sealed microtools across 9 domains');
-  expect(body).toContain('45 supporting `moonwater-stream-v1`/`v2`');
-  expect(body).toContain('Maturity: 44 `released`, 11 `experimental`;');
+  expect(body).toContain('58 sealed microtools across 9 domains');
+  expect(body).toContain('48 supporting `moonwater-stream-v1`/`v2`');
+  expect(body).toContain('Maturity: 44 `released`, 14 `experimental`;');
   expect(body).toContain('moonwater.seq-stats@1.0.0');
   expect(body).toContain('moonwater.allele-concordance@1.0.0');
   expect(body).toContain('moonwater.bam-cat@1.0.0');

@@ -27,7 +27,7 @@ export const ADR = {
 export const DIFFERENTIAL_REFERENCES = ['samtools', 'bcftools', 'bedtools', 'seqkit', 'tabix', 'bgzip'] as const;
 
 /** Headline machine-checked theorems; `content.test.ts` keeps this equal to the formal-proof registry. */
-export const FORMAL_THEOREM_COUNT = 103;
+export const FORMAL_THEOREM_COUNT = 123;
 
 export type InvarianceRow = { variation: string; baseline: string; result: string; evidence: EvidenceLink };
 
@@ -136,6 +136,8 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.mod-pileup-to-features': 'Project modification pileups onto probe features with missing masks',
   'moonwater.bam-umi-stats': 'UMI family sizes and duplication',
   'moonwater.bam-cat': 'Concatenate BAMs without recompressing',
+  'moonwater.bam-merge': 'Merge sorted BAM shards deterministically',
+  'moonwater.bam-sort': 'Sort BAMs by coordinate or read name with bounded spill',
   'moonwater.bam-index': 'Build .bai and .csi indexes',
   'moonwater.vcf-stats': 'SNPs, indels, Ts/Tv, per chromosome',
   'moonwater.vcf-filter': 'Keep variants by FILTER, type, QUAL or contig',
@@ -168,6 +170,7 @@ export const TOOL_TASKS: Readonly<Record<string, string>> = {
   'moonwater.bam-redact': 'Strip identifying headers and read names from a BAM',
   'moonwater.mlp-infer': 'Run a small frozen neural network from .safetensors',
   'moonwater.linear-infer': 'Run a frozen masked linear, logistic or NNLS model from .safetensors',
+  'moonwater.tree-infer': 'Run a frozen random forest or GBDT ensemble from .safetensors',
 };
 
 /** Order of domains in the home page's index: the order a sequencing run meets them. */

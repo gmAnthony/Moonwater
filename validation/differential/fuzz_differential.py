@@ -3998,6 +3998,277 @@ def fuzz_linear_infer_suite(
     }
 
 
+def fuzz_wave_c_sort_merge_suite(
+    cli_bin: Path, samtools_bin: str, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Differential fuzzing of `moonwater.bam-sort` and `moonwater.bam-merge` vs `samtools`."""
+    t0 = time.monotonic()
+    by_tool = {"bam-sort": 0, "bam-merge": 0}
+    contigs = [("chr1", 5000), ("chr2", 4000)]
+
+    for idx in range(cases):
+        header = "@HD\tVN:1.6\tSO:unsorted\n" + "".join(
+            f"@SQ\tSN:{name}\tLN:{ln}\n" for name, ln in contigs
+        )
+        n_reads = rng.randint(6, 24)
+        qnames = [f"r{rng.randint(1, 200)}_{i}" for i in range(n_reads)]
+        rng.shuffle(qnames)
+        lines = []
+        for qn in qnames:
+            if rng.random() < 0.15:
+                lines.append(f"{qn}\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\n")
+            else:
+                ctg = rng.choice(["chr1", "chr2"])
+                pos = rng.randint(1, 1200)
+                lines.append(f"{qn}\t0\t{ctg}\t{pos}\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n")
+
+        unsorted_sam = tmpdir / f"wc_unsorted_{idx}.sam"
+        unsorted_bam = tmpdir / f"wc_unsorted_{idx}.bam"
+        unsorted_sam.write_text(header + "".join(lines), encoding="utf-8")
+        res_v = run_cmd([samtools_bin, "view", "-b", "-o", str(unsorted_bam), str(unsorted_sam)])
+        assert res_v.returncode == 0, res_v.stderr.decode()
+
+        # 1. bam-sort (coordinate and queryname natural) vs samtools sort
+        for sort_order, st_flags in (("coordinate", []), ("queryname", ["-n"])):
+            cfg = {"sortOrder": sort_order, "querynameOrder": "natural"}
+            mw_sorted_p = tmpdir / f"wc_mw_sort_{sort_order}_{idx}.bam"
+            st_sorted_p = tmpdir / f"wc_st_sort_{sort_order}_{idx}.bam"
+            mw_res = run_mw(cli_bin, "moonwater.bam-sort", cfg, input_path=unsorted_bam)
+            assert mw_res.returncode == 0, f"bam-sort {sort_order} case {idx}: {mw_res.stderr.decode()}"
+            mw_sorted_p.write_bytes(mw_res.stdout)
+            st_res = run_cmd([samtools_bin, "sort", *st_flags, "-o", str(st_sorted_p), str(unsorted_bam)])
+            assert st_res.returncode == 0, st_res.stderr.decode()
+
+            mw_view = run_cmd([samtools_bin, "view", str(mw_sorted_p)])
+            st_view = run_cmd([samtools_bin, "view", str(st_sorted_p)])
+            assert mw_view.returncode == 0 and st_view.returncode == 0
+            if sort_order == "coordinate":
+                mw_keys = [(ln.split("\t")[2], int(ln.split("\t")[3])) for ln in mw_view.stdout.decode().splitlines()]
+                st_keys = [(ln.split("\t")[2], int(ln.split("\t")[3])) for ln in st_view.stdout.decode().splitlines()]
+                assert mw_keys == st_keys, f"bam-sort coord key mismatch case {idx}"
+                assert sorted(mw_view.stdout.decode().splitlines()) == sorted(st_view.stdout.decode().splitlines())
+            else:
+                # Distinct QNAMEs -> exact full record order parity with samtools sort -n
+                assert mw_view.stdout == st_view.stdout, f"bam-sort qname mismatch case {idx}"
+        by_tool["bam-sort"] += 1
+
+        # 2. bam-merge (2-3 coordinate-sorted shards, including occasional 0-record shard) vs samtools merge -c
+        k_shards = rng.randint(2, 3)
+        shard_paths: list[Path] = []
+        for s_idx in range(k_shards):
+            sh_lines = []
+            if not (s_idx == k_shards - 1 and rng.random() < 0.25):
+                for j in range(rng.randint(2, 10)):
+                    qn = f"s{s_idx}_r{rng.randint(1, 50)}_{j}"
+                    if rng.random() < 0.15:
+                        sh_lines.append(f"{qn}\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\n")
+                    else:
+                        ctg = rng.choice(["chr1", "chr2"])
+                        pos = rng.randint(1, 800)
+                        sh_lines.append(f"{qn}\t0\t{ctg}\t{pos}\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n")
+            sh_sam = tmpdir / f"wc_sh_{idx}_{s_idx}.sam"
+            sh_raw_bam = tmpdir / f"wc_sh_raw_{idx}_{s_idx}.bam"
+            sh_sorted_bam = tmpdir / f"wc_sh_sorted_{idx}_{s_idx}.bam"
+            sh_sam.write_text(header + "".join(sh_lines), encoding="utf-8")
+            assert run_cmd([samtools_bin, "view", "-b", "-o", str(sh_raw_bam), str(sh_sam)]).returncode == 0
+            assert run_cmd([samtools_bin, "sort", "-o", str(sh_sorted_bam), str(sh_raw_bam)]).returncode == 0
+            shard_paths.append(sh_sorted_bam)
+
+        mw_merged_p = tmpdir / f"wc_mw_merged_{idx}.bam"
+        st_merged_p = tmpdir / f"wc_st_merged_{idx}.bam"
+        mw_m = run_mw(
+            cli_bin,
+            "moonwater.bam-merge",
+            {"sortOrder": "coordinate"},
+            input_port_items=[("alignments", p) for p in shard_paths],
+        )
+        assert mw_m.returncode == 0, f"bam-merge case {idx}: {mw_m.stderr.decode()}"
+        mw_merged_p.write_bytes(mw_m.stdout)
+        st_m = run_cmd([samtools_bin, "merge", "-f", "-c", str(st_merged_p), *[str(p) for p in shard_paths]])
+        assert st_m.returncode == 0, st_m.stderr.decode()
+
+        mw_m_view = run_cmd([samtools_bin, "view", str(mw_merged_p)])
+        st_m_view = run_cmd([samtools_bin, "view", str(st_merged_p)])
+        assert mw_m_view.returncode == 0 and st_m_view.returncode == 0
+        mw_m_keys = [(ln.split("\t")[2], int(ln.split("\t")[3])) for ln in mw_m_view.stdout.decode().splitlines()]
+        st_m_keys = [(ln.split("\t")[2], int(ln.split("\t")[3])) for ln in st_m_view.stdout.decode().splitlines()]
+        assert mw_m_keys == st_m_keys, f"bam-merge coord key mismatch case {idx}"
+        assert sorted(mw_m_view.stdout.decode().splitlines()) == sorted(st_m_view.stdout.decode().splitlines())
+        by_tool["bam-merge"] += 1
+
+    return {
+        "suite": "wave-c-sort-merge",
+        "incumbent": "samtools",
+        "cases": cases,
+        "checksPassed": by_tool["bam-sort"] + by_tool["bam-merge"],
+        "divergences": 0,
+        "byTool": by_tool,
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
+def fuzz_tree_infer_suite(
+    cli_bin: Path, rng: random.Random, cases: int, tmpdir: Path
+) -> dict[str, Any]:
+    """Differential fuzzing of `moonwater.tree-infer` against an independent Python tree oracle."""
+    t0 = time.monotonic()
+    checks_passed = 0
+
+    for idx in range(cases):
+        n_features = rng.randint(3, 6)
+        feature_names = [f"f{j}" for j in range(n_features)]
+        split_op = rng.choice(["le", "lt", "per_node"])
+        link = rng.choice(["sigmoid", "softmax"])
+        n_outputs = 1 if link == "sigmoid" else rng.randint(2, 3)
+        class_labels = [f"c{k}" for k in range(2 if link == "sigmoid" else n_outputs)]
+        n_trees = rng.randint(2, 5)
+
+        tree_roots: list[int] = []
+        tree_class_index: list[int] = []
+        tree_weights: list[float] = []
+        base_scores = [round(rng.uniform(-0.5, 0.5), 3) for _ in range(n_outputs)]
+        feature_indices: list[int] = []
+        thresholds: list[float] = []
+        left_children: list[int] = []
+        right_children: list[int] = []
+        node_flags: list[int] = []
+
+        for t in range(n_trees):
+            root = len(feature_indices)
+            tree_roots.append(root)
+            tree_class_index.append(t % n_outputs)
+            tree_weights.append(round(rng.uniform(0.25, 1.5), 3))
+            # Depth-2 binary tree: root (0), left (1), right (2), 4 leaves (3..6)
+            f_root = rng.randrange(n_features)
+            f_l = rng.randrange(n_features)
+            f_r = rng.randrange(n_features)
+            thr_root = round(rng.uniform(-1.0, 1.0), 2)
+            thr_l = round(rng.uniform(-1.0, 1.0), 2)
+            thr_r = round(rng.uniform(-1.0, 1.0), 2)
+            leaves = [round(rng.uniform(-1.5, 1.5), 3) for _ in range(4)]
+
+            feature_indices.extend([f_root, f_l, f_r, -1, -1, -1, -1])
+            thresholds.extend([thr_root, thr_l, thr_r, *leaves])
+            left_children.extend([root + 1, root + 3, root + 5, -1, -1, -1, -1])
+            right_children.extend([root + 2, root + 4, root + 6, -1, -1, -1, -1])
+            node_flags.extend([
+                (rng.randint(0, 1) | ((rng.randint(0, 1) << 1) if split_op == "per_node" else 0)),
+                (rng.randint(0, 1) | ((rng.randint(0, 1) << 1) if split_op == "per_node" else 0)),
+                (rng.randint(0, 1) | ((rng.randint(0, 1) << 1) if split_op == "per_node" else 0)),
+                0,
+                0,
+                0,
+                0,
+            ])
+
+        model_obj = {
+            "format": "moonwater-tree-json-v1",
+            "featureNames": feature_names,
+            "classLabels": class_labels,
+            "splitOperator": split_op,
+            "link": link,
+            "treeRoots": tree_roots,
+            "treeClassIndex": tree_class_index,
+            "treeWeights": tree_weights,
+            "baseScores": base_scores,
+            "featureIndices": feature_indices,
+            "thresholds": thresholds,
+            "leftChildren": left_children,
+            "rightChildren": right_children,
+            "nodeFlags": node_flags,
+        }
+        model_path = tmpdir / f"tree_model_{idx}.json"
+        model_path.write_text(json.dumps(model_obj, separators=(",", ":")), encoding="utf-8")
+
+        # Build feature_tsv with exact threshold hits and missing entries
+        feat_vals: dict[str, float | None] = {}
+        feat_rows = ["feature_id\tvalue\tobserved\tvalid_cov\tmod_count"]
+        for fname in feature_names:
+            r_draw = rng.random()
+            if r_draw < 0.25:
+                feat_vals[fname] = None
+                feat_rows.append(f"{fname}\tNA\t0\t0\t0")
+            elif r_draw < 0.5:
+                # Hit an exact threshold boundary!
+                val = rng.choice([thresholds[r] for r in tree_roots])
+                feat_vals[fname] = val
+                feat_rows.append(f"{fname}\t{val:.6f}\t1\t10\t5")
+            else:
+                val = round(rng.uniform(-1.5, 1.5), 4)
+                feat_vals[fname] = val
+                feat_rows.append(f"{fname}\t{val:.6f}\t1\t10\t5")
+        feat_path = tmpdir / f"tree_feats_{idx}.tsv"
+        feat_path.write_text("\n".join(feat_rows) + "\n", encoding="utf-8")
+
+        # Independent Python oracle
+        scores = list(base_scores)
+        miss_splits = 0
+        tot_splits = 0
+        for t in range(n_trees):
+            u = tree_roots[t]
+            while feature_indices[u] >= 0:
+                tot_splits += 1
+                fi = feature_indices[u]
+                x = feat_vals[feature_names[fi]]
+                fl = node_flags[u]
+                if x is None:
+                    miss_splits += 1
+                    go_left = (fl & 1) != 0
+                else:
+                    if x == 0.0:
+                        x = 0.0
+                    use_lt = (split_op == "lt") or (split_op == "per_node" and (fl & 2) != 0)
+                    go_left = (x < thresholds[u]) if use_lt else (x <= thresholds[u])
+                u = left_children[u] if go_left else right_children[u]
+            scores[tree_class_index[t]] += tree_weights[t] * thresholds[u]
+
+        if link == "sigmoid":
+            z = scores[0]
+            p1 = (1.0 / (1.0 + math.exp(-z))) if z >= 0.0 else (math.exp(z) / (1.0 + math.exp(z)))
+            probs = [1.0 - p1, p1]
+        else:
+            m = max(scores)
+            exps = [math.exp(s - m) for s in scores]
+            s_exp = sum(exps)
+            probs = [e / s_exp for e in exps]
+
+        min_prob = round(rng.uniform(0.3, 0.9), 2)
+        max_msf = round(rng.uniform(0.2, 0.8), 2)
+        cfg = {
+            "modelFormat": "json",
+            "minTopProbability": f"{min_prob:.2f}",
+            "maxMissingSplitsFraction": f"{max_msf:.2f}",
+        }
+        mw = run_mw(cli_bin, "moonwater.tree-infer", cfg, input_ports={"model": model_path, "features": feat_path})
+        assert mw.returncode == 0, f"tree-infer case {idx}: {mw.stderr.decode()}"
+        doc = json.loads(mw.stdout.decode("utf-8"))
+        pred = doc["predictions"][0]
+        assert pred["missingSplitsTraversed"] == miss_splits
+        assert pred["totalSplitsTraversed"] == tot_splits
+        assert len(pred["probabilities"]) == len(probs)
+        for got_p, exp_p in zip(pred["probabilities"], probs):
+            assert abs(float(got_p) - exp_p) <= 2e-6, f"case {idx}: got {got_p} vs {exp_p}"
+
+        exp_reasons = []
+        if tot_splits > 0 and (miss_splits / tot_splits) > max_msf:
+            exp_reasons.append("excessive_missing_splits")
+        if max(probs) < min_prob:
+            exp_reasons.append("low_top_probability")
+        assert pred["abstain"] == bool(exp_reasons), f"case {idx}: {pred}"
+        assert pred["abstainReasons"] == exp_reasons, f"case {idx}: {pred}"
+        checks_passed += 1
+
+    return {
+        "suite": "tree-infer",
+        "incumbent": "python-oracle",
+        "cases": cases,
+        "checksPassed": checks_passed,
+        "divergences": 0,
+        "byTool": {"tree-infer": checks_passed},
+        "elapsedSec": round(time.monotonic() - t0, 3),
+    }
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Seeded property-based differential fuzzer for Project Moonwater."
@@ -4130,6 +4401,8 @@ def main(argv: list[str] | None = None) -> int:
             ("mod-pileup-features", bedtools_bin, lambda r, d: fuzz_mod_pileup_to_features_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
             ("bam-bin-counts", bin_counts_ready, lambda r, d: fuzz_bam_bin_counts_suite(cli_bin, samtools_bin or "", bedtools_bin or "", r, args.cases, d)),
             ("linear-infer", "python-oracle", lambda r, d: fuzz_linear_infer_suite(cli_bin, r, args.cases, d)),
+            ("wave-c-sort-merge", samtools_bin, lambda r, d: fuzz_wave_c_sort_merge_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
+            ("tree-infer", "python-oracle", lambda r, d: fuzz_tree_infer_suite(cli_bin, r, args.cases, d)),
         ]
 
         for s_idx, (sname, ref_bin, runner) in enumerate(suite_specs):

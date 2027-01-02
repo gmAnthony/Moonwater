@@ -1,0 +1,413 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.tree-infer",
+      "version": "0.1.0"
+    },
+    "name": "Frozen decision-tree ensemble inference",
+    "summary": "Tier B zero-dependency frozen axis-aligned decision-tree ensemble runner (GBDT & vector-leaf random forests in safetensors or canonical JSON, exact <=/< splits, explicit default_left NA routing, embedded modelSha256, 5 abstention gates; zero clinical weights shipped; ADR-0039).",
+    "domain": "inference",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "inference",
+      "decision-tree",
+      "gbdt",
+      "random-forest",
+      "safetensors",
+      "methylation",
+      "abstention",
+      "multi-input",
+      "streaming",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "model",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.safetensors-v1"
+      },
+      {
+        "name": "features",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.feature-table-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "predictions",
+        "type": {
+          "id": "moonwater.tree-infer.predictions",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.predictions-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.tree-infer.0.1.0",
+    "configSchemaRef": "schema.moonwater.tree-infer.v1",
+    "resolvedDefaults": {
+      "format": "feature_tsv",
+      "linkOverride": null,
+      "maxMissingSplitsFraction": null,
+      "minObservedFeatures": null,
+      "minObservedFraction": null,
+      "minTopMargin": null,
+      "minTopProbability": null,
+      "missingFeaturePolicy": "route_default",
+      "modelFormat": "safetensors",
+      "sampleId": "sample_1",
+      "treatNanAsMissing": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.tree-infer.0.1.0",
+    "title": "Frozen decision-tree ensemble inference 0.1.0",
+    "whenToUse": "Use it to evaluate user-supplied frozen axis-aligned decision-tree ensembles (XGBoost, LightGBM, or scikit-learn GBDTs and random forests exported to safetensors or canonical JSON) over sparse methylation feature tables (moonwater.mod-pileup-to-features) or wide TSV matrices with explicit missing-value routing and deterministic abstention gates.",
+    "whenNotToUse": "Do not use it for model training, categorical bitset/oblique splits, ONNX graphs, or clinical diagnosis without independent laboratory validation; Project Moonwater ships zero clinical model weights.",
+    "assumptions": [
+      "Input port model is a valid moonwater.tree-ensemble.v1 safetensors binary (or moonwater-tree-json-v1 JSON when modelFormat is json) with explicit split_operator (le, lt, or per_node) and strictly topologically ordered acyclic nodes (left_child > u, right_child > u); cycles, non-finite values, or reserved node_flags bits fail closed with exit code 2.",
+      "Output JSON always embeds modelSha256 (FIPS 180-4 SHA-256 of raw model bytes) and scientificValidation: not-provided.",
+      "Unobserved features (observed == 0 or NA/./empty) route deterministically via node_flags bit 0x01 (default_left) under missingFeaturePolicy=route_default and increment missingSplitsTraversed, or fail closed under missingFeaturePolicy=reject.",
+      "Literal NaN/Inf/-Inf tokens fail closed with non_finite_feature (exit code 2) by default; setting treatNanAsMissing=true maps literal NaN (never Inf) to missing.",
+      "Triggered abstention gates exit with code 0 and emit abstain: true, predictedClass: null, predictedIndex: null, and abstainReasons[] in canonical gate order while preserving rawScores, probabilities, and split coverage metrics (ADR-0039)."
+    ],
+    "limitations": [
+      "Tier B additive frozen-model primitive only; zero clinical weights shipped (scientificValidation: not-provided).",
+      "Shipped core has 0 external dependencies (pure Rust std only), #![forbid(unsafe_code)], and 0 WASM host imports."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/tree-infer-v1.md",
+        "note": "Approved contract for moonwater.tree-infer 0.1.0 (ADR-0039)."
+      },
+      {
+        "label": "docs/decisions/0039-goal-6-phase-6-2-frozen-tree-inference.md",
+        "note": "ADR-0039 recording accepted Goal 6 Phase 6.2 frozen decision-tree ensemble inference contracts."
+      },
+      {
+        "label": "validation/tree-infer/verify_reference.py",
+        "note": "Independent pure-Python oracle verifying GBDT sigmoid/lt, 5 abstention gates, vector-leaf random forest mean_proba/le, canonical JSON models, and safetensors SHA-256."
+      }
+    ],
+    "complexity": {
+      "summary": "Topologically verifies flat tree node arrays once on model EOF, then evaluates each sample in strictly ascending tree order",
+      "time": "O(B_m + N + S * (D + T * H))",
+      "space": "O(N + D)",
+      "variables": [
+        "B_m = model bytes",
+        "N = total flat tree nodes",
+        "T = tree count",
+        "H = maximum tree depth",
+        "S = evaluated sample count",
+        "D = model feature count"
+      ],
+      "note": "Frees raw model bytes on end_port(\"model\") before streaming features row-by-row."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "model",
+          "role": "materialize-index"
+        },
+        {
+          "port": "features",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Drain model (.safetensors or canonical JSON) to EOF first, then stream features (TSV) in 256 KiB chunks."
+    },
+    "markdown": "Additive zero-dependency frozen axis-aligned decision-tree ensemble runner (`moonwater-tree-infer`, ADR-0039).\n\n- **Exact upstream split parity**: explicit `le` (`scikit-learn` / `LightGBM`), `lt` (`XGBoost`), or `per_node` predicates with `-0.0` normalization and per-node `default_left` missing-value routing.\n- **Scalar & vector leaves**: supports GBDT (`sigmoid`, `softmax`, `identity`) and zero-duplication multi-class random forests (`mean_proba` via `leaf_values` + `leaf_indices`).\n- **Auditable 5-gate abstention**: exits `0` with `abstain: true`, `predictedClass: null`, and explicit `abstainReasons[]` while preserving `rawScores`, `probabilities`, and `missingSplitsTraversed`.\n- **Zero clinical weights shipped**: synthetic toy fixtures only (`scientificValidation: \"not-provided\"`)."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.tree-infer.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "modelFormat",
+        "kind": "enum",
+        "values": [
+          "safetensors",
+          "json"
+        ],
+        "default": "safetensors"
+      },
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": [
+          "feature_tsv",
+          "wide_tsv"
+        ],
+        "default": "feature_tsv"
+      },
+      {
+        "name": "linkOverride",
+        "kind": "unsupported",
+        "construct": "nullable-string",
+        "note": "Optional link override (identity, sigmoid, softmax, mean_proba); null uses model-declared link.",
+        "default": null
+      },
+      {
+        "name": "missingFeaturePolicy",
+        "kind": "enum",
+        "values": [
+          "route_default",
+          "reject"
+        ],
+        "default": "route_default"
+      },
+      {
+        "name": "treatNanAsMissing",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "sampleId",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "default": "sample_1"
+      },
+      {
+        "name": "minObservedFeatures",
+        "kind": "unsupported",
+        "construct": "nullable-integer",
+        "note": "Minimum observed model features required before abstaining.",
+        "default": null
+      },
+      {
+        "name": "minObservedFraction",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Minimum observed feature fraction in [0.0, 1.0] required before abstaining.",
+        "default": null
+      },
+      {
+        "name": "maxMissingSplitsFraction",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Maximum fraction of traversed tree splits that may hit missing features in [0.0, 1.0] before abstaining.",
+        "default": null
+      },
+      {
+        "name": "minTopProbability",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Minimum top class probability in [0.0, 1.0] required before abstaining (classification link modes).",
+        "default": null
+      },
+      {
+        "name": "minTopMargin",
+        "kind": "unsupported",
+        "construct": "nullable-decimal-string",
+        "note": "Minimum probability margin between top-1 and top-2 classes in [0.0, 1.0] before abstaining (classification link modes).",
+        "default": null
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.inference.safetensors-v1",
+      "summary": "HuggingFace safetensors binary containing little-endian tensors; NaN/Inf weights, truncated headers, and invalid offsets fail closed."
+    },
+    {
+      "id": "semantic.inference.feature-table-v1",
+      "summary": "Plain-text tab-separated feature table (feature_tsv from mod-pileup-to-features or headered wide_tsv) with explicit missing-feature masking."
+    },
+    {
+      "id": "semantic.inference.predictions-v1",
+      "summary": "Canonical JSON prediction report with embedded modelSha256, abstention gates, and scientificValidation: not-provided."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.tree-infer.predictions",
+      "version": "1",
+      "name": "moonwater.tree-infer.predictions",
+      "summary": "Canonical JSON decision-tree ensemble prediction report emitted by moonwater.tree-infer v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.tree-infer-v1",
+    "markdown": "Run locally with `moonwater run moonwater.tree-infer --input-port model=demo-gbdt.safetensors --input-port features=features-observed.tsv`, or verify via `python3 validation/tree-infer/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.tree-infer-v1",
+    "version": "1",
+    "name": "tree-infer v1 independent oracle parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python oracle in validation/tree-infer/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/tree-infer/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-tree-infer-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_tree_infer_wasm.wasm",
+    "assetName": "moonwater_tree_infer_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.tree-infer-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-tree-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero external crates, zero host imports, ADR-0039). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-tree-infer-gbdt-sigmoid",
+      "label": "Binary sigmoid GBDT with strict-lt threshold boundary (synthetic toy ensemble)",
+      "inputPaths": {
+        "model": "fixtures/demo-gbdt.safetensors",
+        "features": "fixtures/features-observed.tsv"
+      },
+      "assetNames": {
+        "model": "demo-gbdt.safetensors",
+        "features": "features-observed.tsv"
+      },
+      "inputMediaTypes": {
+        "model": "application/octet-stream",
+        "features": "text/tab-separated-values"
+      },
+      "config": {
+        "format": "feature_tsv",
+        "linkOverride": null,
+        "maxMissingSplitsFraction": null,
+        "minObservedFeatures": null,
+        "minObservedFraction": null,
+        "minTopMargin": null,
+        "minTopProbability": null,
+        "missingFeaturePolicy": "route_default",
+        "modelFormat": "safetensors",
+        "sampleId": "sample_1",
+        "treatNanAsMissing": false
+      },
+      "expectedPath": "fixtures/expected-gbdt.json",
+      "expectedAssetName": "expected-gbdt.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-tree-infer-gbdt-sigmoid",
+        "detailsAssetName": "evidence-gbdt.json",
+        "referenceName": "python-oracle",
+        "referenceVersion": "python-3.12-stdlib",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified strict-lt boundary traversal (x == 0.5 routed right), deterministic f64 accumulation, stable sigmoid probability, and SHA-256 model binding against independent Python oracle. Synthetic toy fixture only."
+      }
+    },
+    {
+      "id": "ex-tree-infer-abstain",
+      "label": "Missing-value default_left routing with all five non-error abstention gates (synthetic toy ensemble)",
+      "inputPaths": {
+        "model": "fixtures/demo-gbdt.safetensors",
+        "features": "fixtures/features-missing.tsv"
+      },
+      "assetNames": {
+        "model": "demo-gbdt-abstain.safetensors",
+        "features": "features-missing.tsv"
+      },
+      "inputMediaTypes": {
+        "model": "application/octet-stream",
+        "features": "text/tab-separated-values"
+      },
+      "config": {
+        "format": "feature_tsv",
+        "linkOverride": null,
+        "maxMissingSplitsFraction": "0.5",
+        "minObservedFeatures": 3,
+        "minObservedFraction": "0.75",
+        "minTopMargin": "0.7",
+        "minTopProbability": "0.9",
+        "missingFeaturePolicy": "route_default",
+        "modelFormat": "safetensors",
+        "sampleId": "sample_1",
+        "treatNanAsMissing": false
+      },
+      "expectedPath": "fixtures/expected-abstain.json",
+      "expectedAssetName": "expected-abstain.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-tree-infer-abstain",
+        "detailsAssetName": "evidence-abstain.json",
+        "referenceName": "python-oracle",
+        "referenceVersion": "python-3.12-stdlib",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified per-node default_left NA routing, missingSplitsTraversed accounting, and all 5 canonical abstention reason codes exiting 0 with predictedClass=null against independent Python oracle. Synthetic toy fixture only."
+      }
+    },
+    {
+      "id": "ex-tree-infer-rf-vector-leaves",
+      "label": "Three-class vector-leaf random forest with mean_proba link on wide TSV (synthetic toy forest)",
+      "inputPaths": {
+        "model": "fixtures/demo-rf-vec.safetensors",
+        "features": "fixtures/wide-samples.tsv"
+      },
+      "assetNames": {
+        "model": "demo-rf-vec.safetensors",
+        "features": "wide-samples.tsv"
+      },
+      "inputMediaTypes": {
+        "model": "application/octet-stream",
+        "features": "text/tab-separated-values"
+      },
+      "config": {
+        "format": "wide_tsv",
+        "linkOverride": null,
+        "maxMissingSplitsFraction": null,
+        "minObservedFeatures": null,
+        "minObservedFraction": null,
+        "minTopMargin": null,
+        "minTopProbability": null,
+        "missingFeaturePolicy": "route_default",
+        "modelFormat": "safetensors",
+        "sampleId": "sample_1",
+        "treatNanAsMissing": false
+      },
+      "expectedPath": "fixtures/expected-rf.json",
+      "expectedAssetName": "expected-rf.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-tree-infer-rf-vector-leaves",
+        "detailsAssetName": "evidence-rf.json",
+        "referenceName": "python-oracle",
+        "referenceVersion": "python-3.12-stdlib",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified multi-class vector-leaf mean_proba averaging, le boundary traversal (x == 0.5 routed left), and wide_tsv NA routing against independent Python oracle. Synthetic toy fixture only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

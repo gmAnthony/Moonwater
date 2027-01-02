@@ -1,4 +1,5 @@
 import codecAndMetricsSource from '../../../formal/lean/Moonwater/CodecAndMetrics.lean?raw';
+import externalSortMergeSource from '../../../formal/lean/Moonwater/ExternalSortMerge.lean?raw';
 import genomicIndexSource from '../../../formal/lean/Moonwater/GenomicIndex.lean?raw';
 import intervalAlgebraSource from '../../../formal/lean/Moonwater/IntervalAlgebra.lean?raw';
 import modPileupMonoidSource from '../../../formal/lean/Moonwater/ModPileupMonoid.lean?raw';
@@ -6,6 +7,7 @@ import parallelBgzfSource from '../../../formal/lean/Moonwater/ParallelBgzf.lean
 import parallelMonoidSource from '../../../formal/lean/Moonwater/ParallelMonoid.lean?raw';
 import recipeDagSource from '../../../formal/lean/Moonwater/RecipeDag.lean?raw';
 import sequenceTransformsSource from '../../../formal/lean/Moonwater/SequenceTransforms.lean?raw';
+import treeInferenceSource from '../../../formal/lean/Moonwater/TreeInference.lean?raw';
 import vcfNormalizeSource from '../../../formal/lean/Moonwater/VcfNormalize.lean?raw';
 import verifyAxiomsSource from '../../../formal/lean/Moonwater/VerifyAxioms.lean?raw';
 import leanToolchainRaw from '../../../formal/lean/lean-toolchain?raw';
@@ -26,6 +28,8 @@ export type FormalModuleId =
   | 'ParallelBgzf'
   | 'SequenceTransforms'
   | 'CodecAndMetrics'
+  | 'ExternalSortMerge'
+  | 'TreeInference'
   | 'VerifyAxioms';
 
 export type FormalModule = {
@@ -755,12 +759,138 @@ const CODEC_AND_METRICS_MODULE: FormalModule = {
   ],
 };
 
+const EXTERNAL_SORT_MERGE_MODULE: FormalModule = {
+  id: 'ExternalSortMerge',
+  filename: 'ExternalSortMerge.lean',
+  repoPath: 'formal/lean/Moonwater/ExternalSortMerge.lean',
+  summary:
+    'Deterministic k-way BAM merge and bounded-spill external merge-sort (ADR-0038): adjacent monotonicity equivalence, SAMv1 §1.3 unplaced-after-mapped ordering, stable two-way & k-way merge sortedness/permutation/associativity, multi-pass fan-in equivalence, and spill-budget / fan-in / thread invariance.',
+  source: externalSortMergeSource,
+  lineCount: countLines(externalSortMergeSource),
+  tools: ['moonwater.bam-merge', 'moonwater.bam-sort'],
+  theorems: [
+    {
+      name: 'isSorted_iff_Sorted',
+      summary: 'Streaming adjacent-pair monotonicity check (prev_key ≤ curr_key) is equivalent to global Sorted.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'bamCoord_unplaced_after',
+      summary: 'SAMv1 §1.3 coordinate preorder places unplaced unmapped records (refId = none) strictly after all placed records.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'mergeTwo_perm',
+      summary: 'Two-way merge conserves exact multiset multiplicity (List.Perm (mergeTwo le xs ys) (xs ++ ys)).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mergeTwo_sorted',
+      summary: 'Two-way merge of two sorted lists under any TotalPreorder outputs a globally Sorted list.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mergeTwo_assoc',
+      summary: 'Stable two-way merge is strictly associative under any TotalPreorder.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'kwayMerge_sorted',
+      summary: 'k-way merge of individually sorted shards outputs a globally Sorted list.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'kwayMerge_perm',
+      summary: 'k-way merge preserves exact record multiplicity across all shards (List.Perm (kwayMerge ord shards) shards.flatten).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'kwayMerge_stable',
+      summary: 'k-way merge preserves exact (shard_index, in_shard_ordinal) stability within equal-key classes.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'multiPassMerge_eq_kwayMerge',
+      summary: 'Contiguous-group multi-pass merge with any fan-in F ≥ 2 is propositionally equal to single-pass kwayMerge.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'externalSort_correct',
+      summary: 'External merge-sort over any contiguous run partition and stable run sorter yields a sorted stable permutation.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'externalSort_spill_fanin_eq',
+      summary: 'Spill-budget, fan-in, and 1T == NT invariance: any two contiguous run partitions and fan-ins F₁, F₂ ≥ 2 produce propositionally equal output lists.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+  ],
+};
+
+const TREE_INFERENCE_MODULE: FormalModule = {
+  id: 'TreeInference',
+  filename: 'TreeInference.lean',
+  repoPath: 'formal/lean/Moonwater/TreeInference.lean',
+  summary:
+    'Frozen axis-aligned decision-tree ensemble inference (ADR-0039): exact x = threshold le/lt boundary semantics, topological acyclicity termination and bounds safety, default_left missing-value routing, unreferenced-feature invariance, and 5-gate abstention monotonicity.',
+  source: treeInferenceSource,
+  lineCount: countLines(treeInferenceSource),
+  tools: ['moonwater.tree-infer'],
+  theorems: [
+    {
+      name: 'splitOp_boundary_eq',
+      summary: 'Exact x = threshold predicate semantics: le routes left, lt routes right.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'topo_traverse_reaches_leaf',
+      summary: 'Every TopoWellFormed node array (u < left < n, u < right < n) reaches an in-bounds leaf in < n steps.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'traverseFuel_sufficient_eq',
+      summary: 'Traversal output is invariant once step fuel ≥ nodes.size - u.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'missing_feature_routes_default',
+      summary: 'Unobserved features deterministically follow defaultLeft and increment missingSplitsTraversed.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'traverseTree_unreferenced_feature_invariant',
+      summary: 'Single-tree leaf index and counters are invariant to modifying any feature unreferenced by the tree.',
+      axioms: [],
+    },
+    {
+      name: 'ensemble_eval_terminates_in_bounds',
+      summary: 'Whole-ensemble evaluation terminates with in-bounds leaves and missingSplits ≤ totalSplits ≤ n_trees * n_nodes.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'ensemble_unreferenced_feature_invariant',
+      summary: 'Whole-ensemble output is propositionally identical when modifying any feature outside referenced split features.',
+      axioms: [],
+    },
+    {
+      name: 'abstention_monotone',
+      summary: 'Tightening any of the 5 abstention thresholds (minObservedFeatures, minObservedFraction, maxMissingSplitsFraction, minTopProbability, minTopMargin) preserves abstain = true.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'abstention_all_missing_triggers',
+      summary: 'Zero-coverage null control: 0 observed features with positive minObservedFraction always triggers abstain = true.',
+      axioms: ['propext'],
+    },
+  ],
+};
+
 const VERIFY_AXIOMS_MODULE: FormalModule = {
   id: 'VerifyAxioms',
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all nine formal proof libraries and printing #print axioms for all 103 headline theorems across all 55 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all eleven formal proof libraries and printing #print axioms for all 123 headline theorems across all 58 catalog tools to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -796,6 +926,8 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bam-filter',
     'moonwater.bam-index',
     'moonwater.bam-cat',
+    'moonwater.bam-merge',
+    'moonwater.bam-sort',
     'moonwater.fasta-index',
     'moonwater.tabix-index',
     'moonwater.vcf-concat',
@@ -819,6 +951,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.mod-pileup-to-features',
     'moonwater.bam-bin-counts',
     'moonwater.linear-infer',
+    'moonwater.tree-infer',
   ],
   theorems: [],
 };
@@ -833,6 +966,8 @@ export const FORMAL_MODULES: readonly FormalModule[] = [
   PARALLEL_BGZF_MODULE,
   SEQUENCE_TRANSFORMS_MODULE,
   CODEC_AND_METRICS_MODULE,
+  EXTERNAL_SORT_MERGE_MODULE,
+  TREE_INFERENCE_MODULE,
   VERIFY_AXIOMS_MODULE,
 ];
 
@@ -1282,6 +1417,40 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
     theorems: selectTheorems(CODEC_AND_METRICS_MODULE, [
       'linearInfer_masked_dot_zero_unobserved',
       'linearInfer_abstention_mono',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-merge': {
+    module: EXTERNAL_SORT_MERGE_MODULE,
+    theorems: selectTheorems(EXTERNAL_SORT_MERGE_MODULE, [
+      'isSorted_iff_Sorted',
+      'bamCoord_unplaced_after',
+      'kwayMerge_sorted',
+      'kwayMerge_perm',
+      'kwayMerge_stable',
+      'multiPassMerge_eq_kwayMerge',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-sort': {
+    module: EXTERNAL_SORT_MERGE_MODULE,
+    theorems: selectTheorems(EXTERNAL_SORT_MERGE_MODULE, [
+      'bamCoord_unplaced_after',
+      'externalSort_correct',
+      'externalSort_spill_fanin_eq',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.tree-infer': {
+    module: TREE_INFERENCE_MODULE,
+    theorems: selectTheorems(TREE_INFERENCE_MODULE, [
+      'splitOp_boundary_eq',
+      'topo_traverse_reaches_leaf',
+      'missing_feature_routes_default',
+      'ensemble_eval_terminates_in_bounds',
+      'ensemble_unreferenced_feature_invariant',
+      'abstention_monotone',
+      'abstention_all_missing_triggers',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },

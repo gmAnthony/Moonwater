@@ -3970,7 +3970,11 @@ fn port_forbids_gzip_decompress(tool_id: &str, port_name: &str) -> bool {
         (tool_id, port_name),
         ("moonwater.bam-depth", "alignments")
             | ("moonwater.bam-allele-counts", "alignments")
+            | ("moonwater.bam-bin-counts", "alignments")
+            | ("moonwater.bam-longread-qc", "alignments")
             | ("moonwater.mlp-infer", "model")
+            | ("moonwater.linear-infer", "model")
+            | ("moonwater.tree-infer", "model")
             | ("moonwater.gzip-decompress", _)
             | ("moonwater.bam-stats", _)
             | ("moonwater.bam-umi-stats", _)
@@ -3979,6 +3983,9 @@ fn port_forbids_gzip_decompress(tool_id: &str, port_name: &str) -> bool {
             | ("moonwater.bam-cat", _)
             | ("moonwater.bam-filter", _)
             | ("moonwater.bam-index", _)
+            | ("moonwater.bam-merge", _)
+            | ("moonwater.bam-sort", _)
+            | ("moonwater.bam-time-slice", _)
             | ("moonwater.bcf-to-vcf", _)
     )
 }

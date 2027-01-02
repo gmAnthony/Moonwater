@@ -1,0 +1,82 @@
+{
+  "baseScores": [
+    0.0
+  ],
+  "classLabels": [
+    "synthetic_neg",
+    "synthetic_pos"
+  ],
+  "exporter": "moonwater-byow-tree-export/0.1.0",
+  "featureIndices": [
+    0,
+    -1,
+    1,
+    -1,
+    -1,
+    2,
+    -1,
+    -1
+  ],
+  "featureNames": [
+    "cg0001",
+    "cg0002",
+    "cg0003",
+    "cg0004"
+  ],
+  "format": "moonwater-tree-json-v1",
+  "leftChildren": [
+    1,
+    -1,
+    3,
+    -1,
+    -1,
+    6,
+    -1,
+    -1
+  ],
+  "link": "sigmoid",
+  "nodeFlags": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0
+  ],
+  "rightChildren": [
+    2,
+    -1,
+    4,
+    -1,
+    -1,
+    7,
+    -1,
+    -1
+  ],
+  "sourceFramework": "synthetic-gbdt",
+  "splitOperator": "lt",
+  "thresholds": [
+    0.5,
+    -1.5,
+    0.75,
+    0.5,
+    2.0,
+    0.5,
+    -0.5,
+    1.0
+  ],
+  "treeClassIndex": [
+    0,
+    0
+  ],
+  "treeRoots": [
+    0,
+    5
+  ],
+  "treeWeights": [
+    1.0,
+    1.0
+  ]
+}

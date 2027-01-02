@@ -128,6 +128,30 @@ import Moonwater
 #print axioms Moonwater.CodecAndMetrics.linearInfer_masked_dot_zero_unobserved
 #print axioms Moonwater.CodecAndMetrics.linearInfer_abstention_mono
 
+-- ExternalSortMerge (`bam-merge`, `bam-sort`, ADR-0038 §3.4)
+#print axioms Moonwater.ExternalSortMerge.isSorted_iff_Sorted
+#print axioms Moonwater.ExternalSortMerge.bamCoord_unplaced_after
+#print axioms Moonwater.ExternalSortMerge.mergeTwo_perm
+#print axioms Moonwater.ExternalSortMerge.mergeTwo_sorted
+#print axioms Moonwater.ExternalSortMerge.mergeTwo_assoc
+#print axioms Moonwater.ExternalSortMerge.kwayMerge_sorted
+#print axioms Moonwater.ExternalSortMerge.kwayMerge_perm
+#print axioms Moonwater.ExternalSortMerge.kwayMerge_stable
+#print axioms Moonwater.ExternalSortMerge.multiPassMerge_eq_kwayMerge
+#print axioms Moonwater.ExternalSortMerge.externalSort_correct
+#print axioms Moonwater.ExternalSortMerge.externalSort_spill_fanin_eq
+
+-- TreeInference (`tree-infer`, ADR-0039 §3.5)
+#print axioms Moonwater.TreeInference.splitOp_boundary_eq
+#print axioms Moonwater.TreeInference.topo_traverse_reaches_leaf
+#print axioms Moonwater.TreeInference.traverseFuel_sufficient_eq
+#print axioms Moonwater.TreeInference.missing_feature_routes_default
+#print axioms Moonwater.TreeInference.traverseTree_unreferenced_feature_invariant
+#print axioms Moonwater.TreeInference.ensemble_eval_terminates_in_bounds
+#print axioms Moonwater.TreeInference.ensemble_unreferenced_feature_invariant
+#print axioms Moonwater.TreeInference.abstention_monotone
+#print axioms Moonwater.TreeInference.abstention_all_missing_triggers
+
 
 
 

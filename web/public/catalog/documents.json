@@ -38,12 +38,20 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.bam-merge",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bam-redact",
       "defaultVersion": "1.0.0"
+    },
+    {
+      "id": "moonwater.bam-sort",
+      "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.bam-stats",
@@ -183,6 +191,10 @@
     },
     {
       "id": "moonwater.tabix-index",
+      "defaultVersion": "0.1.0"
+    },
+    {
+      "id": "moonwater.tree-infer",
       "defaultVersion": "0.1.0"
     },
     {
@@ -789,6 +801,67 @@
       "markdown": "Single-pass streaming long-read & adaptive-sampling enrichment QC (`moonwater-bam-longread-qc`, ADR-0036).\n\n- **Exact N50 / N90 & yield thresholds**: zero-approximation hybrid histogram matching `moonwater.seq-stats`.\n- **Phasing & enrichment**: counts `HP:i:` / `PS:i:` haplotype tags and computes exact BED3+ on-target vs. off-target read-length enrichment (`baseEnrichmentRatio`).\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: streams multi-GB BAMs in browser Web Workers with 0 host imports."
     },
     {
+      "id": "doc.moonwater.bam-merge.0.1.0",
+      "title": "BAM deterministic k-way merger 0.1.0",
+      "whenToUse": "Use it to merge multiple independently coordinate-sorted or queryname-sorted BGZF BAM files—such as per-lane short-read BAMs, per-flowcell ONT aligned BAMs, or external-sort run shards—into a single globally sorted deterministic BGZF BAM in native CLI, WASI, or zero-upload browser WASM (OPFS).",
+      "whenNotToUse": "Do not feed unsorted BAMs (rejected fail-closed with `unsorted_bam`, exit code 2; run `moonwater.bam-sort` first). For non-overlapping or unaligned BAMs where zero-recompression concatenation suffices, prefer `moonwater.bam-cat`.",
+      "assumptions": [
+        "Every input shard is a valid SAMv1 §4.1 BGZF-compressed or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream.",
+        "Every shard must declare a compatible `@HD SO:` tag (or omit `@HD` / declare `SO:unknown`) and contain monotonically non-decreasing records under the configured `sortOrder`; out-of-order records fail closed with `unsorted_bam` (exit code 2).",
+        "Under `refDictPolicy=\"strict\"`, all shards must share the exact binary `@SQ` `(SN, LN)` dictionary in identical `ref_id` order; mismatches fail closed with `header_sq_mismatch`.",
+        "Under `rgCollisionPolicy=\"reject\"`, byte-identical `@RG` lines are deduplicated and conflicting `@RG` lines sharing an `ID:` fail closed with `header_read_group_conflict`.",
+        "Under `pgCollisionPolicy=\"deduplicate_or_suffix\"`, identical `@PG` lines are deduplicated and colliding `@PG ID:` entries are deterministically suffixed with `.s<shard_idx>`.",
+        "Equal sort keys break ties stably by `(shard_index, in_shard_ordinal)`; unplaced unmapped records (`ref_id == -1`) sort strictly after all placed records (`ref_id >= 0`).",
+        "Valid 0-record (header-only) shards are accepted after header validation."
+      ],
+      "limitations": [
+        "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012/ADR-0031 pure-Rust flate2 (`miniz_oxide` + `crc32fast`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0038.",
+        "Experimental 0.1.0 release (`scientificValidation` is `not-provided`)."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-merge-v1.md",
+          "note": "Explicit 0.1.0 contract for moonwater.bam-merge (ADR-0038)."
+        },
+        {
+          "label": "docs/decisions/0038-goal-5-wave-c-bam-merge-and-bounded-spill-bam-sort.md",
+          "note": "ADR-0038 recording deterministic k-way BAM merge, bounded-spill external BAM sort, and zero-host-import OPFS state machines."
+        },
+        {
+          "label": "validation/bam-merge/verify_reference.py",
+          "note": "Live differential verification against samtools merge 1.19.2 and fan-in / target invariance checks."
+        }
+      ],
+      "complexity": {
+        "summary": "Streaming k-way min-heap merge in O(N log K) time and O(K * 64 KiB) RAM with deterministic multi-pass contiguous-group reduction when K > maxMergeFanIn",
+        "time": "O(N log K + B_in + B_out)",
+        "space": "O(min(K, F) * 64 KiB + H)",
+        "variables": [
+          "N = total alignment records across all K shards",
+          "K = number of input BAM shards",
+          "F = maxMergeFanIn (default 64, minimum 2)",
+          "H = merged SAM header text bytes",
+          "B_in, B_out = input and output BAM stream bytes"
+        ],
+        "note": "Supports both moonwater-stream-v2 variadic push (for bounded inputs) and the zero-host-import demand-paged merge ABI (`mw_merge_begin` / `mw_merge_step` / `mw_merge_push_shard`) for arbitrarily large browser OPFS shards."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "lockstep-stream"
+          }
+        ],
+        "emission": "incremental-records",
+        "pipelineBreaker": false,
+        "volumeProfile": "preserving",
+        "computeWeight": "heavy",
+        "hostGuidance": "For large browser shards, drive the zero-host-import demand-paged merge exports (`mw_merge_begin`, `mw_merge_step`, `mw_merge_push_shard`, `mw_merge_end_shard`) with 64 KiB OPFS/File slices."
+      },
+      "markdown": "Deterministic streaming k-way SAMv1 BGZF BAM merger (`moonwater-bam-merge`, ADR-0038).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds strictly on `moonwater-bamio` (0 C dependencies, 0 WASM host imports `{}`).\n- **Fail-closed monotonicity & header validation**: verifies every record's sort order (`unsorted_bam`), `@HD SO:` compatibility, strict `@SQ` dictionary equality, `@RG` conflict rejection, and deterministic `@PG` `.s<shard_idx>` disambiguation.\n- **Exact cross-target & fan-in invariance**: produces bit-for-bit identical output BAM bytes across `maxMergeFanIn >= 2`, `threads >= 1`, native CLI, `wasm32-wasip1`, and browser WASM."
+    },
+    {
       "id": "doc.moonwater.bam-mod-pileup.1.0.0",
       "title": "BAM base-modification pileup 1.0.0",
       "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 §4.2 BAM files carrying SAMv1 §1.7 MM:Z:/ML:B:C (or legacy Mm:Z:/Ml:B:C) base-modification tags, combine one or more requested modification codes per read/position (for example [\"m\"] for 5mC or [\"m\",\"h\"] for 5mC+5hmC), project calls through CIGAR alignments (including CG:B,I long CIGARs) onto exact 0-based genomic coordinates, and emit 8-column BED3+ TSV that pipes directly into moonwater.bed-map.",
@@ -905,6 +978,65 @@
         "hostGuidance": "Streams BAM records in 256 KiB reads and emits deterministic 65,280-byte BGZF blocks incrementally on every push; never buffers full alignment streams in RAM."
       },
       "markdown": "Deterministic streaming SAMv1 §4.2 BAM PHI redactor (`moonwater-bam-redact`, ADR-0017 Pillar 2).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Alignment-level PHI scrubbing**: scrubs `@RG` (`ID`/`SM`/`LB`/`PU`/`CN`/`DS`), `@PG` (`CL` command paths, `ID`/`PP`), drops `@CO` comments, hashes `QNAME` via keyed `SplitMix64` (preserving mate-pair linkage in $O(1)$ RAM), scrambles `A/C/G/T` sequence nibbles while preserving `=`/`N`/CIGAR/`QUAL`, and filters aux tags through a fail-closed structural allowlist.\n- **Browser-ready streaming**: implements `moonwater-stream-v1 [\"alignments\"]`, enabling clinics to locally redact multi-GB clinical BAMs offline before sharing structural bug reproducers."
+    },
+    {
+      "id": "doc.moonwater.bam-sort.0.1.0",
+      "title": "BAM bounded-spill external sorter 0.1.0",
+      "whenToUse": "Use it to sort unsorted or differently ordered BGZF/gzip SAMv1 BAM alignments into coordinate order (for indexing, depth, or pileup) or queryname order (natural or lexicographical) in bounded RAM across native CLI, WASI, and zero-upload browser WASM (OPFS).",
+      "whenNotToUse": "Do not feed plain-text SAM, CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2). If you already have multiple independently sorted BAM shards, prefer `moonwater.bam-merge` directly.",
+      "assumptions": [
+        "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream starting with decompressed magic BAM\\x01.",
+        "Coordinate order sorts by `(ref_id_rank, pos)` where `ref_id >= 0` maps to `ref_id as u32` and unplaced unmapped records (`ref_id == -1`) map to `u32::MAX` (strictly after all placed records per SAMv1 §1.3).",
+        "Queryname order defaults to `querynameOrder=\"natural\"` (SAMv1 `SS:queryname:natural` / `samtools sort -n` `strnum_cmp`), with explicit opt-in `querynameOrder=\"lexicographical\"` (strict unsigned UTF-8 byte order).",
+        "Equal sort keys preserve exact input record order stably, guaranteeing byte-for-byte invariance across `maxMemoryBytes`, `maxMergeFanIn`, `spillCompressionLevel`, and `threads`.",
+        "`@HD` `SO:` is updated to `coordinate` or `queryname` (with `SS:queryname:<natural|lexicographical>` in queryname mode and stale `GO:`/`SS:` removed), while `@SQ`, `@RG`, `@PG`, and `@CO` lines are preserved verbatim."
+      ],
+      "limitations": [
+        "Optional format adapter reusing moonwater-bamio and moonwater-bam-merge (ADR-0004/ADR-0012/ADR-0031 pure-Rust flate2 `miniz_oxide` + `crc32fast`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0038.",
+        "Experimental 0.1.0 release (`scientificValidation` is `not-provided`)."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-sort-v1.md",
+          "note": "Explicit 0.1.0 contract for moonwater.bam-sort (ADR-0038)."
+        },
+        {
+          "label": "docs/decisions/0038-goal-5-wave-c-bam-merge-and-bounded-spill-bam-sort.md",
+          "note": "ADR-0038 recording deterministic bounded-spill external BAM sort and zero-host-import OPFS spill architecture."
+        },
+        {
+          "label": "validation/bam-sort/verify_reference.py",
+          "note": "Live differential verification against samtools sort 1.19.2 and spill-budget / fan-in / thread invariance suite."
+        }
+      ],
+      "complexity": {
+        "summary": "Bounded-memory external merge sort in O(N log N) time and O(maxMemoryBytes) RAM with zero-spill fast path for inputs fitting in one run",
+        "time": "O(N log N + B_in + B_out)",
+        "space": "O(min(B_raw, M) + H)",
+        "variables": [
+          "N = total alignment records in input BAM",
+          "B_raw = total decompressed alignment record bytes",
+          "M = maxMemoryBytes execution setting (default 256 MiB native, 32 MiB browser, min 64 KiB)",
+          "H = SAM header text bytes",
+          "B_in, B_out = input and output compressed BAM bytes"
+        ],
+        "note": "Uses a zero-spill fast path when all records fit in M; otherwise spills sorted runs to FsSpillStore (native RAII temp dir) or browser OPFS via zero-host-import `mw_sort_begin` / `mw_sort_push` / `mw_sort_ack_spill` / `mw_sort_finish` and merges runs via moonwater.bam-merge."
+      },
+      "dataFlow": {
+        "memoryClass": "full-reference-or-sort",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "materialize-all"
+          }
+        ],
+        "emission": "on-port-eof",
+        "pipelineBreaker": true,
+        "volumeProfile": "preserving",
+        "computeWeight": "heavy",
+        "hostGuidance": "For multi-gigabyte browser BAM sorting, drive the zero-host-import spill-sort exports (`mw_sort_begin`, `mw_sort_push`, `mw_sort_ack_spill`, `mw_sort_finish`) into OPFS and merge spilled runs via `moonwater-bam-merge-wasm`."
+      },
+      "markdown": "Deterministic bounded-memory external merge sorter for SAMv1 BGZF BAM files (`moonwater-bam-sort`, ADR-0038).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds strictly on `moonwater-bamio` and `moonwater-bam-merge` (0 C dependencies, 0 WASM host imports `{}`).\n- **Guaranteed spill-budget & thread invariance**: stable `(sort_key, input_ordinal)` ordering plus contiguous-group multi-pass merge produces bit-for-bit identical output BAM bytes regardless of `maxMemoryBytes`, `maxMergeFanIn`, `spillCompressionLevel`, or `threads`.\n- **Differential parity with `samtools sort 1.19.2`**: supports coordinate and queryname (`natural` `strnum_cmp` and `lexicographical`) modes, unplaced unmapped records, and `CG:B,I` long CIGARs."
     },
     {
       "id": "doc.moonwater.bam-stats.1.0.0",
@@ -2885,6 +3017,70 @@
       "markdown": "Single-pass streaming BGZF Tabix (`.tbi`) and CSIv1 (`.csi`) indexer for coordinate-sorted VCF, BED, and GFF3/GTF (`moonwater-tabix-index`, ADR-0033).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds directly on `moonwater-bamio` / `moonwater-bgzf` with zero C dependencies and zero WASM host imports.\n- **Full `htslib`/`tabix` & `moonwater slice` compatibility**: supports `vcf` (including symbolic `<DEL>`/`<DUP>`/`<INV>`/`<CNV>` `INFO/END`), `bed` (`TBX_UCSC` 0-based half-open), and `gff` (1-based closed), in both `.tbi` and `.csi` formats.\n- **Fail-closed verification**: rejects non-BGZF streams, unsorted records, re-introduced chromosomes, and coordinates exceeding the `.tbi` $2^{29}$ limit."
     },
     {
+      "id": "doc.moonwater.tree-infer.0.1.0",
+      "title": "Frozen decision-tree ensemble inference 0.1.0",
+      "whenToUse": "Use it to evaluate user-supplied frozen axis-aligned decision-tree ensembles (XGBoost, LightGBM, or scikit-learn GBDTs and random forests exported to safetensors or canonical JSON) over sparse methylation feature tables (moonwater.mod-pileup-to-features) or wide TSV matrices with explicit missing-value routing and deterministic abstention gates.",
+      "whenNotToUse": "Do not use it for model training, categorical bitset/oblique splits, ONNX graphs, or clinical diagnosis without independent laboratory validation; Project Moonwater ships zero clinical model weights.",
+      "assumptions": [
+        "Input port model is a valid moonwater.tree-ensemble.v1 safetensors binary (or moonwater-tree-json-v1 JSON when modelFormat is json) with explicit split_operator (le, lt, or per_node) and strictly topologically ordered acyclic nodes (left_child > u, right_child > u); cycles, non-finite values, or reserved node_flags bits fail closed with exit code 2.",
+        "Output JSON always embeds modelSha256 (FIPS 180-4 SHA-256 of raw model bytes) and scientificValidation: not-provided.",
+        "Unobserved features (observed == 0 or NA/./empty) route deterministically via node_flags bit 0x01 (default_left) under missingFeaturePolicy=route_default and increment missingSplitsTraversed, or fail closed under missingFeaturePolicy=reject.",
+        "Literal NaN/Inf/-Inf tokens fail closed with non_finite_feature (exit code 2) by default; setting treatNanAsMissing=true maps literal NaN (never Inf) to missing.",
+        "Triggered abstention gates exit with code 0 and emit abstain: true, predictedClass: null, predictedIndex: null, and abstainReasons[] in canonical gate order while preserving rawScores, probabilities, and split coverage metrics (ADR-0039)."
+      ],
+      "limitations": [
+        "Tier B additive frozen-model primitive only; zero clinical weights shipped (scientificValidation: not-provided).",
+        "Shipped core has 0 external dependencies (pure Rust std only), #![forbid(unsafe_code)], and 0 WASM host imports."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/tree-infer-v1.md",
+          "note": "Approved contract for moonwater.tree-infer 0.1.0 (ADR-0039)."
+        },
+        {
+          "label": "docs/decisions/0039-goal-6-phase-6-2-frozen-tree-inference.md",
+          "note": "ADR-0039 recording accepted Goal 6 Phase 6.2 frozen decision-tree ensemble inference contracts."
+        },
+        {
+          "label": "validation/tree-infer/verify_reference.py",
+          "note": "Independent pure-Python oracle verifying GBDT sigmoid/lt, 5 abstention gates, vector-leaf random forest mean_proba/le, canonical JSON models, and safetensors SHA-256."
+        }
+      ],
+      "complexity": {
+        "summary": "Topologically verifies flat tree node arrays once on model EOF, then evaluates each sample in strictly ascending tree order",
+        "time": "O(B_m + N + S * (D + T * H))",
+        "space": "O(N + D)",
+        "variables": [
+          "B_m = model bytes",
+          "N = total flat tree nodes",
+          "T = tree count",
+          "H = maximum tree depth",
+          "S = evaluated sample count",
+          "D = model feature count"
+        ],
+        "note": "Frees raw model bytes on end_port(\"model\") before streaming features row-by-row."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "model",
+            "role": "materialize-index"
+          },
+          {
+            "port": "features",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "moderate",
+        "hostGuidance": "Drain model (.safetensors or canonical JSON) to EOF first, then stream features (TSV) in 256 KiB chunks."
+      },
+      "markdown": "Additive zero-dependency frozen axis-aligned decision-tree ensemble runner (`moonwater-tree-infer`, ADR-0039).\n\n- **Exact upstream split parity**: explicit `le` (`scikit-learn` / `LightGBM`), `lt` (`XGBoost`), or `per_node` predicates with `-0.0` normalization and per-node `default_left` missing-value routing.\n- **Scalar & vector leaves**: supports GBDT (`sigmoid`, `softmax`, `identity`) and zero-duplication multi-class random forests (`mean_proba` via `leaf_values` + `leaf_indices`).\n- **Auditable 5-gate abstention**: exits `0` with `abstain: true`, `predictedClass: null`, and explicit `abstainReasons[]` while preserving `rawScores`, `probabilities`, and `missingSplitsTraversed`.\n- **Zero clinical weights shipped**: synthetic toy fixtures only (`scientificValidation: \"not-provided\"`)."
+    },
+    {
       "id": "doc.moonwater.vcf-bed-intersect.1.0.0",
       "title": "VCF × BED interval intersect 1.0.0",
       "whenToUse": "Use it to restrict plain-text VCF 4.x variants to a clinical gene panel or capture BED3+ target set (mode=keep) or remove variants overlapping a blacklist BED3+ mask (mode=exclude), while automatically rejecting silent chromosome-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT/M) before they silently produce empty or unfiltered output. Enable opt-in `useSvEnd: true` to expand symbolic/SV `INFO/END` spans and test both local and mate breakends of VCF 4.x `BND` records.",
@@ -3955,6 +4151,66 @@
       ]
     },
     {
+      "id": "schema.moonwater.bam-merge.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "sortOrder",
+          "kind": "enum",
+          "values": [
+            "coordinate",
+            "queryname"
+          ],
+          "default": "coordinate"
+        },
+        {
+          "name": "querynameOrder",
+          "kind": "enum",
+          "values": [
+            "natural",
+            "lexicographical"
+          ],
+          "default": "natural"
+        },
+        {
+          "name": "refDictPolicy",
+          "kind": "enum",
+          "values": [
+            "strict"
+          ],
+          "default": "strict"
+        },
+        {
+          "name": "rgCollisionPolicy",
+          "kind": "enum",
+          "values": [
+            "reject"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "pgCollisionPolicy",
+          "kind": "enum",
+          "values": [
+            "deduplicate_or_suffix"
+          ],
+          "default": "deduplicate_or_suffix"
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bam-mod-pileup.v1",
       "version": "1",
       "fields": [
@@ -4053,6 +4309,42 @@
             "keep_all"
           ],
           "default": "strip_identifying"
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bam-sort.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "sortOrder",
+          "kind": "enum",
+          "values": [
+            "coordinate",
+            "queryname"
+          ],
+          "default": "coordinate"
+        },
+        {
+          "name": "querynameOrder",
+          "kind": "enum",
+          "values": [
+            "natural",
+            "lexicographical"
+          ],
+          "default": "natural"
         },
         {
           "name": "compressionLevel",
@@ -5491,6 +5783,93 @@
           "name": "requireBgzfEof",
           "kind": "boolean",
           "default": false
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.tree-infer.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "modelFormat",
+          "kind": "enum",
+          "values": [
+            "safetensors",
+            "json"
+          ],
+          "default": "safetensors"
+        },
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "feature_tsv",
+            "wide_tsv"
+          ],
+          "default": "feature_tsv"
+        },
+        {
+          "name": "linkOverride",
+          "kind": "unsupported",
+          "construct": "nullable-string",
+          "note": "Optional link override (identity, sigmoid, softmax, mean_proba); null uses model-declared link.",
+          "default": null
+        },
+        {
+          "name": "missingFeaturePolicy",
+          "kind": "enum",
+          "values": [
+            "route_default",
+            "reject"
+          ],
+          "default": "route_default"
+        },
+        {
+          "name": "treatNanAsMissing",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "sampleId",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "default": "sample_1"
+        },
+        {
+          "name": "minObservedFeatures",
+          "kind": "unsupported",
+          "construct": "nullable-integer",
+          "note": "Minimum observed model features required before abstaining.",
+          "default": null
+        },
+        {
+          "name": "minObservedFraction",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Minimum observed feature fraction in [0.0, 1.0] required before abstaining.",
+          "default": null
+        },
+        {
+          "name": "maxMissingSplitsFraction",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Maximum fraction of traversed tree splits that may hit missing features in [0.0, 1.0] before abstaining.",
+          "default": null
+        },
+        {
+          "name": "minTopProbability",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Minimum top class probability in [0.0, 1.0] required before abstaining (classification link modes).",
+          "default": null
+        },
+        {
+          "name": "minTopMargin",
+          "kind": "unsupported",
+          "construct": "nullable-decimal-string",
+          "note": "Minimum probability margin between top-1 and top-2 classes in [0.0, 1.0] before abstaining (classification link modes).",
+          "default": null
         }
       ]
     },
@@ -9292,6 +9671,12 @@
       "note": "Cross-checked byte-for-byte against an independent pure-Python oracle and live samtools/bedtools overlap verification in validation/bam-longread-qc/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.bam-merge-v1",
+      "version": "1",
+      "name": "bam-merge v1 k-way merge & differential samtools merge suite",
+      "note": "Verifies coordinate and queryname k-way merging, stable shard tie-breaking, header validation, fail-closed unsorted rejection, multi-pass fan-in invariance, and live samtools merge 1.19.2 parity. Component conformance only."
+    },
+    {
       "id": "suite.bam-mod-pileup-v1",
       "version": "1",
       "name": "bam-mod-pileup v1 independent SAMv1 MM/ML oracle suite",
@@ -9302,6 +9687,12 @@
       "version": "1",
       "name": "bam-redact v1 PHI-scrubbing and samtools round-trip suite",
       "note": "Verified with live samtools quickcheck/view, zero-sentinel PHI leakage assertions, chunk-boundary invariance, and native/WASM byte-for-byte parity in validation/bam-redact/verify_reference.py. Component conformance only."
+    },
+    {
+      "id": "suite.bam-sort-v1",
+      "version": "1",
+      "name": "bam-sort v1 external merge-sort & differential samtools sort suite",
+      "note": "Cross-checked against live samtools sort 1.19.2 across coordinate and queryname modes, plus spill-budget, fan-in, and thread invariance in validation/bam-sort/verify_reference.py. Component conformance only."
     },
     {
       "id": "suite.bam-stats-v1",
@@ -9514,6 +9905,12 @@
       "note": "Verified against live htslib tabix 1.19 across VCF, BED, and GFF3/GTF in both .tbi and .csi formats (270/270 live region-query round-trips + moonwater-bamio::index slicing + chunk invariance). Component conformance only."
     },
     {
+      "id": "suite.tree-infer-v1",
+      "version": "1",
+      "name": "tree-infer v1 independent oracle parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python oracle in validation/tree-infer/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.vcf-bed-intersect-v1",
       "version": "1",
       "name": "vcf-bed-intersect v1 independent reference suite",
@@ -9606,12 +10003,20 @@
       "summary": "Release build of moonwater-bam-longread-qc-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0036). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bam-merge-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-merge-wasm for wasm32-unknown-unknown (moonwater-stream-v2 + additive demand-paged merge ABI, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0038). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-mod-pileup-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-redact-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.bam-sort-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-sort-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1 + additive OPFS spill-sort ABI, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0038). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-stats-wasm.1.0.0",
@@ -9752,6 +10157,10 @@
     {
       "id": "manifest.tabix-index-wasm.0.1.0",
       "summary": "Release build of moonwater-tabix-index-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0033). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.tree-infer-wasm.0.1.0",
+      "summary": "Release build of moonwater-tree-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero external crates, zero host imports, ADR-0039). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-bed-intersect-wasm.1.0.0",
@@ -10087,6 +10496,12 @@
       "summary": "Exact canonical JSON summary emitted by moonwater.seq-stats v1.0.0."
     },
     {
+      "id": "moonwater.tree-infer.predictions",
+      "version": "1",
+      "name": "moonwater.tree-infer.predictions",
+      "summary": "Canonical JSON decision-tree ensemble prediction report emitted by moonwater.tree-infer v0.1.0."
+    },
+    {
       "id": "moonwater.vcf-concordance.report",
       "version": "1",
       "name": "moonwater.vcf-concordance.report",
@@ -10143,12 +10558,20 @@
       "markdown": "Run locally with `moonwater run moonwater.bam-longread-qc --config '{\"minMapq\":20}' --input-port alignments=sample.bam --input-port targets=targets.bed`, or verify via `python3 validation/bam-longread-qc/verify_reference.py`."
     },
     {
+      "id": "doc.command.bam-merge-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-merge -- shard1.bam shard2.bam -o merged.bam` or `moonwater run moonwater.bam-merge --input-port alignments=shard1.bam --input-port alignments=shard2.bam --output merged.bam`, or verify via `python3 validation/bam-merge/verify_reference.py`."
+    },
+    {
       "id": "doc.command.bam-mod-pileup-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-mod-pileup -- sample-mods.bam` or `moonwater run moonwater.bam-mod-pileup --config '{\"base\":\"C\",\"modCodes\":[\"m\"]}' --input sample-mods.bam`, or verify via `python3 validation/bam-mod-pileup/verify_reference.py`."
     },
     {
       "id": "doc.command.bam-redact-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-redact -- --seed 20261215 sample-phi.bam > redacted.bam` or `moonwater run moonwater.bam-redact --config '{\"seed\":20261215}' --input sample-phi.bam --output redacted.bam`, or verify via `python3 validation/bam-redact/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bam-sort-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-sort -- unsorted.bam -o sorted.bam` or `moonwater run moonwater.bam-sort --config '{\"sortOrder\":\"coordinate\"}' --input unsorted.bam --output sorted.bam`, or verify via `python3 validation/bam-sort/verify_reference.py`."
     },
     {
       "id": "doc.command.bam-stats-v1",
@@ -10289,6 +10712,10 @@
     {
       "id": "doc.command.tabix-index-v1",
       "markdown": "Run locally with `cargo run -p moonwater-tabix-index -- --config '{\"preset\":\"vcf\"}' sample.vcf.gz > sample.vcf.gz.tbi` or `moonwater run moonwater.tabix-index --config '{\"preset\":\"vcf\"}' --input sample.vcf.gz --output sample.vcf.gz.tbi`, or verify via `python3 validation/tabix-index/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.tree-infer-v1",
+      "markdown": "Run locally with `moonwater run moonwater.tree-infer --input-port model=demo-gbdt.safetensors --input-port features=features-observed.tsv`, or verify via `python3 validation/tree-infer/verify_reference.py`."
     },
     {
       "id": "doc.command.vcf-bed-intersect-v1",
@@ -12308,6 +12735,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.bam-merge",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
       },
@@ -12317,6 +12751,13 @@
       "subject": {
         "id": "moonwater.bam-redact",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bam-sort",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },
@@ -12561,6 +13002,13 @@
     {
       "subject": {
         "id": "moonwater.tabix-index",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.tree-infer",
         "version": "0.1.0"
       },
       "state": "not-provided"

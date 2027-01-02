@@ -71,12 +71,24 @@ test('inspects all ten Lean 4 proof files on /about/validation/formal with GitHu
   await expect(codecSource).toBeVisible();
   await expect(codecSource).toContainText('theorem vcfConcordance_f1_bounds');
 
+  // Switch to ExternalSortMerge.lean
+  await proofTabs.getByRole('tab', { name: 'ExternalSortMerge.lean' }).click();
+  const sortMergeSource = page.getByLabel('Lean 4 proof source for ExternalSortMerge.lean');
+  await expect(sortMergeSource).toBeVisible();
+  await expect(sortMergeSource).toContainText('theorem externalSort_spill_fanin_eq');
+
+  // Switch to TreeInference.lean
+  await proofTabs.getByRole('tab', { name: 'TreeInference.lean' }).click();
+  const treeSource = page.getByLabel('Lean 4 proof source for TreeInference.lean');
+  await expect(treeSource).toBeVisible();
+  await expect(treeSource).toContainText('theorem abstention_monotone');
+
   // Switch to VerifyAxioms.lean
   await proofTabs.getByRole('tab', { name: 'VerifyAxioms.lean' }).click();
   const axiomsSource = page.getByLabel('Lean 4 proof source for VerifyAxioms.lean');
   await expect(axiomsSource).toBeVisible();
   await expect(axiomsSource).toContainText('#print axioms');
-  await expect(proofTabs).toContainText('103 / 103 theorems audited');
+  await expect(proofTabs).toContainText('123 / 123 theorems audited');
 });
 
 test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normalize validation tab and expands source', async ({ page }) => {

@@ -129,6 +129,20 @@
       "proved": true
     },
     {
+      "id": "moonwater.bam-merge",
+      "name": "bam-merge",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 8,
+      "oracle": "validation/bam-merge/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "name": "bam-mod-pileup",
       "domain": "alignments",
@@ -153,6 +167,20 @@
         "samtools"
       ],
       "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.bam-sort",
+      "name": "bam-sort",
+      "domain": "alignments",
+      "maturity": "experimental",
+      "unitTests": 6,
+      "oracle": "validation/bam-sort/verify_reference.py",
+      "crossCheck": [
+        "samtools"
+      ],
+      "inDifferentialSuite": false,
       "fuzzed": true,
       "proved": true
     },
@@ -647,6 +675,18 @@
         "tabix"
       ],
       "inDifferentialSuite": true,
+      "fuzzed": true,
+      "proved": true
+    },
+    {
+      "id": "moonwater.tree-infer",
+      "name": "tree-infer",
+      "domain": "inference",
+      "maturity": "experimental",
+      "unitTests": 7,
+      "oracle": "validation/tree-infer/verify_reference.py",
+      "crossCheck": [],
+      "inDifferentialSuite": false,
       "fuzzed": true,
       "proved": true
     },

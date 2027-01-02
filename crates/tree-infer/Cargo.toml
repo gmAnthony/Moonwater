@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-tree-infer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-dependency deterministic frozen decision-tree ensemble inference microtool (ADR-0039)."
+
+[lib]
+name = "moonwater_tree_infer"
+
+[[bin]]
+name = "moonwater-tree-infer"
+path = "src/main.rs"
+
+# Strictly zero external dependencies (pure Rust std only).
+[dependencies]

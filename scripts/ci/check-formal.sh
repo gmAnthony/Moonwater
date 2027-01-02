@@ -33,6 +33,8 @@ PROOF_FILES=(
   "$LEAN_DIR/Moonwater/ParallelBgzf.lean"
   "$LEAN_DIR/Moonwater/SequenceTransforms.lean"
   "$LEAN_DIR/Moonwater/CodecAndMetrics.lean"
+  "$LEAN_DIR/Moonwater/ExternalSortMerge.lean"
+  "$LEAN_DIR/Moonwater/TreeInference.lean"
 )
 
 if grep -nE '\b(sorry|admit|partial)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' "${PROOF_FILES[@]}"; then
@@ -177,6 +179,26 @@ required_theorems = [
     "Moonwater.CodecAndMetrics.bamBinCounts_short_long_disjoint_bound",
     "Moonwater.CodecAndMetrics.linearInfer_masked_dot_zero_unobserved",
     "Moonwater.CodecAndMetrics.linearInfer_abstention_mono",
+    "Moonwater.ExternalSortMerge.isSorted_iff_Sorted",
+    "Moonwater.ExternalSortMerge.bamCoord_unplaced_after",
+    "Moonwater.ExternalSortMerge.mergeTwo_perm",
+    "Moonwater.ExternalSortMerge.mergeTwo_sorted",
+    "Moonwater.ExternalSortMerge.mergeTwo_assoc",
+    "Moonwater.ExternalSortMerge.kwayMerge_sorted",
+    "Moonwater.ExternalSortMerge.kwayMerge_perm",
+    "Moonwater.ExternalSortMerge.kwayMerge_stable",
+    "Moonwater.ExternalSortMerge.multiPassMerge_eq_kwayMerge",
+    "Moonwater.ExternalSortMerge.externalSort_correct",
+    "Moonwater.ExternalSortMerge.externalSort_spill_fanin_eq",
+    "Moonwater.TreeInference.splitOp_boundary_eq",
+    "Moonwater.TreeInference.topo_traverse_reaches_leaf",
+    "Moonwater.TreeInference.traverseFuel_sufficient_eq",
+    "Moonwater.TreeInference.missing_feature_routes_default",
+    "Moonwater.TreeInference.traverseTree_unreferenced_feature_invariant",
+    "Moonwater.TreeInference.ensemble_eval_terminates_in_bounds",
+    "Moonwater.TreeInference.ensemble_unreferenced_feature_invariant",
+    "Moonwater.TreeInference.abstention_monotone",
+    "Moonwater.TreeInference.abstention_all_missing_triggers",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

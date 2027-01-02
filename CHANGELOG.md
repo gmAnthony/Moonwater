@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] — 2027-01-01
+
+Consolidated **`v1.8.0`** release (**ADR-0031** – **ADR-0039**), completing
+**Goals 4, 5, and 6** and shipping **58 microtools across 9 domains** (**44
+`released` frozen at `1.0.0`** under ADR-0015, ADR-0023, ADR-0024, and ADR-0035
++ **14 `experimental` at `0.1.0`** across Goal 5 Waves A–C and Goal 6 Phases
+6.1–6.2 under ADR-0033, ADR-0036, ADR-0037, ADR-0038, and ADR-0039), **19
+curated recipes** (**17 `released` at `1.0.0`** + **2 `experimental` at
+`0.1.0`**), **48 zero-host-import streaming WebAssembly modules** (`45`
+`moonwater-stream-v1` + `3` variadic `moonwater-stream-v2`), **123
+machine-checked Lean 4 specification theorems** covering `58/58` catalog tools
+(`0` `sorry`, `0` custom axioms), and continuous live-incumbent differential
+verification across `10` pinned community reference tools. Every tool and recipe
+retains `scientificValidation: "not-provided"` (zero clinical weights shipped).
+
+### Added
+
+- **Goal 4 (`1.0.0` Graduation & Continuous Verification — ADR-0031, ADR-0032, ADR-0034, ADR-0035):**
+  - Graduated `moonwater.bam-cat`, `moonwater.bam-index`, and `recipes/bam-cat-and-index.json` to **`1.0.0` (`released`)** with `>= 100 MiB` benchmark evidence (`44/44` baseline tools & `17/17` baseline recipes frozen at `1.0.0`).
+  - Extracted shared pure-Rust `moonwater-bgzf` crate (**ADR-0031**) and expanded live incumbent differential verification (`validation/*/verify_reference.py`), multi-seed randomized differential fuzzing (`validation/differential/fuzz_differential.py`), equivariance/invariance suites, and scheduled CI verification (`.github/workflows/differential-verification.yml`).
+- **Goal 5 Wave A (Indexing & Interval/VCF Glue — ADR-0033):**
+  - Shipped `moonwater.bed-subtract@0.1.0`, `moonwater.fasta-index@0.1.0`, `moonwater.tabix-index@0.1.0`, `moonwater.vcf-concat@0.1.0`, and `moonwater.vcf-query@0.1.0` with `-wasm` streaming targets and live `bedtools`/`samtools`/`tabix`/`bcftools` reference oracles.
+- **Goal 5 Wave B (Real-Time Long-Read & Phasing QC — ADR-0036):**
+  - Shipped `moonwater.bam-time-slice@0.1.0`, `moonwater.bam-longread-qc@0.1.0`, and `moonwater.vcf-phase-stats@0.1.0` with `-wasm` streaming targets, live `samtools`/`bcftools` oracles, and audited Nextflow (`nf-core` DSL2), Snakemake 8+, and WDL 1.0 workflow modules (`examples/workflows/`).
+- **Goal 5 Wave C (External-Spill Alignment Sort & Merge — ADR-0038):**
+  - Shipped `moonwater.bam-merge@0.1.0` (deterministic k-way coordinate/queryname BAM merge with `strnum_cmp` natural order, fail-closed monotonicity checks, and multi-pass contiguous-group merge trees) and bounded-spill `moonwater.bam-sort@0.1.0` (RAII `FsSpillStore` on native + zero-host-import browser OPFS spill-sort / demand-paged merge ABI in `moonwater-wasm-abi` and `@moonwater/wasm`'s `runOpfsBamSort` / `runOpfsBamMerge`), verified bit-for-bit invariant across spill budgets, fan-in, threads, and native/WASM targets and cross-validated against live `samtools 1.19.2`.
+- **Goal 6 Phases 6.1–6.2 (Zero-Upload Edge Oncology Workbench & Additive BYOW Inference — ADR-0037, ADR-0039):**
+  - Shipped `moonwater.mod-pileup-to-features@0.1.0`, `moonwater.bam-bin-counts@0.1.0`, `moonwater.linear-infer@0.1.0` (masked linear/logistic/softmax + Lawson–Hanson active-set NNLS deconvolution + `examples/byow-linear-export/`), and `moonwater.tree-infer@0.1.0` (zero-dependency frozen axis-aligned GBDT / random-forest evaluator supporting `.safetensors` + canonical JSON, `le`/`lt`/`per_node` splits, `default_left` missing routing, scalar/vector leaves, all 5 non-error abstention gates, and `examples/byow-tree-export/`).
+  - Extended Phase E single-pass BAM fan-out fusion (`moonwater compile-recipe`), shipped 2 curated `0.1.0` experimental recipes (`recipes/longread-oncology-methylation-byow.json`, `recipes/shallow-wgs-cfdna-preflight.json`), added the 5-case Biological Null-Control Gauntlet (`validation/null-controls/run_null_controls.py`) and 10-parameter `0.5× / 2.0×` Constant-Sensitivity Ledger (`docs/constant-sensitivity-ledger.md`), and expanded Lean 4 formal verification to **123 theorems** (`ExternalSortMerge.lean` & `TreeInference.lean`).
+
 ## [1.7.0] — 2026-12-26
 
 Consolidated **`v1.7.0`** release (**ADR-0024** – **ADR-0030**), shipping **44

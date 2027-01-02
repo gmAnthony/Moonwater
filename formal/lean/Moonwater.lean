@@ -12,4 +12,6 @@ import Moonwater.GenomicIndex
 import Moonwater.ParallelBgzf
 import Moonwater.SequenceTransforms
 import Moonwater.CodecAndMetrics
+import Moonwater.ExternalSortMerge
+import Moonwater.TreeInference
 

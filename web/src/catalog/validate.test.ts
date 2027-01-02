@@ -53,9 +53,9 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.7.0 release snapshot with 44 released 1.0.0 tools, 11 experimental 0.1.0 Wave A–B & Goal 6 tools, and 17 released 1.0.0 recipes', async () => {
+  it('publishes official v1.8.0 release snapshot with 44 released 1.0.0 tools, 14 experimental 0.1.0 Goal 5–6 tools, and 19 curated recipes', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.snapshotId).toBe('v1.7.0');
+    expect(snapshot.snapshotId).toBe('v1.8.0');
 
     const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
     const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');
@@ -64,12 +64,15 @@ describe('shipped catalog', () => {
     expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
       'moonwater.bam-bin-counts@0.1.0',
       'moonwater.bam-longread-qc@0.1.0',
+      'moonwater.bam-merge@0.1.0',
+      'moonwater.bam-sort@0.1.0',
       'moonwater.bam-time-slice@0.1.0',
       'moonwater.bed-subtract@0.1.0',
       'moonwater.fasta-index@0.1.0',
       'moonwater.linear-infer@0.1.0',
       'moonwater.mod-pileup-to-features@0.1.0',
       'moonwater.tabix-index@0.1.0',
+      'moonwater.tree-infer@0.1.0',
       'moonwater.vcf-concat@0.1.0',
       'moonwater.vcf-phase-stats@0.1.0',
       'moonwater.vcf-query@0.1.0',
@@ -310,11 +313,11 @@ describe('catalog base URL helpers', () => {
     expect(() => catalogAssetUrl('https://example.test/a.wasm', '/')).toThrow(/Unsafe catalog path/);
   });
 
-  it('seals valid documentation.dataFlow profiles onto all 55 tools in public catalog', async () => {
+  it('seals valid documentation.dataFlow profiles onto all 58 tools in public catalog', async () => {
     type DocEntry = { id: string; dataFlow?: { inputPorts: Array<{ port: string }> } };
     type ToolEntry = { documentationRef: string; inputs: Array<{ name: string }> };
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.tools.length).toBe(55);
+    expect(snapshot.tools.length).toBe(58);
     const docs = (documents.documentation ?? []) as DocEntry[];
     const docById = new Map<string, DocEntry>(docs.map((doc) => [doc.id, doc]));
     for (const tool of snapshot.tools as ToolEntry[]) {
