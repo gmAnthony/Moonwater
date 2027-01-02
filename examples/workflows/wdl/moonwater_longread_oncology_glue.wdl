@@ -3,7 +3,7 @@ version 1.0
 # Project Moonwater — Long-Read & Oncology Glue Subworkflow (WDL 1.0)
 #
 # Composes six deterministic Moonwater Goal 5/6 tasks inside the signed GHCR
-# workflow OCI image (`ghcr.io/gmanthony/moonwater:1.7.0-workflow`) to replace
+# workflow OCI image (`ghcr.io/gmanthony/moonwater:1.8.0-workflow`) to replace
 # multi-container `samtools`/`bcftools`/`bedtools` glue steps bracketing
 # external Tier C basecallers, aligners, and empirical callers (`Dorado`,
 # `minimap2`, `DeepVariant`, `Mutect2`), emitting and offline-verifying
@@ -65,7 +65,7 @@ workflow MoonwaterLongreadOncologyGlue {
     String? linear_infer_min_top_probability
     String linear_infer_temperature = "1.0"
 
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   File resolved_cfdna_bam = select_first([cfdna_bam, longread_bam])
@@ -178,7 +178,7 @@ task BamLongreadQc {
     Int min_mapq = 0
     Int min_target_overlap_bp = 1
     Boolean require_bgzf_eof = false
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   String include_secondary_json = if include_secondary then "true" else "false"
@@ -225,7 +225,7 @@ task BamBinCounts {
     String paired_end_mode = "proper_first_in_pair"
     Boolean require_bgzf_eof = false
     String short_fragment_range_json = "[90,150]"
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   String require_eof_json = if require_bgzf_eof then "true" else "false"
@@ -265,7 +265,7 @@ task VcfPhaseStats {
     Boolean pass_only = true
     String? sample_name
     Boolean snp_only = false
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   String allow_implicit_json = if allow_implicit_chrom_block then "true" else "false"
@@ -310,7 +310,7 @@ task BamModPileup {
     Int min_valid_cov = 1
     Boolean primary_only = true
     Boolean require_bgzf_eof = false
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   String primary_only_json = if primary_only then "true" else "false"
@@ -350,7 +350,7 @@ task ModPileupToFeatures {
     Int min_valid_coverage = 1
     String missing_policy = "mask_and_emit_na"
     String output_format = "tsv"
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   command <<<
@@ -394,7 +394,7 @@ task LinearInfer {
     Int? min_observed_features
     String? min_top_probability
     String temperature = "1.0"
-    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   }
 
   String bias_tensor_json = if defined(bias_tensor) then "\"~{select_first([bias_tensor, ""])}\"" else "null"

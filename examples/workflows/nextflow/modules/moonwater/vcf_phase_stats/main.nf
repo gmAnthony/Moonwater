@@ -16,7 +16,7 @@ process MOONWATER_VCF_PHASE_STATS {
     tag "$meta.id"
     label 'process_single'
 
-    container 'ghcr.io/gmanthony/moonwater:1.7.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.8.0-workflow'
 
     input:
     tuple val(meta), path(vcf)

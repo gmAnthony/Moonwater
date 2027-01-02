@@ -4768,8 +4768,10 @@ def main() -> int:
             "bam-depth",
             "bam-filter",
             "bam-longread-qc",
+            "bam-merge",
             "bam-mod-pileup",
             "bam-redact",
+            "bam-sort",
             "bam-stats",
             "bam-time-slice",
             "bed-complement",
@@ -4802,6 +4804,7 @@ def main() -> int:
             "seq-stats",
             "seq-trim",
             "tabix-index",
+            "tree-infer",
             "vcf-bed-intersect",
             "vcf-concat",
             "vcf-concordance",
@@ -8694,6 +8697,191 @@ def main() -> int:
                         reps,
                         note="Masked F64 linear/softmax inference (moonwater-abi-v2, non-clinical).",
                         input_ports={"features": li_tsv_path, "model": li_model_path},
+                    )
+                )
+
+        # --- moonwater.bam-merge (Goal 5 Wave C, ADR-0038) ---
+        if "bam-merge" in selected:
+            bin_bm = native_dir / "moonwater-bam-merge"
+            bin_bs_prep = native_dir / "moonwater-bam-sort"
+            bm_sorted_shard = tmp_dir / "bam_merge_sorted_shard.bam"
+            subprocess.run(
+                [str(bin_bs_prep), "--sort-order", "coordinate", "-o", str(bm_sorted_shard), str(bam_path)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            bm_shard_bytes = bm_sorted_shard.stat().st_size
+            bm_meta = {
+                "records": bam_meta["records"] * 2,
+                "bases": bam_meta["bases"] * 2,
+                "bytes": bm_shard_bytes * 2,
+            }
+            native_results.append(
+                bench_native(
+                    "bam-merge 2-shard coordinate BGZF BAM k-way merge",
+                    "moonwater.bam-merge",
+                    [str(bin_bm), "--sort-order", "coordinate", str(bm_sorted_shard), str(bm_sorted_shard)],
+                    bm_meta,
+                    bin_bm,
+                    warmup,
+                    reps,
+                    note="Streaming k-way min-heap merge of two coordinate-sorted BGZF BAM shards (ADR-0038, level 6).",
+                )
+            )
+
+        # --- moonwater.bam-sort (Goal 5 Wave C, ADR-0038) ---
+        if "bam-sort" in selected:
+            bin_bs = native_dir / "moonwater-bam-sort"
+            bs_cfg = {"sortOrder": "coordinate", "requireBgzfEof": False}
+            native_results.append(
+                bench_native(
+                    "bam-sort BGZF BAM coordinate sort",
+                    "moonwater.bam-sort",
+                    [str(bin_bs), "--sort-order", "coordinate", str(bam_path)],
+                    bam_meta,
+                    bin_bs,
+                    warmup,
+                    reps,
+                    note="Bounded-spill external BGZF BAM coordinate sort (ADR-0038, level 6).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-sort BGZF BAM coordinate sort",
+                        "moonwater.bam-sort",
+                        wasm_dir / "moonwater_bam_sort_wasm.wasm",
+                        wasm_bam_path,
+                        wasm_bam_meta,
+                        bs_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Bounded-memory BGZF BAM coordinate sort (moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.tree-infer (Goal 6 Phase 6.2, ADR-0039) ---
+        if "tree-infer" in selected:
+            bin_ti = native_dir / "moonwater-tree-infer"
+            ti_in_dim = 64
+            ti_n_trees = 32
+            ti_depth = 4
+            ti_nodes_per_tree = (1 << (ti_depth + 1)) - 1  # 31 nodes/tree -> 992 total nodes
+            ti_samples = 1_000 if args.preset == "standard" else 250
+            ti_model_path = tmp_dir / "tree_bench.safetensors"
+            ti_tsv_path = tmp_dir / "tree_bench.tsv"
+            ti_rng = random.Random(args.seed + 62)
+
+            ti_feature_indices: list[int] = []
+            ti_left_children: list[int] = []
+            ti_right_children: list[int] = []
+            ti_node_flags: list[int] = []
+            ti_thresholds: list[float] = []
+            ti_tree_roots: list[int] = []
+            ti_tree_class_index: list[int] = []
+            ti_tree_weights: list[float] = []
+
+            for t in range(ti_n_trees):
+                root_off = len(ti_feature_indices)
+                ti_tree_roots.append(root_off)
+                ti_tree_class_index.append(0)
+                ti_tree_weights.append(1.0)
+                internal_count = (1 << ti_depth) - 1
+                for k in range(ti_nodes_per_tree):
+                    if k < internal_count:
+                        ti_feature_indices.append((t * 7 + k * 3) % ti_in_dim)
+                        ti_left_children.append(root_off + 2 * k + 1)
+                        ti_right_children.append(root_off + 2 * k + 2)
+                        ti_node_flags.append(1 if (k + t) % 2 == 0 else 0)
+                        ti_thresholds.append(round(ti_rng.uniform(0.15, 0.85), 4))
+                    else:
+                        ti_feature_indices.append(-1)
+                        ti_left_children.append(-1)
+                        ti_right_children.append(-1)
+                        ti_node_flags.append(0)
+                        ti_thresholds.append(round(ti_rng.uniform(-0.25, 0.25), 5))
+
+            ti_tensors = {
+                "base_scores": ("F64", [1], struct.pack("<1d", 0.0)),
+                "feature_indices": ("I32", [len(ti_feature_indices)], struct.pack(f"<{len(ti_feature_indices)}i", *ti_feature_indices)),
+                "left_children": ("I32", [len(ti_left_children)], struct.pack(f"<{len(ti_left_children)}i", *ti_left_children)),
+                "node_flags": ("U8", [len(ti_node_flags)], bytes(ti_node_flags)),
+                "right_children": ("I32", [len(ti_right_children)], struct.pack(f"<{len(ti_right_children)}i", *ti_right_children)),
+                "thresholds": ("F64", [len(ti_thresholds)], struct.pack(f"<{len(ti_thresholds)}d", *ti_thresholds)),
+                "tree_class_index": ("I32", [ti_n_trees], struct.pack(f"<{ti_n_trees}i", *ti_tree_class_index)),
+                "tree_roots": ("I32", [ti_n_trees], struct.pack(f"<{ti_n_trees}i", *ti_tree_roots)),
+                "tree_weights": ("F64", [ti_n_trees], struct.pack(f"<{ti_n_trees}d", *ti_tree_weights)),
+            }
+            ti_payload = bytearray()
+            ti_hdr_obj: dict[str, Any] = {
+                "__metadata__": {
+                    "class_labels": json.dumps(["neg", "pos"], separators=(",", ":")),
+                    "exporter": "moonwater-benchmark",
+                    "feature_names": json.dumps([f"f{j}" for j in range(ti_in_dim)], separators=(",", ":")),
+                    "format": "moonwater.tree-ensemble.v1",
+                    "link": "sigmoid",
+                    "source_framework": "xgboost",
+                    "split_operator": "lt",
+                }
+            }
+            for tname in sorted(ti_tensors):
+                dt, shape, raw_b = ti_tensors[tname]
+                st = len(ti_payload)
+                ti_payload.extend(raw_b)
+                ti_hdr_obj[tname] = {"dtype": dt, "shape": shape, "data_offsets": [st, len(ti_payload)]}
+            ti_hdr_bytes = json.dumps(ti_hdr_obj, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            ti_model_path.write_bytes(struct.pack("<Q", len(ti_hdr_bytes)) + ti_hdr_bytes + bytes(ti_payload))
+
+            with ti_tsv_path.open("w", encoding="utf-8") as fh:
+                fh.write("sample_id\t" + "\t".join(f"f{j}" for j in range(ti_in_dim)) + "\n")
+                for i in range(ti_samples):
+                    row = [
+                        "NA" if (i + j) % 11 == 0 else f"{ti_rng.random():.4f}"
+                        for j in range(ti_in_dim)
+                    ]
+                    fh.write(f"s{i}\t" + "\t".join(row) + "\n")
+
+            ti_cfg = {"format": "wide_tsv", "modelFormat": "safetensors"}
+            ti_cfg_json = json.dumps(ti_cfg, separators=(",", ":"))
+            ti_meta = {
+                "records": ti_samples,
+                "bases": ti_samples * ti_in_dim,
+                "bytes": ti_model_path.stat().st_size + ti_tsv_path.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    f"tree-infer 32-tree depth-4 GBDT/sigmoid ({ti_in_dim} feats, {ti_samples:,} samples)",
+                    "moonwater.tree-infer",
+                    [
+                        str(bin_ti),
+                        "--model",
+                        str(ti_model_path),
+                        "--features",
+                        str(ti_tsv_path),
+                        "--config",
+                        ti_cfg_json,
+                    ],
+                    ti_meta,
+                    bin_ti,
+                    warmup,
+                    reps,
+                    note="Zero-dependency frozen 32-tree depth-4 GBDT evaluation with NA default_left routing (ADR-0039, non-clinical).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_results.append(
+                    bench_wasm(
+                        f"tree-infer 32-tree depth-4 GBDT/sigmoid ({ti_in_dim} feats, {ti_samples:,} samples)",
+                        "moonwater.tree-infer",
+                        wasm_dir / "moonwater_tree_infer_wasm.wasm",
+                        None,
+                        ti_meta,
+                        ti_cfg,
+                        wasm_warmup,
+                        reps,
+                        note="Frozen 32-tree depth-4 GBDT evaluation (moonwater-abi-v2, non-clinical).",
+                        input_ports={"features": ti_tsv_path, "model": ti_model_path},
                     )
                 )
 
