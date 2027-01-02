@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact natural queryname ordering (read2 before read10) against samtools 1.19.2 sort -n and valid @HD SS:queryname:natural header normalization. Component conformance only."}

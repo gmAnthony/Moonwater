@@ -26,14 +26,14 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 55,
+  totalTools: 58,
   releasedTools: 44,
-  experimentalTools: 11,
-  streamingTools: 45,
+  experimentalTools: 14,
+  streamingTools: 48,
   differentialStressChecks: 97,
   differentialFuzzChecks: 14500,
-  differentialFuzzedTools: 51,
-  leanTheorems: 103,
+  differentialFuzzedTools: 54,
+  leanTheorems: 123,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -688,6 +688,39 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference oracle (validation/linear-infer/verify_reference.py) + BYOW exporter roundtrip + Null-Control Gauntlet + Constant-Sensitivity Ledger + moonwater-stream-v1 parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-merge': {
+    standards: ['GA4GH SAMv1 §1.3 & §4.2 (BAM)', 'SAMv1 §4.1 (BGZF)', 'Deterministic k-way merge (ADR-0038)'],
+    differential: {
+      reference: 'samtools merge 1.19.2',
+      summary: 'Coordinate & queryname natural k-way merge parity, multi-pass fan-in invariance, and randomized differential fuzzing vs samtools merge 1.19.2',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python oracle + live samtools merge 1.19.2 (validation/bam-merge/verify_reference.py) + demand-paged OPFS merge WASM parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-sort': {
+    standards: ['GA4GH SAMv1 §1.3 & §4.2 (BAM)', 'SAMv1 §4.1 (BGZF)', 'Bounded-spill external merge sort (ADR-0038)'],
+    differential: {
+      reference: 'samtools sort 1.19.2',
+      summary: 'Coordinate & queryname natural sort parity, spill-budget/fan-in/thread byte invariance, and randomized differential fuzzing vs samtools sort 1.19.2',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python oracle + live samtools sort 1.19.2 (validation/bam-sort/verify_reference.py) + browser OPFS spill-sort parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.tree-infer': {
+    standards: ['Safetensors v1 + FIPS 180-4 SHA-256', 'Frozen axis-aligned GBDT & random-forest inference (ADR-0039)'],
+    differential: {
+      reference: 'Python stdlib axis-aligned tree-ensemble oracle',
+      summary: 'Exact le/lt/per_node split boundary semantics, default_left NA routing, scalar/vector leaves, and 5-gate abstention verified with randomized fuzzing',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference oracle (validation/tree-infer/verify_reference.py) + XGBoost/LightGBM/sklearn BYOW exporter roundtrip + Null-Control Gauntlet + Constant-Sensitivity Ledger + moonwater-stream-v1 parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

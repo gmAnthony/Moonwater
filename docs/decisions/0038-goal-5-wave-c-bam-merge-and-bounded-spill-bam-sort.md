@@ -1,7 +1,7 @@
 # ADR-0038: Goal 5 Wave C — Deterministic k-Way BAM Merge (`bam-merge`) and Bounded-Spill External BAM Sort (`bam-sort`)
 
-- **Date:** 2026-12-31
-- **Status:** Proposed (Draft for maintainer decision — 2026-12-31)
+- **Date:** 2026-12-31 (Accepted 2027-01-01)
+- **Status:** Accepted (all §4 Recommended defaults approved by maintainer)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Milestone:** [Goal 5: Long-read & oncology pipeline plumbing completeness](https://github.com/gmAnthony/Moonwater/milestone/5) (Wave C)
 - **Scope:** Two new Tier A `0.1.0` (`experimental`) microtools (`moonwater.bam-merge@0.1.0`, `moonwater.bam-sort@0.1.0`), their `-wasm` zero-import streaming targets (native temporary-file spill + browser OPFS host-managed spill), CLI wiring, independent Python stdlib oracles, live differential verification against `samtools 1.19.2`, and Lean 4 specification proofs.

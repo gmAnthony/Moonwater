@@ -208,6 +208,68 @@ def build_ledger_markdown(mw: Path) -> str:
         "0.5x admits the synthetic MAPQ=10 read (`+1` count); 2.0x remains invariant on MAPQ=60 reads.",
     ))
 
+    # 7-10. tree-infer: minTopProbability, minTopMargin, minObservedFraction, maxMissingSplitsFraction
+    tree_model = REPO_ROOT / "crates/tree-infer/fixtures/demo-gbdt.safetensors"
+    tree_obs = REPO_ROOT / "crates/tree-infer/fixtures/features-observed.tsv"
+    tree_miss = REPO_ROOT / "crates/tree-infer/fixtures/features-missing.tsv"
+
+    def tree_outcome(cfg: dict, feat_path: Path, metric: str) -> str:
+        doc = json.loads(
+            run_mw(mw, "moonwater.tree-infer@0.1.0", cfg, {"model": tree_model, "features": feat_path}).decode("utf-8")
+        )
+        p = doc["predictions"][0]
+        if p["abstain"]:
+            return f"`abstain=true` ({','.join(p['abstainReasons'])})"
+        if metric == "prob":
+            return f"`{p['predictedClass']}` (p={float(p['topProbability']):.4f})"
+        if metric == "margin":
+            return f"`{p['predictedClass']}` (margin={float(p['topMargin']):.4f})"
+        return f"`{p['predictedClass']}` (obs={p['observedFeatureCount']}/{p['totalModelFeatures']}, missSplits={p['missingSplitsTraversed']}/{p['totalSplitsTraversed']})"
+
+    t_prob = {lbl: tree_outcome({"minTopProbability": val}, tree_obs, "prob") for lbl, val in [("0.5x", "0.25"), ("1.0x", "0.50"), ("2.0x", "0.95")]}
+    rows.append((
+        "`moonwater.tree-infer@0.1.0`",
+        "`minTopProbability`",
+        "`0.50`",
+        f"`0.25` -> {t_prob['0.5x']}",
+        t_prob["1.0x"],
+        f"`0.95` -> {t_prob['2.0x']}",
+        "2.0x flips high-confidence GBDT call to `abstain=true` (`low_top_probability`) with exit code `0`.",
+    ))
+
+    t_marg = {lbl: tree_outcome({"minTopMargin": val}, tree_obs, "margin") for lbl, val in [("0.5x", "0.20"), ("1.0x", "0.40"), ("2.0x", "0.80")]}
+    rows.append((
+        "`moonwater.tree-infer@0.1.0`",
+        "`minTopMargin`",
+        "`0.40`",
+        f"`0.20` -> {t_marg['0.5x']}",
+        t_marg["1.0x"],
+        f"`0.80` -> {t_marg['2.0x']}",
+        "2.0x flips boundary class margin to `abstain=true` (`low_top_margin`) while preserving raw scores.",
+    ))
+
+    t_obsf = {lbl: tree_outcome({"minObservedFraction": val}, tree_miss, "cov") for lbl, val in [("0.5x", "0.25"), ("1.0x", "0.50"), ("2.0x", "1.00")]}
+    rows.append((
+        "`moonwater.tree-infer@0.1.0`",
+        "`minObservedFraction`",
+        "`0.50`",
+        f"`0.25` -> {t_obsf['0.5x']}",
+        t_obsf["1.0x"],
+        f"`1.00` -> {t_obsf['2.0x']}",
+        "2.0x requires 100% observed features and flips sparse feature vector (`2/4` observed) to `abstain=true` (`low_observed_fraction`).",
+    ))
+
+    t_msf = {lbl: tree_outcome({"maxMissingSplitsFraction": val}, tree_miss, "cov") for lbl, val in [("0.5x", "0.20"), ("1.0x", "0.40"), ("2.0x", "0.80")]}
+    rows.append((
+        "`moonwater.tree-infer@0.1.0`",
+        "`maxMissingSplitsFraction`",
+        "`0.40`",
+        f"`0.20` -> {t_msf['0.5x']}",
+        t_msf["1.0x"],
+        f"`0.80` -> {t_msf['2.0x']}",
+        "0.5x tightens missing-split tolerance (`0.20`) and triggers `abstain=true` (`excessive_missing_splits`); 2.0x permits default-branch traversal.",
+    ))
+
     lines = [
         "# Tier B & Goal 6 Constant-Sensitivity Ledger (`0.5× / 2.0×` Perturbation Audit)",
         "",
@@ -252,11 +314,11 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        print("PASS constant-sensitivity ledger matches live 0.5x/2.0x CLI perturbations (6/6 parameters)")
+        print("PASS constant-sensitivity ledger matches live 0.5x/2.0x CLI perturbations (10/10 parameters)")
         return 0
 
     LEDGER_PATH.write_text(generated, encoding="utf-8")
-    print(f"Wrote {LEDGER_PATH} (6/6 threshold perturbations recorded)")
+    print(f"Wrote {LEDGER_PATH} (10/10 threshold perturbations recorded)")
     return 0
 
 

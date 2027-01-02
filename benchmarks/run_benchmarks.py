@@ -4309,6 +4309,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.redact",
     "moonwater.seq-",
     "moonwater.tabix-",
+    "moonwater.tree-",
     "moonwater.vcf-",
 )
 
@@ -4335,7 +4336,7 @@ def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
     if tid == "moonwater.chrom-rename":
         unit = "records" if "VCF" in rec["label"] else "intervals"
         return f"{rec['inputBytes'] / 1e6:.2f} MB + aliases ({rec['inputRecords']:,} {unit})"
-    if tid in ("moonwater.mlp-infer", "moonwater.linear-infer"):
+    if tid in ("moonwater.mlp-infer", "moonwater.linear-infer", "moonwater.tree-infer"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB safetensors + TSV ({rec['inputRecords']:,} samples, {rec['inputBases']:,} feature values)"
     if tid.startswith("moonwater.gff-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} features, {rec['inputBases']:,} bp span)"

@@ -170,3 +170,12 @@ export {
   type RunIndexedVcfNormalizeOptions,
   type RunIndexedVcfNormalizeResult,
 } from './indexed-ref.js';
+
+export {
+  runOpfsBamMerge,
+  runOpfsBamSort,
+  type RunOpfsBamMergeOptions,
+  type RunOpfsBamMergeResult,
+  type RunOpfsBamSortOptions,
+  type RunOpfsBamSortResult,
+} from './opfs-sort.js';

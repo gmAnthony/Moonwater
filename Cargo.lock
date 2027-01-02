@@ -183,6 +183,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-merge"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-merge-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-merge",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-mod-pileup"
 version = "1.0.0"
 dependencies = [
@@ -210,6 +225,22 @@ name = "moonwater-bam-redact-wasm"
 version = "1.0.0"
 dependencies = [
  "moonwater-bam-redact",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bam-sort"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-merge",
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-sort-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-sort",
  "moonwater-wasm-abi",
 ]
 
@@ -504,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-cli"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "moonwater-allele-concordance",
  "moonwater-bam-allele-counts",
@@ -515,8 +546,10 @@ dependencies = [
  "moonwater-bam-filter",
  "moonwater-bam-index",
  "moonwater-bam-longread-qc",
+ "moonwater-bam-merge",
  "moonwater-bam-mod-pileup",
  "moonwater-bam-redact",
+ "moonwater-bam-sort",
  "moonwater-bam-stats",
  "moonwater-bam-time-slice",
  "moonwater-bam-umi-stats",
@@ -556,6 +589,7 @@ dependencies = [
  "moonwater-seq-trim",
  "moonwater-seqio",
  "moonwater-tabix-index",
+ "moonwater-tree-infer",
  "moonwater-vcf-bed-intersect",
  "moonwater-vcf-concat",
  "moonwater-vcf-concordance",
@@ -846,6 +880,18 @@ name = "moonwater-tabix-index-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-tabix-index",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-tree-infer"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-tree-infer-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-tree-infer",
  "moonwater-wasm-abi",
 ]
 

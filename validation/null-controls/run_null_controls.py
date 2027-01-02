@@ -339,7 +339,57 @@ def main() -> int:
         assert inf_orig == inf_shuf
         print("[PASS] NC-04 Swapped-manifest control: exact feature_id equivariance and bit-identical downstream linear-infer output")
 
-    print("Biological Null-Control Gauntlet summary: 4/4 passed, 0 failed")
+        # ------------------------------------------------------------------
+        # NC-05: Frozen tree-ensemble null controls (ADR-0039 §3.5)
+        #   - All-missing (0% observed) triggers deterministic abstain=true (exit 0)
+        #   - Feature-row permutation produces byte-identical canonical JSON
+        #   - Perturbing unreferenced feature yields exact 0.0 score delta
+        # ------------------------------------------------------------------
+        tree_model = REPO_ROOT / "crates/tree-infer/fixtures/demo-gbdt.safetensors"
+        tree_all_missing = td / "tree_all_missing.tsv"
+        tree_all_missing.write_text(
+            "feature_id\tvalue\tobserved\tvalid_cov\tmod_count\n"
+            "f0\tNA\t0\t0\t0\n"
+            "f1\tNA\t0\t0\t0\n"
+            "f2\tNA\t0\t0\t0\n"
+            "f3\tNA\t0\t0\t0\n",
+            encoding="utf-8",
+        )
+        t_miss_doc = json.loads(
+            run_mw(
+                mw,
+                "moonwater.tree-infer@0.1.0",
+                {"minObservedFraction": "0.5", "maxMissingSplitsFraction": "0.25"},
+                {"model": tree_model, "features": tree_all_missing},
+            ).decode("utf-8")
+        )
+        tp = t_miss_doc["predictions"][0]
+        assert tp["abstain"] is True and tp["predictedClass"] is None, tp
+        assert "low_observed_fraction" in tp["abstainReasons"], tp
+        assert "excessive_missing_splits" in tp["abstainReasons"], tp
+
+        # Feature-order permutation equivariance + unreferenced feature invariance
+        tree_obs = REPO_ROOT / "crates/tree-infer/fixtures/features-observed.tsv"
+        obs_lines = tree_obs.read_text(encoding="utf-8").splitlines()
+        perm_lines = [obs_lines[0]] + list(reversed(obs_lines[1:]))
+        tree_perm = td / "tree_perm.tsv"
+        tree_perm.write_text("\n".join(perm_lines) + "\n", encoding="utf-8")
+        t_orig_bytes = run_mw(mw, "moonwater.tree-infer@0.1.0", {}, {"model": tree_model, "features": tree_obs})
+        t_perm_bytes = run_mw(mw, "moonwater.tree-infer@0.1.0", {}, {"model": tree_model, "features": tree_perm})
+        assert t_orig_bytes == t_perm_bytes, "tree-infer must be byte-identical across feature row permutations"
+
+        # Perturb unreferenced feature f3 (demo-gbdt only splits on f0, f1, f2)
+        perturbed_lines = [
+            "f3\t9999.0\t1\t50\t50" if ln.startswith("f3\t") else ln
+            for ln in obs_lines
+        ]
+        tree_unref = td / "tree_unref.tsv"
+        tree_unref.write_text("\n".join(perturbed_lines) + "\n", encoding="utf-8")
+        t_unref_bytes = run_mw(mw, "moonwater.tree-infer@0.1.0", {}, {"model": tree_model, "features": tree_unref})
+        assert t_orig_bytes == t_unref_bytes, "unreferenced feature perturbation must produce exact 0.0 delta"
+        print("[PASS] NC-05 Tree-infer null controls: 0%-observed abstention, row-permutation byte identity, and exact unreferenced-feature invariance")
+
+    print("Biological Null-Control Gauntlet summary: 5/5 passed, 0 failed")
     return 0
 
 

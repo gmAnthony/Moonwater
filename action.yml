@@ -9,7 +9,7 @@ inputs:
   version:
     description: "Moonwater release version to install ('latest', 'X.Y.Z', or 'vX.Y.Z')."
     required: false
-    default: "1.7.0"
+    default: "1.8.0"
   base-url:
     description: "Optional mirror base URL or file:// URI containing release archives and SHA256SUMS.txt (requires explicit version)."
     required: false

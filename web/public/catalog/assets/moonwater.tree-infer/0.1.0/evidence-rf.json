@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified multi-class vector-leaf mean_proba averaging, le boundary traversal (x == 0.5 routed left), and wide_tsv NA routing against independent Python oracle. Synthetic toy fixture only."}

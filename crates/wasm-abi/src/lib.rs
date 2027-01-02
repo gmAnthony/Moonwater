@@ -34,6 +34,14 @@ pub const STATUS_INPUT: u32 = 2;
 pub const STATUS_CONFIG: u32 = 3;
 /// Execution resource or arithmetic limit exceeded; output buffer holds structured JSON.
 pub const STATUS_LIMIT: u32 = 4;
+/// Additive ADR-0038 spill-sort status: output buffer holds one sorted temporary run ready to spill.
+pub const STATUS_SPILL_RUN_READY: u32 = 10;
+/// Additive ADR-0038 demand-merge status: output buffer holds `{"shardIndex":N}` requesting next chunk.
+pub const STATUS_NEED_SHARD: u32 = 11;
+/// Additive ADR-0038 demand-merge status: output buffer holds an emitted BGZF chunk; call `mw_merge_step` again.
+pub const STATUS_OUTPUT_CHUNK: u32 = 12;
+/// Additive ADR-0038 spill-sort finish status: output buffer holds the final spilled run (empty if none remaining) and host must merge spilled runs.
+pub const STATUS_FINAL_SPILL_RUN: u32 = 13;
 
 /// Maximum single allocation permitted through `mw_alloc` (16 MiB).
 pub const MAX_ALLOC_BYTES: usize = 16 * 1024 * 1024;
@@ -131,6 +139,8 @@ fn json_string(value: &str) -> String {
 thread_local! {
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static STREAM_SESSION: RefCell<Option<ActiveStreamSession>> = const { RefCell::new(None) };
+    static DEMAND_MERGE_SESSION: RefCell<Option<Box<dyn DemandMergeSession>>> = const { RefCell::new(None) };
+    static SPILL_SORT_SESSION: RefCell<Option<Box<dyn SpillSortSession>>> = const { RefCell::new(None) };
 }
 
 fn set_output(bytes: Vec<u8>) {
@@ -1856,6 +1866,552 @@ macro_rules! export_moonwater_stream_v2 {
         #[no_mangle]
         pub extern "C" fn mw_stream_finish() -> u32 {
             $crate::stream_finish_abi()
+        }
+    };
+}
+
+// ============================================================================
+// Additive ADR-0038 §3.3 zero-host-import demand-paged merge & OPFS spill-sort
+// ============================================================================
+
+/// Result of one [`DemandMergeSession::step`] call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemandMergeStep {
+    /// Output buffer contains compressed BGZF bytes ready to drain; call `step` again.
+    OutputChunk,
+    /// Shard `shard_index` needs more input bytes via `push_shard` or `end_shard`.
+    NeedShard(u32),
+    /// Merge completed; output buffer contains final BGZF bytes (including EOF).
+    Done,
+}
+
+/// Zero-host-import demand-paged k-way merge session (`bam-merge-wasm`, ADR-0038 §3.3).
+pub trait DemandMergeSession {
+    fn step(&mut self, out: &mut Vec<u8>) -> Result<DemandMergeStep, AbiError>;
+    fn push_shard(&mut self, shard_index: u32, chunk: &[u8]) -> Result<(), AbiError>;
+    fn end_shard(&mut self, shard_index: u32) -> Result<(), AbiError>;
+}
+
+fn clear_demand_merge_session() {
+    DEMAND_MERGE_SESSION.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+/// Slice-level entry point for [`demand_merge_begin_abi`].
+pub fn demand_merge_begin_slice<F>(
+    shard_count: u32,
+    config_bytes: &[u8],
+    meta_bytes: &[u8],
+    begin: F,
+) -> u32
+where
+    F: FnOnce(u32, &[u8], StreamMeta) -> Result<Box<dyn DemandMergeSession>, AbiError>,
+{
+    clear_demand_merge_session();
+    let meta = match StreamMeta::parse(meta_bytes) {
+        Ok(m) => m,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    match begin(shard_count, config_bytes, meta) {
+        Ok(session) => {
+            DEMAND_MERGE_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(Vec::new());
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_merge_begin`.
+///
+/// # Safety
+/// Host must pass valid immutable buffers `(config_ptr, config_len)` and `(meta_ptr, meta_len)`.
+pub unsafe fn demand_merge_begin_abi<F>(
+    shard_count: u32,
+    config_ptr: u32,
+    config_len: u32,
+    meta_ptr: u32,
+    meta_len: u32,
+    begin: F,
+) -> u32
+where
+    F: FnOnce(u32, &[u8], StreamMeta) -> Result<Box<dyn DemandMergeSession>, AbiError>,
+{
+    clear_demand_merge_session();
+    let config_bytes = match unsafe { borrow_host_slice(config_ptr, config_len) } {
+        Ok(s) => s,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    let meta_bytes = match unsafe { borrow_host_slice(meta_ptr, meta_len) } {
+        Ok(s) => s,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    demand_merge_begin_slice(shard_count, config_bytes, meta_bytes, begin)
+}
+
+/// Linear-memory FFI entry point backing `mw_merge_step`.
+pub fn demand_merge_step_abi() -> u32 {
+    let mut session = match DEMAND_MERGE_SESSION.with(|cell| cell.borrow_mut().take()) {
+        Some(s) => s,
+        None => {
+            let err =
+                AbiError::config("no active demand-merge session (call mw_merge_begin first)");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    let mut buf = take_output_buf();
+    match session.step(&mut buf) {
+        Ok(DemandMergeStep::OutputChunk) => {
+            DEMAND_MERGE_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(buf);
+            STATUS_OUTPUT_CHUNK
+        }
+        Ok(DemandMergeStep::NeedShard(shard_idx)) => {
+            DEMAND_MERGE_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(format!("{{\"shardIndex\":{shard_idx}}}").into_bytes());
+            STATUS_NEED_SHARD
+        }
+        Ok(DemandMergeStep::Done) => {
+            set_output(buf);
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Slice-level entry point for [`demand_merge_push_shard_abi`].
+pub fn demand_merge_push_shard_slice(shard_index: u32, chunk: &[u8]) -> u32 {
+    let mut session = match DEMAND_MERGE_SESSION.with(|cell| cell.borrow_mut().take()) {
+        Some(s) => s,
+        None => {
+            let err =
+                AbiError::config("no active demand-merge session (call mw_merge_begin first)");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    match session.push_shard(shard_index, chunk) {
+        Ok(()) => {
+            DEMAND_MERGE_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(Vec::new());
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_merge_push_shard`.
+///
+/// # Safety
+/// Host must pass valid immutable buffer `(chunk_ptr, chunk_len)`.
+pub unsafe fn demand_merge_push_shard_abi(shard_index: u32, chunk_ptr: u32, chunk_len: u32) -> u32 {
+    let chunk = match unsafe { borrow_host_slice(chunk_ptr, chunk_len) } {
+        Ok(s) => s,
+        Err(err) => {
+            clear_demand_merge_session();
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    demand_merge_push_shard_slice(shard_index, chunk)
+}
+
+/// Linear-memory FFI entry point backing `mw_merge_end_shard`.
+pub fn demand_merge_end_shard_abi(shard_index: u32) -> u32 {
+    let mut session = match DEMAND_MERGE_SESSION.with(|cell| cell.borrow_mut().take()) {
+        Some(s) => s,
+        None => {
+            let err =
+                AbiError::config("no active demand-merge session (call mw_merge_begin first)");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    match session.end_shard(shard_index) {
+        Ok(()) => {
+            DEMAND_MERGE_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(Vec::new());
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_merge_abort`.
+pub fn demand_merge_abort_abi() -> u32 {
+    clear_demand_merge_session();
+    set_output(Vec::new());
+    STATUS_OK
+}
+
+/// Export the additive ADR-0038 zero-host-import demand-paged k-way merge entry points.
+#[macro_export]
+macro_rules! export_moonwater_demand_merge_v1 {
+    ($begin:path) => {
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_merge_begin(
+            shard_count: u32,
+            config_ptr: u32,
+            config_len: u32,
+            meta_ptr: u32,
+            meta_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe {
+                $crate::demand_merge_begin_abi(
+                    shard_count,
+                    config_ptr,
+                    config_len,
+                    meta_ptr,
+                    meta_len,
+                    $begin,
+                )
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_merge_step() -> u32 {
+            $crate::demand_merge_step_abi()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_merge_push_shard(
+            shard_index: u32,
+            chunk_ptr: u32,
+            chunk_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffer allocated via `mw_alloc`.
+            unsafe { $crate::demand_merge_push_shard_abi(shard_index, chunk_ptr, chunk_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_merge_end_shard(shard_index: u32) -> u32 {
+            $crate::demand_merge_end_shard_abi(shard_index)
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_merge_abort() -> u32 {
+            $crate::demand_merge_abort_abi()
+        }
+    };
+}
+
+/// Result of one [`SpillSortSession::push`] call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpillSortStep {
+    /// Chunk ingested without hitting `maxMemoryBytes`.
+    Continue,
+    /// One sorted run was emitted into `out`; host must persist it and call `ack_spill`.
+    SpillRunReady,
+}
+
+/// Result of [`SpillSortSession::finish`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpillSortFinish {
+    /// Zero spills occurred; `out` contains the final sorted BGZF BAM bytes.
+    DirectOutput,
+    /// At least one run was spilled earlier; `out` contains the final sorted temporary run
+    /// (or is empty if no residual records remained) and host must merge all spilled runs.
+    FinalSpillRun,
+}
+
+/// Zero-host-import chunked OPFS spill-sort session (`bam-sort-wasm`, ADR-0038 §3.3).
+pub trait SpillSortSession {
+    fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<SpillSortStep, AbiError>;
+    fn ack_spill(&mut self) -> Result<(), AbiError>;
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<SpillSortFinish, AbiError>;
+}
+
+fn clear_spill_sort_session() {
+    SPILL_SORT_SESSION.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+/// Slice-level entry point for [`spill_sort_begin_abi`].
+pub fn spill_sort_begin_slice<F>(
+    max_memory_bytes: u64,
+    config_bytes: &[u8],
+    meta_bytes: &[u8],
+    begin: F,
+) -> u32
+where
+    F: FnOnce(u64, &[u8], StreamMeta) -> Result<Box<dyn SpillSortSession>, AbiError>,
+{
+    clear_spill_sort_session();
+    let meta = match StreamMeta::parse(meta_bytes) {
+        Ok(m) => m,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    match begin(max_memory_bytes, config_bytes, meta) {
+        Ok(session) => {
+            SPILL_SORT_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(Vec::new());
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_sort_begin`.
+///
+/// # Safety
+/// Host must pass valid immutable buffers `(config_ptr, config_len)` and `(meta_ptr, meta_len)`.
+pub unsafe fn spill_sort_begin_abi<F>(
+    max_memory_lo: u32,
+    max_memory_hi: u32,
+    config_ptr: u32,
+    config_len: u32,
+    meta_ptr: u32,
+    meta_len: u32,
+    begin: F,
+) -> u32
+where
+    F: FnOnce(u64, &[u8], StreamMeta) -> Result<Box<dyn SpillSortSession>, AbiError>,
+{
+    clear_spill_sort_session();
+    let max_memory_bytes = (max_memory_lo as u64) | ((max_memory_hi as u64) << 32);
+    let config_bytes = match unsafe { borrow_host_slice(config_ptr, config_len) } {
+        Ok(s) => s,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    let meta_bytes = match unsafe { borrow_host_slice(meta_ptr, meta_len) } {
+        Ok(s) => s,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    spill_sort_begin_slice(max_memory_bytes, config_bytes, meta_bytes, begin)
+}
+
+/// Slice-level entry point for [`spill_sort_push_abi`].
+pub fn spill_sort_push_slice(chunk: &[u8]) -> u32 {
+    let mut session = match SPILL_SORT_SESSION.with(|cell| cell.borrow_mut().take()) {
+        Some(s) => s,
+        None => {
+            let err = AbiError::config("no active spill-sort session (call mw_sort_begin first)");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    let mut buf = take_output_buf();
+    match session.push(chunk, &mut buf) {
+        Ok(SpillSortStep::Continue) => {
+            SPILL_SORT_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(buf);
+            STATUS_OK
+        }
+        Ok(SpillSortStep::SpillRunReady) => {
+            SPILL_SORT_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(buf);
+            STATUS_SPILL_RUN_READY
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_sort_push`.
+///
+/// # Safety
+/// Host must pass valid immutable buffer `(chunk_ptr, chunk_len)`.
+pub unsafe fn spill_sort_push_abi(chunk_ptr: u32, chunk_len: u32) -> u32 {
+    let chunk = match unsafe { borrow_host_slice(chunk_ptr, chunk_len) } {
+        Ok(s) => s,
+        Err(err) => {
+            clear_spill_sort_session();
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    spill_sort_push_slice(chunk)
+}
+
+/// Linear-memory FFI entry point backing `mw_sort_ack_spill`.
+pub fn spill_sort_ack_spill_abi() -> u32 {
+    let mut session = match SPILL_SORT_SESSION.with(|cell| cell.borrow_mut().take()) {
+        Some(s) => s,
+        None => {
+            let err = AbiError::config("no active spill-sort session (call mw_sort_begin first)");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    match session.ack_spill() {
+        Ok(()) => {
+            SPILL_SORT_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(session);
+            });
+            set_output(Vec::new());
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_sort_finish`.
+pub fn spill_sort_finish_abi() -> u32 {
+    let Some(session) = SPILL_SORT_SESSION.with(|cell| cell.borrow_mut().take()) else {
+        let err = AbiError::config("no active spill-sort session (call mw_sort_begin first)");
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    };
+    let mut buf = take_output_buf();
+    match session.finish(&mut buf) {
+        Ok(SpillSortFinish::DirectOutput) => {
+            set_output(buf);
+            STATUS_OK
+        }
+        Ok(SpillSortFinish::FinalSpillRun) => {
+            set_output(buf);
+            STATUS_FINAL_SPILL_RUN
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_sort_abort`.
+pub fn spill_sort_abort_abi() -> u32 {
+    clear_spill_sort_session();
+    set_output(Vec::new());
+    STATUS_OK
+}
+
+/// Export the additive ADR-0038 zero-host-import chunked OPFS spill-sort entry points.
+#[macro_export]
+macro_rules! export_moonwater_spill_sort_v1 {
+    ($begin:path) => {
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_sort_begin(
+            max_memory_lo: u32,
+            max_memory_hi: u32,
+            config_ptr: u32,
+            config_len: u32,
+            meta_ptr: u32,
+            meta_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe {
+                $crate::spill_sort_begin_abi(
+                    max_memory_lo,
+                    max_memory_hi,
+                    config_ptr,
+                    config_len,
+                    meta_ptr,
+                    meta_len,
+                    $begin,
+                )
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_sort_push(chunk_ptr: u32, chunk_len: u32) -> u32 {
+            // SAFETY: Host passes valid immutable buffer allocated via `mw_alloc`.
+            unsafe { $crate::spill_sort_push_abi(chunk_ptr, chunk_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_sort_ack_spill() -> u32 {
+            $crate::spill_sort_ack_spill_abi()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_sort_finish() -> u32 {
+            $crate::spill_sort_finish_abi()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_sort_abort() -> u32 {
+            $crate::spill_sort_abort_abi()
         }
     };
 }

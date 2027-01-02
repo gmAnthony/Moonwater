@@ -1,7 +1,7 @@
 # ADR-0039: Goal 6 Phase 6.2 — Zero-Dependency Frozen Decision-Tree Ensemble Inference (`moonwater.tree-infer`)
 
-- **Date:** 2026-12-31
-- **Status:** Proposed (Draft for maintainer decision — 2026-12-31)
+- **Date:** 2026-12-31 (Accepted 2027-01-01)
+- **Status:** Accepted (all §4 Recommended defaults approved by maintainer)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Milestone:** [Goal 6: Zero-upload edge oncology workbench & additive BYOW inference](https://github.com/gmAnthony/Moonwater/milestone/6) (Phase 6.2)
 - **Scope:** One new Tier B `0.1.0` (`experimental`) frozen-model BYOW microtool (`moonwater.tree-infer@0.1.0`) alongside `moonwater.mlp-infer@1.0.0` and `moonwater.linear-infer@0.1.0`, its `-wasm` streaming target (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports), CLI wiring, offline BYOW exporter (`examples/byow-tree-export/`), independent Python reference oracle, Null-Control Gauntlet & `0.5×/2.0×` Constant-Sensitivity Ledger integration, and Lean 4 formal proofs.

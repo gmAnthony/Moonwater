@@ -2639,7 +2639,7 @@ function DownloadsPanel({ tool }: { tool: ToolVersion }) {
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
-                Multi-arch (<Mono>amd64</Mono>/<Mono>arm64</Mono>) <Mono>FROM scratch</Mono> static binary (<Mono>ghcr.io/gmanthony/moonwater:1.7.0</Mono>) and Nextflow/Snakemake/WDL image (<Mono>ghcr.io/gmanthony/moonwater:1.7.0-workflow</Mono>) with SLSA build-provenance attestations.
+                Multi-arch (<Mono>amd64</Mono>/<Mono>arm64</Mono>) <Mono>FROM scratch</Mono> static binary (<Mono>ghcr.io/gmanthony/moonwater:1.8.0</Mono>) and Nextflow/Snakemake/WDL image (<Mono>ghcr.io/gmanthony/moonwater:1.8.0-workflow</Mono>) with SLSA build-provenance attestations.
               </p>
             </div>
           </div>

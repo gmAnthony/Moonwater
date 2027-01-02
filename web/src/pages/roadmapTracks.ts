@@ -115,15 +115,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-5-long-read-oncology-plumbing',
     eyebrow: 'Goal 5 · Milestone 5',
     release: 'Goal 5',
-    statusLabel: 'Active · Waves A–B Shipped',
-    statusKind: 'warn',
+    statusLabel: 'Complete',
+    statusKind: 'pass',
     title: 'Long-Read and Oncology Pipeline Plumbing Completeness',
     summary:
-      'Eliminate remaining container glue seams across adaptive-sampling, cfDNA, and somatic/germline workflows in three ADR-gated waves — Wave A (ADR-0033) and Wave B (ADR-0036) are shipped.',
+      'Eliminated remaining container glue seams across adaptive-sampling, cfDNA, and somatic/germline workflows in three ADR-gated waves — Wave A (ADR-0033), Wave B (ADR-0036), and Wave C (ADR-0038) all shipped.',
     sprawlPolicy: 'ADR-gated Tier A closed-form tools only · 0 new crates · 0 unsafe core',
     highlights: [
-      'Wave A (ADR-0033) & Wave B (ADR-0036) shipped: bed-subtract, fasta-index, tabix-index, vcf-concat, vcf-query, bam-time-slice, bam-longread-qc, and vcf-phase-stats',
-      'Next: Wave C (bam-merge, bounded-spill bam-sort) and audited drop-in workflow modules bracketing external Tier C callers',
+      'Waves A–C shipped: bed-subtract, fasta-index, tabix-index, vcf-concat, vcf-query, bam-time-slice, bam-longread-qc, vcf-phase-stats, bam-merge, and bounded-spill bam-sort with OPFS spill/merge',
+      'Audited Nextflow/Snakemake/WDL drop-in workflow modules bracketing external Tier C callers plus Lean 4 proofs for external sort/merge',
     ],
     exitCriterion:
       'Waves A–C ship with exact reference differential parity, zero-import browser WASM, and audited drop-in workflow modules.',
@@ -134,15 +134,15 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'goal-6-edge-oncology-byow',
     eyebrow: 'Goal 6 · Milestone 6',
     release: 'Goal 6',
-    statusLabel: 'Active · Phase 6.1 Shipped',
+    statusLabel: 'Complete',
     statusKind: 'pass',
     title: 'Zero-Upload Edge Oncology Workbench and Additive BYOW Inference',
     summary:
-      'Pair deterministic methylation probe projection (mod-pileup-to-features) with additive bring-your-own-weights (BYOW) linear/logistic/NNLS inference (linear-infer), shallow-WGS/cfDNA binning (bam-bin-counts), biological null-control gauntlet, and single-pass long-read fusion — zero clinical weights shipped.',
+      'Paired deterministic methylation probe projection (mod-pileup-to-features) and cfDNA binning (bam-bin-counts) with additive BYOW linear/logistic/NNLS (linear-infer) and frozen tree-ensemble inference (tree-infer) — zero clinical weights shipped.',
     sprawlPolicy: 'Strict scientificValidation: not-provided · zero shipped clinical weights',
     highlights: [
-      'mod-pileup-to-features@0.1.0, bam-bin-counts@0.1.0, and linear-infer@0.1.0 shipped alongside mlp-infer@1.0.0 with abstention gates and examples/byow-linear-export/',
-      'Biological Null-Control Gauntlet (4/4), automated 0.5×/2.0× constant-sensitivity ledger, extended Phase E BamFanoutKernel fusion, and OPFS workbench live progress',
+      'mod-pileup-to-features, bam-bin-counts, linear-infer, and tree-infer shipped alongside mlp-infer with abstention gates, BYOW exporters, and Lean 4 proofs',
+      'Biological Null-Control Gauntlet (5/5), automated 0.5×/2.0× constant-sensitivity ledger (10/10 parameters), extended Phase E fusion, and OPFS workbench live progress',
     ],
     exitCriterion:
       'End-to-end local methylation projection, cfDNA binning, and multi-model BYOW inference run offline in browser WASM and native CLI under one ADR-0008 receipt.',
@@ -213,6 +213,20 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     targetRelease: 'v1.9.0',
     remainingGate: 'Long-read & adaptive-sampling cohort burn-in + maintainer 1.0.0 graduation ADR (Gates 5–6)',
   },
+  'moonwater.bam-merge': {
+    tier: 'Tier A',
+    adrId: 'ADR-0038',
+    adrSlug: '0038-goal-5-wave-c-bam-merge-and-bounded-spill-bam-sort',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-shard coordinate & queryname BAM merge burn-in vs samtools merge + maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.bam-sort': {
+    tier: 'Tier A',
+    adrId: 'ADR-0038',
+    adrSlug: '0038-goal-5-wave-c-bam-merge-and-bounded-spill-bam-sort',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'Multi-GB native & OPFS spill-sort soak burn-in vs samtools sort + maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
   'moonwater.bam-time-slice': {
     tier: 'Tier A',
     adrId: 'ADR-0036',
@@ -254,6 +268,13 @@ export const EXPERIMENTAL_TOOL_GRADUATION_META: Record<string, GraduationTrackMe
     adrSlug: '0033-goal-5-wave-a-indexing-and-interval-vcf-glue',
     targetRelease: 'v1.9.0',
     remainingGate: 'Multi-cohort BGZF VCF/BED/GFF .tbi/.csi burn-in vs htslib tabix & maintainer 1.0.0 graduation ADR (Gates 5–6)',
+  },
+  'moonwater.tree-infer': {
+    tier: 'Tier B',
+    adrId: 'ADR-0039',
+    adrSlug: '0039-goal-6-phase-6-2-frozen-tree-inference',
+    targetRelease: 'v1.9.0',
+    remainingGate: 'BYOW frozen RF/GBDT soak verification, NC-05 null-control & sensitivity burn-in, and maintainer 1.0.0 graduation ADR (Gates 5–6)',
   },
   'moonwater.vcf-concat': {
     tier: 'Tier A',

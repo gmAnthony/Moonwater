@@ -1,6 +1,6 @@
 [package]
 name = "moonwater-cli"
-version = "1.7.0"
+version = "1.8.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -26,8 +26,10 @@ moonwater-bam-depth = { path = "../bam-depth" }
 moonwater-bam-filter = { path = "../bam-filter" }
 moonwater-bam-index = { path = "../bam-index" }
 moonwater-bam-longread-qc = { path = "../bam-longread-qc" }
+moonwater-bam-merge = { path = "../bam-merge" }
 moonwater-bam-mod-pileup = { path = "../bam-mod-pileup" }
 moonwater-bam-redact = { path = "../bam-redact" }
+moonwater-bam-sort = { path = "../bam-sort" }
 moonwater-bam-stats = { path = "../bam-stats" }
 moonwater-bam-time-slice = { path = "../bam-time-slice" }
 moonwater-bam-umi-stats = { path = "../bam-umi-stats" }
@@ -67,6 +69,7 @@ moonwater-seq-stats = { path = "../seq-stats" }
 moonwater-seq-trim = { path = "../seq-trim" }
 moonwater-seqio = { path = "../seqio" }
 moonwater-tabix-index = { path = "../tabix-index" }
+moonwater-tree-infer = { path = "../tree-infer" }
 moonwater-vcf-bed-intersect = { path = "../vcf-bed-intersect" }
 moonwater-vcf-concat = { path = "../vcf-concat" }
 moonwater-vcf-concordance = { path = "../vcf-concordance" }

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified deterministic coordinate k-way merge across two overlapping shards with tied positions, unplaced unmapped records, @PG disambiguation, and samtools merge 1.19.2 differential parity. Component conformance only."}
