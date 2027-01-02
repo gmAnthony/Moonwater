@@ -19,7 +19,7 @@ Usage inside an existing Snakefile (place `include:` after your `rule all:`):
   include: "examples/workflows/snakemake/longread_oncology_glue.smk"
 
 Required `config.yaml` keys:
-  moonwater_container: "docker://ghcr.io/gmanthony/moonwater:1.7.0-workflow"
+  moonwater_container: "docker://ghcr.io/gmanthony/moonwater:1.8.0-workflow"
   targets_bed: "panel/adaptive-targets.bed"
   windows_bed: "panel/cfdna-windows.bed"
   manifest_bed: "panel/cpg-manifest.bed"
@@ -46,7 +46,7 @@ import pathlib
 
 MOONWATER_LONGREAD_CONTAINER = config.get(
     "moonwater_container",
-    "docker://ghcr.io/gmanthony/moonwater:1.7.0-workflow",
+    "docker://ghcr.io/gmanthony/moonwater:1.8.0-workflow",
 )
 LONGREAD_SAMPLES = config.get("samples", {})
 LONGREAD_TARGETS_BED = config.get("targets_bed", "targets.bed")

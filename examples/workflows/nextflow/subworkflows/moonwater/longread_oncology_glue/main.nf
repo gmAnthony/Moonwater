@@ -2,7 +2,7 @@
  * Project Moonwater — Long-Read & Oncology Glue Subworkflow (Nextflow / nf-core DSL2)
  *
  * Composes four deterministic Moonwater Goal 5/6 modules (all pinned to
- * `ghcr.io/gmanthony/moonwater:1.7.0-workflow`) to replace multi-container
+ * `ghcr.io/gmanthony/moonwater:1.8.0-workflow`) to replace multi-container
  * `samtools`/`bcftools`/`bedtools` glue steps bracketing external Tier C
  * basecallers, aligners, and empirical variant callers (`Dorado`, `minimap2`,
  * `DeepVariant`, `Mutect2`) with offline-verified ADR-0008 SHA-256 receipts:

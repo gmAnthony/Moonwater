@@ -30,14 +30,14 @@ Multi-arch manifests are signed via GitHub Actions OIDC SLSA build provenance
 (`actions/attest-build-provenance`, zero static keys):
 
 ```bash
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.7.0 --owner gmAnthony
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.7.0-workflow --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.8.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.8.0-workflow --owner gmAnthony
 ```
 
 ### Pull for HPC (Apptainer / Singularity)
 
 ```bash
-apptainer pull moonwater-1.7.0-workflow.sif docker://ghcr.io/gmanthony/moonwater:1.7.0-workflow
+apptainer pull moonwater-1.8.0-workflow.sif docker://ghcr.io/gmanthony/moonwater:1.8.0-workflow
 ```
 
 ### Build Locally from Source
@@ -62,13 +62,13 @@ docker build --target workflow -t moonwater:local-workflow .
   - `subworkflows/moonwater/longread_oncology_glue/main.nf` — `MOONWATER_LONGREAD_ONCOLOGY_GLUE` composable `nf-core` DSL2 subworkflow bracketing external Tier C aligners/callers (`Dorado`, `minimap2`, `DeepVariant`, `Mutect2`) with verified ADR-0008 receipts and zero shipped clinical weights.
   - `main.nf` & `nextflow.config` — ready-to-adapt panel QC pipeline with `docker`, `singularity`, `apptainer`, and `local` profiles.
 - **Snakemake 8+ ([`snakemake/`](snakemake/)):**
-  - `Snakefile` & `config.yaml` — container-pinned rules (`container: "docker://ghcr.io/gmanthony/moonwater:1.7.0-workflow"`) running `moonwater.bam-stats`, `moonwater.vcf-filter`, and `moonwater.clinical-panel-vcf-qc` with ADR-0008 receipt verification.
+  - `Snakefile` & `config.yaml` — container-pinned rules (`container: "docker://ghcr.io/gmanthony/moonwater:1.8.0-workflow"`) running `moonwater.bam-stats`, `moonwater.vcf-filter`, and `moonwater.clinical-panel-vcf-qc` with ADR-0008 receipt verification.
   - `preflight_qc.smk` — modular `include:`-ready ruleset covering all four pre-flight QC gates, offline `verify-receipt` checks, and `moonwater_preflight_qc_manifest` (writes `results/{sample}.preflight-manifest.json` with SHA-256 digests and `"scientificValidation": "not-provided"`).
   - `longread_oncology_glue.smk` — modular `include:`-ready Goal 5/6 ruleset covering `bam-longread-qc`, `bam-bin-counts`, `vcf-phase-stats`, `bam-mod-pileup` → `mod-pileup-to-features` → `linear-infer` (BYOW), offline `verify-receipt` checks, and `moonwater_longread_oncology_manifest`.
 - **WDL 1.0 / 1.1 ([`wdl/`](wdl/)):**
-  - `moonwater_panel_qc.wdl` & `inputs.example.json` — valid WDL 1.1 workflow for Cromwell, MiniWDL, and Terra (`runtime { docker: "ghcr.io/gmanthony/moonwater:1.7.0-workflow" }`) emitting verified outputs and receipts.
+  - `moonwater_panel_qc.wdl` & `inputs.example.json` — valid WDL 1.1 workflow for Cromwell, MiniWDL, and Terra (`runtime { docker: "ghcr.io/gmanthony/moonwater:1.8.0-workflow" }`) emitting verified outputs and receipts.
   - `moonwater_preflight_qc.wdl` — `MoonwaterPreflightQc` WDL 1.1 subworkflow composing `FastqPairCheck`, `FastqQcBundle`, `BamPanelQc`, and `ClinicalPanelVcfQc` with `runtime { docker: container_image }` and verified ADR-0008 receipt outputs.
-  - `moonwater_longread_oncology_glue.wdl` — `MoonwaterLongreadOncologyGlue` WDL 1.0 workflow and six tasks (`BamLongreadQc`, `BamBinCounts`, `VcfPhaseStats`, `BamModPileup`, `ModPileupToFeatures`, `LinearInfer`) pinned to `ghcr.io/gmanthony/moonwater:1.7.0-workflow` with verified ADR-0008 receipts.
+  - `moonwater_longread_oncology_glue.wdl` — `MoonwaterLongreadOncologyGlue` WDL 1.0 workflow and six tasks (`BamLongreadQc`, `BamBinCounts`, `VcfPhaseStats`, `BamModPileup`, `ModPileupToFeatures`, `LinearInfer`) pinned to `ghcr.io/gmanthony/moonwater:1.8.0-workflow` with verified ADR-0008 receipts.
 
 ---
 
@@ -136,7 +136,7 @@ Import `examples/workflows/wdl/moonwater_preflight_qc.wdl` into your parent
 workflow or run `MoonwaterPreflightQc` directly with `fastq_qc_recipe_json`
 (`recipes/fastq-qc-bundle.json`), `vcf_qc_recipe_json`
 (`recipes/clinical-panel-vcf-qc.json`), and `container_image` pinned to
-`ghcr.io/gmanthony/moonwater:1.7.0-workflow`. Optional `qc_reads_fastq` defaults
+`ghcr.io/gmanthony/moonwater:1.8.0-workflow`. Optional `qc_reads_fastq` defaults
 to `r1_fastq`.
 
 ---
@@ -166,7 +166,7 @@ ADR-0008 provenance receipts:
 
 - **Nextflow (`nf-core` DSL2):** Include `MOONWATER_LONGREAD_ONCOLOGY_GLUE` from `nextflow/subworkflows/moonwater/longread_oncology_glue/main.nf` (or any single process from `nextflow/modules/moonwater/{bam_longread_qc,bam_bin_counts,vcf_phase_stats,methylation_byow}/main.nf`).
 - **Snakemake 8+:** `include: "examples/workflows/snakemake/longread_oncology_glue.smk"` after `rule all:`; emits per-step outputs/receipts plus `results/{sample}.longread-oncology-manifest.json` (`"clinicalWeightsShipped": false`, `"scientificValidation": "not-provided"`).
-- **WDL 1.0:** Import `examples/workflows/wdl/moonwater_longread_oncology_glue.wdl` and call `MoonwaterLongreadOncologyGlue` (or individual tasks) with `container_image` pinned to `ghcr.io/gmanthony/moonwater:1.7.0-workflow`.
+- **WDL 1.0:** Import `examples/workflows/wdl/moonwater_longread_oncology_glue.wdl` and call `MoonwaterLongreadOncologyGlue` (or individual tasks) with `container_image` pinned to `ghcr.io/gmanthony/moonwater:1.8.0-workflow`.
 
 ---
 

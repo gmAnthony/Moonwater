@@ -4,32 +4,26 @@ This guide covers how Project Moonwater artifacts are packaged, verified, and
 deployed across workstations, CI pipelines, and air-gapped or bandwidth-limited
 laboratories.
 
-> **Status & Validation Notice (Constitution Article 2):** As of `v1.7.0`
+> **Status & Validation Notice (Constitution Article 2):** As of `v1.8.0`
 > ([ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md),
-> [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md),
-> [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md),
-> [ADR-0019](decisions/0019-clinical-and-cohort-plumbing-primitives.md),
-> [ADR-0020](decisions/0020-streaming-memory-hardening-and-opfs-sinks.md),
-> [ADR-0021](decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md),
-> [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md),
-> [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md),
-> [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md),
-> [ADR-0026](decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md)),
-> Project Moonwater ships **44 microtools** (**42 `released` frozen at `1.0.0`**
-> + **2 `experimental` at `0.1.0`**: `moonwater.bam-cat`, `moonwater.bam-index`)
-> and **17 curated recipes** (**16 `released` at `1.0.0`** +
-> `bam-cat-and-index@0.1.0`; zero clinical weights shipped with
-> `moonwater.mlp-infer@1.0.0`). Every shipped tool and recipe retains
-> `scientificValidation: "not-provided"`. Checksums verify content integrity
-> against corruption or unexpected changes; they do not establish clinical
-> validation or substitute for independent publisher authentication
+> [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md)–[ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md),
+> [ADR-0033](decisions/0033-goal-5-wave-a-indexing-and-interval-vcf-glue.md),
+> [ADR-0035](decisions/0035-v1-8-0-bam-cat-and-bam-index-1-0-0-graduation.md)–[ADR-0039](decisions/0039-goal-6-phase-6-2-frozen-tree-inference.md)),
+> Project Moonwater ships **58 microtools** (**44 `released` frozen at `1.0.0`**
+> + **14 `experimental` at `0.1.0`** across Goal 5 Waves A–C and Goal 6 Phases
+> 6.1–6.2) and **19 curated recipes** (**17 `released` at `1.0.0`** + **2
+> `experimental` at `0.1.0`**; zero clinical weights shipped with
+> `mlp-infer`, `linear-infer`, or `tree-infer`). Every shipped tool and recipe
+> retains `scientificValidation: "not-provided"`. Checksums verify content
+> integrity against corruption or unexpected changes; they do not establish
+> clinical validation or substitute for independent publisher authentication
 > (Constitution Article 4).
 
 ## 0. Canonical Public Distribution Channels
 
 - **Public GitHub Repository:** [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
 - **GitHub Releases (4-target CLI archives, LMIC Offline Bundles, `install.sh` / `install.ps1`, `moonwater.rb`, `SHA256SUMS.txt`):** [github.com/gmAnthony/Moonwater/releases](https://github.com/gmAnthony/Moonwater/releases)
-- **Composite GitHub Action (zero third-party actions):** `uses: gmAnthony/Moonwater@v1.7.0` ([`action.yml`](../action.yml))
+- **Composite GitHub Action (zero third-party actions):** `uses: gmAnthony/Moonwater@v1.8.0` ([`action.yml`](../action.yml))
 - **Homebrew Tap:** `brew install gmAnthony/tap/moonwater` (multi-arch macOS arm64 + Linux arm64/x86_64)
 - **JS/TS WebAssembly SDK (`@moonwater/wasm`, 0 runtime deps):** [npmjs.com/package/@moonwater/wasm](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
 - **Typed Python SDK (`moonwater`, 0 runtime deps):** [pypi.org/project/moonwater](https://pypi.org/project/moonwater/) (`pip install moonwater`)
@@ -48,10 +42,10 @@ curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/insta
 
 # Pin a specific version or install directory
 curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/install.sh | \
-  bash -s -- --version 1.7.0 --install-dir "$HOME/.local/bin"
+  bash -s -- --version 1.8.0 --install-dir "$HOME/.local/bin"
 
 # Air-gapped mirror or local file:// directory (requires explicit --version)
-./install.sh --version 1.7.0 --base-url "file:///path/to/release-assets" --install-dir "$HOME/.local/bin"
+./install.sh --version 1.8.0 --base-url "file:///path/to/release-assets" --install-dir "$HOME/.local/bin"
 ```
 
 ```powershell
@@ -59,8 +53,8 @@ curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/insta
 irm https://github.com/gmAnthony/Moonwater/releases/latest/download/install.ps1 | iex
 
 # Pin a specific version, install directory, or air-gapped mirror
-.\install.ps1 -Version 1.7.0 -InstallDir "$HOME\.moonwater\bin"
-.\install.ps1 -Version 1.7.0 -BaseUrl "file:///C:/path/to/release-assets" -InstallDir "$HOME\.moonwater\bin"
+.\install.ps1 -Version 1.8.0 -InstallDir "$HOME\.moonwater\bin"
+.\install.ps1 -Version 1.8.0 -BaseUrl "file:///C:/path/to/release-assets" -InstallDir "$HOME\.moonwater\bin"
 ```
 
 ### GitHub Actions (Composite Action, Zero Third-Party Actions)
@@ -71,14 +65,14 @@ verification, run `moonwater doctor --json`, validate recipes, verify ADR-0008
 receipts, or run post-install commands:
 
 ```yaml
-- uses: gmAnthony/Moonwater@v1.7.0
+- uses: gmAnthony/Moonwater@v1.8.0
   with:
-    version: "1.7.0"
+    version: "1.8.0"
     doctor: "true"
     check-recipe: recipes/fastq-qc-bundle.json
 ```
 
-Inputs: `version` (default `"1.7.0"`, accepts `"latest"`, `"X.Y.Z"`, or
+Inputs: `version` (default `"1.8.0"`, accepts `"latest"`, `"X.Y.Z"`, or
 `"vX.Y.Z"`), `base-url`, `install-dir`, `doctor` (default `"true"`),
 `check-recipe`, `verify-receipt`, and `run`. Outputs: `version`,
 `binary-path`, and `doctor-json`. Verified in CI by `scripts/ci/test-action.py`.
@@ -127,14 +121,14 @@ x86_64 (`x86_64-unknown-linux-gnu`):
 
 ```bash
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.7.0 \
+  --version 1.8.0 \
   --checksums SHA256SUMS.txt \
   --require-linux-arm64 \
   --out Formula/moonwater.rb
 
 # Verify no drift against release checksums
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.7.0 \
+  --version 1.8.0 \
   --checksums SHA256SUMS.txt \
   --require-linux-arm64 \
   --check Formula/moonwater.rb
@@ -281,19 +275,19 @@ cargo build --release --locked -p moonwater-cli --bin moonwater
 npm ci --ignore-scripts --no-audit --no-fund --prefix web
 npm run build
 node scripts/build-offline-bundle.mjs \
-  --version 1.7.0 \
+  --version 1.8.0 \
   --target x86_64-unknown-linux-gnu \
   --binary target/release/moonwater \
   --web-dist web/dist \
-  --out dist/moonwater-offline-1.7.0-x86_64-unknown-linux-gnu.tar.gz
+  --out dist/moonwater-offline-1.8.0-x86_64-unknown-linux-gnu.tar.gz
 
 # Windows deterministic .zip bundle (stages bin/moonwater.exe + verify-offline.ps1)
 node scripts/build-offline-bundle.mjs \
-  --version 1.7.0 \
+  --version 1.8.0 \
   --target x86_64-pc-windows-msvc \
   --binary target/release/moonwater.exe \
   --web-dist web/dist \
-  --out dist/moonwater-offline-1.7.0-x86_64-pc-windows-msvc.zip
+  --out dist/moonwater-offline-1.8.0-x86_64-pc-windows-msvc.zip
 ```
 
 ## 5. Signed OCI Containers (GHCR) & Workflow Engine Modules
@@ -315,8 +309,8 @@ with zero static registry keys:
 Verify SLSA build-provenance attestations before running:
 
 ```bash
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.7.0 --owner gmAnthony
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.7.0-workflow --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.8.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.8.0-workflow --owner gmAnthony
 ```
 
 Drop-in starter modules emitting verified ADR-0008 provenance receipts live in
